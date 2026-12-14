@@ -4,6 +4,26 @@ Guidance and mandatory rules for AI coding agents working in this repository.
 
 ## Critical Build & Local Deploy Rules
 
+### Important Rules:
+
+- Avoid unnecessary secondary labels and descriptions. Let the layout speak for itself. Avoid using `eyebrow text` components.
+- Fix issues at their root cause. Reason from first principles and established best practices. Don't mask symptoms with patches or workarounds.
+  - Treat reviews as evidence-based quality gates, not open-ended opportunities for improvement. Block progress only for:
+  - Reproducible, task-relevant bugs demonstrated by failing tests or concrete reproduction steps.
+  - P0 security vulnerabilities with a credible exploit path or critical impact, such as unauthorized access, secret exposure, or irreversible data loss.
+- Evaluate findings based on evidence, severity, and actual impact rather than speculation or hypothetical edge cases.
+- Fix blocking issues at their root cause and verify the fix. Record all non-blocking findings, improvements, refactoring suggestions, and speculative concerns in `GitHub Issues` with a brief rationale, then continue the original task.
+- Do not enter repeated review cycles or delay completion without new, concrete evidence of a blocking issue. Prefer shipping verified, working changes over pursuing theoretical perfection.
+- Follow request in `docs/PROJECT_TARGET.md` exatly please.
+- Document and maintain system architecture, DDD boundaries, Clean Architecture layers, and microservice interactions in `docs/ARCHITECTURE.md`, updating it whenever structural changes are made.
+- Define and keep all API endpoints, request/response schemas, and cross-service contracts synchronized in `docs/API_CONTRACT.md` when building or modifying backend and client integrations.
+- Follow and maintain UI/UX design guidelines, color palettes, typography, and layout rules in `docs/DESIGN.md` to ensure visual consistency across the web dashboard and mobile app.
+- Catalog reusable UI components and the Atomic Design hierarchy (atoms, molecules, organisms, templates) in `docs/COMPONENTS.md`, updating it as components are introduced or refactored.
+- Document state management flows, ViewModel contracts, store structures, and state transitions in `docs/STATES.md` to keep client and application state predictable.
+- Track third-party dependencies, NuGet/npm/pub packages, and their purposes in `docs/PACKAGES.md`, recording any newly added or upgraded libraries.
+- Model and maintain DDD aggregates, entities, value objects, domain events, and PostgreSQL schema relationships in `docs/DOMAIN_MODEL.md`.
+- Define realistic mock datasets, producer profiles, historical transaction volumes, and demo user credentials in `docs/SEED_DATA.md` to keep charts and reports consistent.
+
 ### 1. ALWAYS Build Release Binaries with `--features custom-protocol`
 - **NEVER** run bare `cargo build --release` when building the desktop binary for local execution or deployment.
 - Without `--features custom-protocol`, Tauri v2 compiles in dev-URL mode and loads `build.devUrl` (`http://localhost:5173` in `src-tauri/tauri.conf.json`) instead of embedding `ui/dist`. If another unrelated local app is running on port `5173`, the Colab Dashboard window will silently display that other app.
