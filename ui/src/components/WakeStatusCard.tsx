@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ExternalLink, Loader2, Play } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, Loader2, Play } from 'lucide-react';
 import { openExternalUrl } from '../api/tauri';
 import type { BootStage, DriveConnectionState, ServiceRuntimeState } from '../types/api';
 import type { Translations } from '../i18n/translations';
-import { formatStatusMessage, formatUserError } from '../i18n/errorMessages';
+import { formatStatusMessage, formatUserError, presentServiceError } from '../i18n/errorMessages';
 import { useCopyFeedback } from '../lib/useCopyFeedback';
 import { CopyIcon, copyLabel } from './CopyIcon';
 
@@ -48,7 +48,9 @@ export const WakeStatusCard: React.FC<WakeStatusCardProps> = ({
   const { copy: copyUrl, statusFor: copyStatus } = useCopyFeedback(1600);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
-  const isBooting = runtime.status === 'starting' || (isWaiting && runtime.status !== 'running');
+  const isBooting =
+    runtime.status === 'starting' ||
+    (isWaiting && runtime.status !== 'running' && runtime.status !== 'error');
 
   useEffect(() => {
     if (!isBooting) {
@@ -80,14 +82,30 @@ export const WakeStatusCard: React.FC<WakeStatusCardProps> = ({
     );
   }
 
+  if (runtime.status === 'error' && runtime.error_message) {
+    const errorView = presentServiceError(runtime.error_message, runtime.error_code, t);
+    return (
+      <div className="service-error-box" role="alert" data-testid="wake-runtime-error">
+        <div className="service-error-row">
+          <AlertCircle size={14} className="service-error-icon" aria-hidden="true" />
+          <div className="service-error-body">
+            <div className="service-error-message">{errorView.message}</div>
+            {errorView.hint && <div className="service-error-hint">{errorView.hint}</div>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isBooting) return null;
 
   const progress = runtime.progress;
   const stage = progress?.stage ?? 'provisioning_vm';
+  const isCheckingAccess = stage === 'checking_access';
   const pct = computeBootPercent(runtime);
   const stageLabel = getBootStageLabel(stage, t);
   const stepText =
-    progress && progress.stage_total > 0
+    !isCheckingAccess && progress && progress.stage_total > 0 && progress.stage_index > 0
       ? `${progress.stage_index}/${progress.stage_total}`
       : '';
 
@@ -98,7 +116,7 @@ export const WakeStatusCard: React.FC<WakeStatusCardProps> = ({
           <Loader2 size={14} className="spin" color="#fbbf24" />
           <span>
             {stageLabel}
-            {progress?.percent != null ? ` (${pct}%)` : ''}
+            {!isCheckingAccess && progress?.percent != null ? ` (${pct}%)` : ''}
           </span>
         </span>
         <span className="wake-card-meta">
@@ -107,8 +125,18 @@ export const WakeStatusCard: React.FC<WakeStatusCardProps> = ({
         </span>
       </div>
 
-      <div className="progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={stageLabel}>
-        <div className="progress-fill" style={{ width: `${pct}%` }} />
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-valuenow={isCheckingAccess ? undefined : pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={stageLabel}
+      >
+        <div
+          className={`progress-fill${isCheckingAccess ? ' indeterminate' : ''}`}
+          style={isCheckingAccess ? undefined : { width: `${pct}%` }}
+        />
       </div>
 
       {(progress?.detail || progress?.last_log_line) && (

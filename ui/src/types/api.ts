@@ -40,6 +40,7 @@ export interface DriveConnectionState {
 
 export type BootStage =
   | 'idle'
+  | 'checking_access'
   | 'provisioning_vm'
   | 'mounting_drive'
   | 'uploading_worker'
@@ -78,6 +79,8 @@ export interface ServiceConfig {
   retry_gpus?: GpuType[];
   /** Blender only: `null` = mount Drive when a saved rclone login exists. */
   mount_drive?: boolean | null;
+  /** GPU last picked for each model id; copied into `gpu` / `high_mem` when it is selected. */
+  model_gpus?: Record<string, { gpu: GpuType; high_mem: boolean }>;
 }
 
 export interface ModelEntry {
@@ -122,6 +125,7 @@ export interface AppConfig {
   /** Own Google OAuth client for the permanent Drive login; null = rclone's shared client. */
   drive_client_id?: string | null;
   drive_client_secret?: string | null;
+  drive_rclone_on_vm?: boolean;
   daily_cu_limit: number | null;
   session_cu_limit: number | null;
   language: LanguageCode;
@@ -462,12 +466,31 @@ export interface MachineInfo {
   load: MachineLoad | null;
 }
 
+export type MachineRequestStatus = 'searching' | 'ready' | 'failed' | 'cancelled';
+
+/** A "request a machine" search: hunting for a GPU without a model or service. */
+export interface MachineRequestInfo {
+  status: MachineRequestStatus;
+  gpu: GpuType;
+  high_mem: boolean;
+  retry_gpus: GpuType[];
+  session_name: string;
+  round: number;
+  message: string | null;
+  provisioned_gpu: GpuType | null;
+  started_at: string;
+  finished_at: string | null;
+  /** When an unused machine is released again. */
+  release_at: string | null;
+}
+
 export interface MachinesSnapshot {
   machines: MachineInfo[];
   fetched_at: string | null;
   error: string | null;
   usage: UsageSnapshot;
   account_id: string | null;
+  request?: MachineRequestInfo | null;
 }
 
 export type UsageHistoryRange = '24h' | '7d' | '30d';

@@ -522,6 +522,7 @@ pub(crate) fn evaluate_worker_health(health: &WorkerHealthResponse) -> WorkerHea
 pub(super) fn parse_stage_str(s: &str) -> Option<BootStage> {
     match s.trim().to_ascii_lowercase().as_str() {
         "idle" => Some(BootStage::Idle),
+        "checking_access" => Some(BootStage::CheckingAccess),
         "provisioning_vm" => Some(BootStage::ProvisioningVm),
         "mounting_drive" => Some(BootStage::MountingDrive),
         "uploading_worker" => Some(BootStage::UploadingWorker),
@@ -777,10 +778,10 @@ pub(crate) fn format_drive_mount_error(tail: &str) -> String {
         || lower.contains("drive-timeout")
         || lower.contains("raise valueerror('mount failed'")
     {
-        return "Google Drive mount failed (Colab DriveFS rejected or timed out). Set up Permanent Drive (rclone) in Settings for automatic zero-prompt mounts, or verify your browser's primary Google account.".to_string();
+        return "Google Drive mount failed (Colab DriveFS rejected or timed out). Verify your browser's primary Google account and try again; the service starts without the Drive cache meanwhile.".to_string();
     }
     if lower.contains("credential propagation") || lower.contains("unauthorized") {
-        return "Google Drive authorization was not completed in time. Complete browser consent first or use Permanent Drive (rclone) in Settings.".to_string();
+        return "Google Drive authorization was not completed in time. Complete the browser consent and try again.".to_string();
     }
     if clean.is_empty() {
         return "Google Drive did not mount at /content/drive.".to_string();

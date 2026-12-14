@@ -268,6 +268,7 @@ def test_t1_f6_06_ui_surfaces_both_router_urls_and_codex_claude_code_snippets(
 
     # Open Settings or Snippets drawer and verify both router URLs appear
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-api").click()
     settings_txt = ui.page.locator("body").inner_text()
     assert ":9432/openai/v1" in settings_txt, f"Settings missing /openai/v1 URL: {settings_txt[:500]}"
     assert ":9432/anthropic" in settings_txt, f"Settings missing /anthropic URL: {settings_txt[:500]}"
@@ -370,6 +371,7 @@ def test_t1_f7_04_ui_settings_api_key_generate_copy_and_save_enforces_auth(
     ui = start_ui()
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-api").click()
 
     gen_btn = ui.page.locator("button").filter(has_text=re.compile(r"generate|üret|uret|oluştur|olustur", re.I))
     assert gen_btn.count() >= 1, "Expected Generate API Key button in SettingsPage"

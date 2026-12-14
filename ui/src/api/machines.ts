@@ -1,5 +1,7 @@
 import type {
+  GpuType,
   MachineInfo,
+  MachineRequestInfo,
   MachinesSnapshot,
   UsageHistoryRange,
   UsageHistoryReport,
@@ -53,11 +55,16 @@ function initialMockMachines(): MachineInfo[] {
 }
 let mockMachines: MachineInfo[] = initialMockMachines();
 let mockMachinesGen = 0;
+let mockRequest: MachineRequestInfo | null = null;
+let mockRequestTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Test helper: restores the browser-preview machine list. */
 export function resetMockMachines(): void {
   mockMachines = initialMockMachines();
   mockMachinesGen += 1;
+  mockRequest = null;
+  if (mockRequestTimer) clearTimeout(mockRequestTimer);
+  mockRequestTimer = null;
 }
 
 function mockLoadFor(m: MachineInfo): MachineInfo['load'] {
@@ -96,7 +103,87 @@ function buildMockMachinesSnapshot(): MachinesSnapshot {
     error: null,
     usage: structuredClone(mockState.usage),
     account_id: mockState.active_account_id,
+    request: mockRequest ? structuredClone(mockRequest) : null,
   };
+}
+
+/** Browser preview: hands a machine to a service (it leaves the idle list). */
+export function mockAttachMachine(machineId: string, service: MachineInfo['service']): void {
+  mockMachines = mockMachines.map((m) =>
+    m.id === machineId ? { ...m, name: `colabdash-${service}`, origin: 'dashboard', service } : m
+  );
+}
+
+/** Requests a machine without a model; the search continues in the background. */
+export async function requestMachine(
+  gpu: GpuType,
+  highMem: boolean,
+  retryGpus: GpuType[]
+): Promise<MachinesSnapshot> {
+  if (!isTauriEnv()) {
+    if (mockRequest?.status === 'searching') {
+      throw new Error('A machine request is already running; cancel it first.');
+    }
+    const sessionName = `colabdash-machine-${Math.random().toString(16).slice(2, 8)}`;
+    mockRequest = {
+      status: 'searching',
+      gpu,
+      high_mem: highMem,
+      retry_gpus: retryGpus.filter((g) => g !== gpu),
+      session_name: sessionName,
+      round: 1,
+      message: `Round 1/∞: trying ${gpu}...`,
+      provisioned_gpu: null,
+      started_at: new Date().toISOString(),
+      finished_at: null,
+      release_at: null,
+    };
+    const gen = mockMachinesGen;
+    mockRequestTimer = setTimeout(() => {
+      if (gen !== mockMachinesGen || mockRequest?.session_name !== sessionName) return;
+      const now = Date.now();
+      mockRequest = {
+        ...mockRequest,
+        status: 'ready',
+        provisioned_gpu: gpu,
+        message: null,
+        finished_at: new Date(now).toISOString(),
+        release_at: new Date(now + 30 * 60_000).toISOString(),
+      };
+      mockMachines = [
+        ...mockMachines,
+        {
+          id: `gpu-${gpu.toLowerCase()}-s-mock-${sessionName.slice(-6)}`,
+          name: sessionName,
+          endpoint: `gpu-${gpu.toLowerCase()}-s-mock-${sessionName.slice(-6)}`,
+          hardware: gpu,
+          shape: highMem ? 'High-RAM' : 'Standard',
+          variant: 'GPU',
+          origin: 'dashboard',
+          service: null,
+          first_seen_at: new Date(now).toISOString(),
+          can_stop: true,
+          load: null,
+        },
+      ];
+    }, 2500);
+    return buildMockMachinesSnapshot();
+  }
+  return invoke<MachinesSnapshot>('request_machine', { gpu, highMem, retryGpus });
+}
+
+/** Cancels a searching machine request, or dismisses a finished one. */
+export async function cancelMachineRequest(): Promise<MachinesSnapshot> {
+  if (!isTauriEnv()) {
+    if (mockRequestTimer) clearTimeout(mockRequestTimer);
+    mockRequestTimer = null;
+    mockRequest =
+      mockRequest?.status === 'searching'
+        ? { ...mockRequest, status: 'cancelled', message: null, finished_at: new Date().toISOString() }
+        : null;
+    return buildMockMachinesSnapshot();
+  }
+  return invoke<MachinesSnapshot>('cancel_machine_request');
 }
 
 export async function listMachines(refresh = true): Promise<MachinesSnapshot> {

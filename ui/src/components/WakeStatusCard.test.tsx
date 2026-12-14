@@ -94,4 +94,33 @@ describe('WakeStatusCard Drive auth & error surfacing', () => {
     expect(box).toHaveTextContent(t.drive.errorHint);
     expect(box.textContent).not.toMatch(/\/home\/alice|ya29\.abc/);
   });
+
+  it('renders localized checking_access stage with indeterminate progress and no 0/8 counter', () => {
+    const tr = translations.tr;
+    render(
+      <WakeStatusCard
+        runtime={{
+          ...startingRuntime,
+          progress: {
+            stage: 'checking_access',
+            stage_index: 0,
+            stage_total: 0,
+            percent: null,
+            detail: 'BILGEM-AI/Bilge-gemma3-27b-translate',
+            last_log_line: null,
+            updated_at: null,
+          },
+        }}
+        autoWake={true}
+        isWaiting={true}
+        t={tr}
+      />
+    );
+    expect(screen.getByText(tr.bootStages.checking_access)).toBeInTheDocument();
+    expect(screen.getByText('BILGEM-AI/Bilge-gemma3-27b-translate')).toBeInTheDocument();
+    expect(screen.queryByText(tr.bootStages.provisioning_vm)).toBeNull();
+    expect(screen.queryByText('0/8')).toBeNull();
+    const bar = screen.getByRole('progressbar', { name: tr.bootStages.checking_access });
+    expect(bar).not.toHaveAttribute('aria-valuenow');
+  });
 });

@@ -35,6 +35,8 @@ export {
   saveConfig,
   setupPersistentDrive,
   startService,
+  startServiceOnMachine,
+  approveFallbackGpu,
   startServiceWithOptions,
   stopService,
   stopServices,
@@ -43,7 +45,9 @@ export {
 export { diffConfig, type ConfigPatch } from './configPatch';
 export {
   getUsageHistory,
+  cancelMachineRequest,
   listMachines,
+  requestMachine,
   probeMachineLoad,
   resetMockMachines,
   stopMachine,

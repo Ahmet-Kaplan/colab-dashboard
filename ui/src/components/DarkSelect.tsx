@@ -5,6 +5,10 @@ export interface DarkSelectOption {
   value: string;
   label: string;
   badge?: string;
+  /** Shown but not selectable (skipped by the keyboard too). */
+  disabled?: boolean;
+  /** Heading shown above the first option of each run with the same group. */
+  group?: string;
 }
 
 interface DarkSelectProps {
@@ -56,7 +60,8 @@ export const DarkSelect: React.FC<DarkSelectProps> = ({
 
   useEffect(() => {
     if (open && listRef.current && activeIndex >= 0) {
-      const el = listRef.current.children[activeIndex] as HTMLElement | undefined;
+      // Group headings are children too, so index the options, not the children.
+      const el = listRef.current.querySelectorAll<HTMLElement>('[role="option"]')[activeIndex];
       el?.scrollIntoView({ block: 'nearest' });
     }
   }, [open, activeIndex]);
@@ -70,7 +75,18 @@ export const DarkSelect: React.FC<DarkSelectProps> = ({
     });
   };
 
+  /** Next selectable index from `from` in direction `dir`; `from` itself when none is. */
+  const stepIndex = (from: number, dir: 1 | -1) => {
+    const n = options.length;
+    for (let k = 1; k <= n; k += 1) {
+      const idx = (((from + dir * k) % n) + n) % n;
+      if (!options[idx]?.disabled) return idx;
+    }
+    return from;
+  };
+
   const commitOption = (opt: DarkSelectOption) => {
+    if (opt.disabled) return;
     onChange(opt.value);
     setOpen(false);
   };
@@ -87,10 +103,10 @@ export const DarkSelect: React.FC<DarkSelectProps> = ({
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => (i + 1) % Math.max(1, options.length));
+      setActiveIndex((i) => stepIndex(i, 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => (i - 1 + options.length) % Math.max(1, options.length));
+      setActiveIndex((i) => stepIndex(i, -1));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       if (activeIndex >= 0 && options[activeIndex]) {
@@ -129,25 +145,36 @@ export const DarkSelect: React.FC<DarkSelectProps> = ({
         <div ref={listRef} className="dark-select-menu" role="listbox">
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;
-            const isActive = idx === activeIndex;
+            const isActive = idx === activeIndex && !opt.disabled;
+            const startsGroup = opt.group != null && opt.group !== options[idx - 1]?.group;
             return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                className={`dark-select-option ${isSelected ? 'selected' : ''} ${
-                  isActive ? 'active' : ''
-                }`}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onClick={() => commitOption(opt)}
-              >
-                <span className="dark-select-option-label">{opt.label}</span>
-                <span className="dark-select-option-right">
-                  {opt.badge && <span className="dark-select-badge">{opt.badge}</span>}
-                  {isSelected && <Check size={13} color="#818cf8" />}
-                </span>
-              </button>
+              <React.Fragment key={opt.value}>
+                {startsGroup && (
+                  <div className="dark-select-group" role="presentation">
+                    {opt.group}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  aria-disabled={opt.disabled || undefined}
+                  disabled={opt.disabled}
+                  className={`dark-select-option ${isSelected ? 'selected' : ''} ${
+                    isActive ? 'active' : ''
+                  }`}
+                  onMouseEnter={() => {
+                    if (!opt.disabled) setActiveIndex(idx);
+                  }}
+                  onClick={() => commitOption(opt)}
+                >
+                  <span className="dark-select-option-label">{opt.label}</span>
+                  <span className="dark-select-option-right">
+                    {opt.badge && <span className="dark-select-badge">{opt.badge}</span>}
+                    {isSelected && <Check size={13} color="#818cf8" />}
+                  </span>
+                </button>
+              </React.Fragment>
             );
           })}
         </div>

@@ -226,6 +226,8 @@ async fn run_drivemount_with_cmd_with_cancel(
             while let Ok(Some(line)) = lines.next_line().await {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
+                    let url = parser.feed_line(trimmed);
+                    let trimmed = if url.is_some() { "[Drive authorization URL]" } else { trimmed };
                     st.push_log(service, LogLevel::Info, trimmed).await;
                     {
                         let mut buf = tail_ref.lock().await;
@@ -234,7 +236,7 @@ async fn run_drivemount_with_cmd_with_cancel(
                         }
                         buf.push(trimmed.to_string());
                     }
-                    if let Some(url) = parser.feed_line(trimmed) {
+                    if let Some(url) = url {
                         if let Some(tx) = url_sender.take() {
                             let _ = tx.send(url);
                         }
@@ -403,7 +405,7 @@ async fn run_drivemount_with_cmd_with_cancel(
             .push_log(
                 service,
                 LogLevel::Info,
-                format!("Google Drive authorization required. Open URL and confirm: {auth_url}"),
+                "Confirm Google Drive authorization in the dashboard.",
             )
             .await;
         if let Some(tx) = on_initial_outcome.take() {
@@ -597,7 +599,7 @@ pub(crate) async fn mount_and_verify_drive(
         service,
         session_name,
         drive_cache_path,
-        on_initial_outcome,
+        DriveMountRequest::Interactive(on_initial_outcome),
         cancel_rx,
         started_active,
     )
@@ -868,6 +870,21 @@ pub async fn clear_persistent_drive_rclone(
     Ok(state.set_drive_state(status, None, None, None).await)
 }
 
+/// Why the permanent Drive login is not used on the VM unless `drive_rclone_on_vm` is set.
+/// Reproduced with the plain CLI on 2026-12-13 (T4, every time): a fresh runtime leaves Colab's
+/// assignment list within seconds of the first `rclone ... gdrive:` call, mounted or not. The
+/// app's own logs show the same on A100 and G4. An idle runtime, rclone without Drive and a
+/// plain Drive API call from the VM did not trigger it.
+pub(crate) const RCLONE_ON_VM_BLOCKED_MSG: &str = "the permanent Drive login (rclone) is not \
+     used on the VM: Colab removes a runtime within seconds after rclone connects to Google \
+     Drive from it. Starting without Drive. Set `drive_rclone_on_vm` to true in config.json \
+     to try it again.";
+
+pub(super) async fn vm_rclone_enabled(state: &Arc<AppState>) -> bool {
+    let enabled = state.config.read().await.drive_rclone_on_vm;
+    enabled && state.active_rclone_config_path().await.is_file()
+}
+
 pub(super) async fn try_mount_drive_via_rclone(
     state: &Arc<AppState>,
     service: Option<ServiceId>,
@@ -880,6 +897,9 @@ pub(super) async fn try_mount_drive_via_rclone(
     let conf_path = state.active_rclone_config_path().await;
     if !conf_path.is_file() {
         return Ok(false);
+    }
+    if !state.config.read().await.drive_rclone_on_vm {
+        return Err(RCLONE_ON_VM_BLOCKED_MSG.to_string());
     }
 
     state
@@ -998,15 +1018,25 @@ pub(super) fn rclone_mount_script(remote_conf: &str) -> String {
 /// VM-side log of the rclone mount daemon (read back when the mount fails).
 const RCLONE_MOUNT_LOG: &str = "/tmp/colabdash-rclone-mount.log";
 
+pub(super) enum DriveMountRequest {
+    Interactive(Option<oneshot::Sender<DriveConnectionState>>),
+    Unattended,
+}
+
 pub(super) async fn mount_and_verify_drive_with_cancel(
     state: &Arc<AppState>,
     service: Option<ServiceId>,
     session_name: &str,
     drive_cache_path: &str,
-    mut on_initial_outcome: Option<oneshot::Sender<DriveConnectionState>>,
+    request: DriveMountRequest,
     cancel_rx: Option<watch::Receiver<u64>>,
     started_active: bool,
 ) -> Result<bool, String> {
+    let interactive = matches!(request, DriveMountRequest::Interactive(_));
+    let mut on_initial_outcome = match request {
+        DriveMountRequest::Interactive(tx) => tx,
+        DriveMountRequest::Unattended => None,
+    };
     if is_drive_service_cancelled(state, service, cancel_rx.as_ref(), started_active).await {
         let snap = ensure_drive_idle_state(state).await;
         if let Some(tx) = on_initial_outcome.take() {
@@ -1105,9 +1135,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
         return Err(msg);
     };
 
-    // Use permanent rclone when authorized; otherwise fall back cleanly to `colab drivemount`
-    // so users who haven't set up rclone yet can still mount Drive via browser consent.
-    if !state.active_rclone_config_path().await.is_file() {
+    if interactive && !vm_rclone_enabled(state).await {
         state
             .push_log(
                 service,
@@ -1355,7 +1383,7 @@ pub async fn connect_drive(state: &Arc<AppState>) -> Result<DriveConnectionState
 
     // Ensure one-time permanent rclone token is configured before attempting mount.
     #[cfg(not(test))]
-    if !state.active_rclone_config_path().await.is_file() {
+    if cfg.drive_rclone_on_vm && !state.active_rclone_config_path().await.is_file() {
         setup_persistent_drive_rclone(state).await?;
     }
 

@@ -822,6 +822,7 @@ def test_t2_r4_03_active_account_removal_fallback(
     nav = ui.page.locator("nav button.nav-item")
     by_text = nav.filter(has_text=re.compile(r"Settings|Ayarlar", re.I))
     (by_text.first if by_text.count() >= 1 else nav.last).click()
+    ui.page.locator("#settings-tab-accounts").click()
     remove_btns = ui.page.locator("button").filter(has_text=re.compile(r"remove|sil|kaldir", re.I))
     assert remove_btns.count() >= 1, "SettingsPage missing Remove Account button (M4)"
 

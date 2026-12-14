@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import type { AppConfig, ServiceConfig, ServiceId } from '../types/api';
+import { errorCodeOf } from '../api/backendError';
 import { formatUserError } from '../i18n/errorMessages';
-import { killAllVms, startService, stopService, stopServices, updateConfig } from '../api/tauri';
+import {
+  killAllVms,
+  startService,
+  startServiceOnMachine,
+  stopService,
+  stopServices,
+  updateConfig,
+} from '../api/tauri';
 import { normalizeDashboardState } from './dashboardState';
 import type { DashboardData } from './useDashboardData';
 import type { ShowToast } from './useToast';
@@ -10,7 +18,8 @@ import type { ShowToast } from './useToast';
 export function useServiceActions(
   dashboard: DashboardData,
   showToast: ShowToast,
-  syncLogs: () => Promise<void>
+  syncLogs: () => Promise<void>,
+  isDashboardVisible = () => false
 ) {
   const {
     state,
@@ -23,6 +32,12 @@ export function useServiceActions(
     configSavesInFlightRef,
   } = dashboard;
   const [busyService, setBusyService] = useState<Record<ServiceId, boolean>>({
+    qwen_vl: false,
+    flux: false,
+    tts_tr: false,
+    blender: false,
+  });
+  const [stoppingService, setStoppingService] = useState<Record<ServiceId, boolean>>({
     qwen_vl: false,
     flux: false,
     tts_tr: false,
@@ -76,6 +91,23 @@ export function useServiceActions(
     }
   };
 
+  const reportStartFailure = async (serviceId: ServiceId, err: unknown) => {
+    const refreshed = await syncState();
+    void syncLogs();
+    if (isDashboardVisible()) {
+      const rt = refreshed?.services[serviceId];
+      const hasInlineError = Boolean(rt?.error_message?.trim());
+      if (hasInlineError) {
+        const errCode = errorCodeOf(err);
+        const rtCode = rt?.error_code ?? null;
+        const matchesInline =
+          !errCode || errCode === 'UNKNOWN' || !rtCode || rtCode === errCode;
+        if (matchesInline) return;
+      }
+    }
+    showToast(formatUserError(err, t), 'error');
+  };
+
   const handleStartService = async (serviceId: ServiceId) => {
     mutationEpochRef.current += 1;
     setBusyService((b) => ({ ...b, [serviceId]: true }));
@@ -85,7 +117,23 @@ export function useServiceActions(
       setState(normalizeDashboardState(next));
       void syncLogs();
     } catch (e) {
-      showToast(formatUserError(e, t), 'error');
+      await reportStartFailure(serviceId, e);
+    } finally {
+      setBusyService((b) => ({ ...b, [serviceId]: false }));
+    }
+  };
+
+  // Deploys to a machine that is already running, so there is no wait for a new VM.
+  const handleStartServiceOnMachine = async (serviceId: ServiceId, machineId: string) => {
+    mutationEpochRef.current += 1;
+    setBusyService((b) => ({ ...b, [serviceId]: true }));
+    try {
+      const next = await startServiceOnMachine(serviceId, machineId);
+      mutationEpochRef.current += 1;
+      setState(normalizeDashboardState(next));
+      void syncLogs();
+    } catch (e) {
+      await reportStartFailure(serviceId, e);
     } finally {
       setBusyService((b) => ({ ...b, [serviceId]: false }));
     }
@@ -93,6 +141,7 @@ export function useServiceActions(
 
   const handleStopService = async (serviceId: ServiceId) => {
     mutationEpochRef.current += 1;
+    setStoppingService((b) => ({ ...b, [serviceId]: true }));
     setBusyService((b) => ({ ...b, [serviceId]: true }));
     try {
       const next = await stopService(serviceId);
@@ -102,6 +151,7 @@ export function useServiceActions(
     } catch (e) {
       showToast(formatUserError(e, t), 'error');
     } finally {
+      setStoppingService((b) => ({ ...b, [serviceId]: false }));
       setBusyService((b) => ({ ...b, [serviceId]: false }));
     }
   };
@@ -130,8 +180,10 @@ export function useServiceActions(
 
   return {
     busyService,
+    stoppingService,
     handleServiceConfigPatch,
     handleStartService,
+    handleStartServiceOnMachine,
     handleStopService,
     handleStopSelectedVms,
   };

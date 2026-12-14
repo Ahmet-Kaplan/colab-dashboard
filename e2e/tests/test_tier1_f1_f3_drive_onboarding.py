@@ -60,6 +60,7 @@ def test_t1_f1_01_connect_drive_from_idle_or_running_persists_mounted_status(
     ui = start_ui(initial_state=state)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-access").click()
     drive_card = ui.page.locator("div.card").filter(has_text=re.compile(r"Google Drive", re.I))
     connect_btn = drive_card.locator("button").filter(
         has_text=re.compile(r"connect|bağla|bagla|mount|enable", re.I)
@@ -142,6 +143,7 @@ def test_t1_f1_03_global_drive_connect_and_auth_from_dashboard_and_settings_ui(
 
     # Separately verify Settings Google Drive card also exposes its Drive action
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-access").click()
     drive_card = ui.page.locator("div.card").filter(has_text=re.compile(r"Google Drive", re.I))
     assert drive_card.count() >= 1
     settings_drive_btn = drive_card.locator("button").filter(

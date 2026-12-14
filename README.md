@@ -20,6 +20,16 @@ Colab Dashboard is an open-source desktop application built with **Tauri v2, Rus
 
 ---
 
+## Model access
+
+Open **Settings → Model access**. Choose any step directly or work through the setup in order.
+
+1. **Google Drive** lets you enable the model cache, choose its folder and check the connection. If Google requests permission, open the link, grant access and confirm in the dashboard. Expand **Advanced OAuth settings** only if you need to manage a permanent login or supply your own Google client.
+2. **Hugging Face** links to token creation. Skip this step for public models. For gated models, enter a read token and accept the license on the model page with the same Hugging Face account.
+3. **Review** summarizes your choices without revealing secrets. Choose **Edit** to revisit either step or **Save settings** to apply your changes.
+
+The page header also offers **Save** for quick changes. Both save actions apply pending settings across all tabs.
+
 ## Screenshots
 
 ### Dashboard — Active GPU Services & Live Hardware Telemetry
@@ -62,8 +72,8 @@ Screenshots show the browser preview with sample data.
 
 The app manages four independent Colab GPU workers over SSH tunnels:
 
-1. **Uncensored Multimodal Chat & Vision (`qwen_vl`)** — `/openai/v1/chat/completions`, `/v1/chat/completions`, and `/anthropic/v1/messages` with SSE streaming, tool calling, and base64/URL image inputs. Defaults to `huihui-ai/Huihui-Qwen3.8-27B-abliterated` on A100/H100 with Gemma-4 and Qwen3-VL options for L4/T4.
-2. **Uncensored Image Generation (`flux`)** — `/openai/v1/images/generations` and `/v1/images/generations` with safety checker disabled, 4-bit NF4 support, automatic default LoRA, and per-request Hugging Face LoRA loading. Defaults to `unsloth/Krea-2-Turbo` paired with `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` on A100/H100, alongside `OzzyGT/Krea_2_Turbo_bnb_nf4`, `MOSS-Image-SFT`, `Z-Image-Turbo`, `FLUX.2-dev-bnb-4bit`, `Chroma1-HD`, `FLUX.2-klein-4B`, and `FLUX.1-dev-bnb-4bit`.
+1. **Uncensored Multimodal Chat & Vision (`qwen_vl`)** — `/openai/v1/chat/completions`, `/v1/chat/completions`, and `/anthropic/v1/messages` with SSE streaming, tool calling, and base64/URL image inputs. Defaults to the official `Qwen/Qwen3.8-27B` on A100 (uncensored fine-tunes such as `huihui-ai/Huihui-Qwen3.8-27B-abliterated` are opt-in), with Gemma-4 and Qwen3-VL options for L4/T4.
+2. **Uncensored Image Generation (`flux`)** — `/openai/v1/images/generations` and `/v1/images/generations` with safety checker disabled, 4-bit NF4 support, automatic default LoRA, and per-request Hugging Face LoRA loading. Defaults to `unsloth/Krea-2-Turbo` as released on A100 (the `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` variant is opt-in), alongside `OzzyGT/Krea_2_Turbo_bnb_nf4`, `MOSS-Image-SFT`, `Z-Image-Turbo`, `FLUX.2-dev-bnb-4bit`, `Chroma1-HD`, `FLUX.2-klein-4B`, and `FLUX.1-dev-bnb-4bit`.
 3. **Multi-Model Turkish TTS (`tts_tr`)** — `/openai/v1/audio/speech` and `/v1/audio/speech` with WAV/MP3 output and zero-shot voice cloning on Chatterbox Multilingual, Coqui XTTS-v2, and F5-TTS Turkish, plus Meta MMS-TTS and Piper ONNX.
 4. **Headless Blender GPU Pipeline (`blender`)** — a persistent `bpy` session on a Colab GPU, driven by the `colab-dashboard blender` / `colab-blender` CLI and an installable agent skill (Claude Code, Codex, Antigravity). Run Python, preview, render with Cycles (OPTIX/CUDA), export `glb`/`obj`/`fbx`/`stl`/`blend`, and batch-render frames to Google Drive. Defaults to Blender 5.2 LTS on L4 (T4 fallback), with 4.5 LTS as backup. It has its own API key and is not exposed through the OpenAI/Anthropic routes. See [docs/blender.md](docs/blender.md).
 
@@ -130,7 +140,11 @@ On the Blender card click **Install / Update Skill** and pick the tools: Claude 
 
 #### Google Drive and your own OAuth client
 
-`drive:` paths need the permanent Drive login (**Settings > Hugging Face and Drive Cache**). That login uses rclone's shared Google OAuth client by default. To use your own, enter a client ID and client secret under "Your own Google OAuth client (optional)" in the same section (config keys `drive_client_id` and `drive_client_secret`, both `null` by default), save, then connect Drive again. Steps for creating the client: [docs/blender.md](docs/blender.md#using-your-own-google-oauth-client).
+> **Currently off by default.** Since 2026-12-12 Colab removes a runtime within seconds after rclone
+> connects to Google Drive from it, so the saved login is not used on the VM and `drive:` paths exit 7.
+> `drive_rclone_on_vm: true` in `config.json` turns it back on (see `docs/backend-config.md`).
+
+For Blender's permanent Drive login, open **Settings → Model access → Google Drive** and expand **Advanced OAuth settings**. Leave both client fields blank to use the shared client. See [Google OAuth setup](docs/blender.md#using-your-own-google-oauth-client).
 
 ### Machines & Credits
 - Lists **every** Colab runtime assigned to the active account via `colab sessions`, including ones opened outside the app (browser notebooks, plain `colab new`, other devices). Each machine is tagged `Dashboard`, `CLI`, or `External`.
@@ -161,7 +175,7 @@ flowchart LR
 
 | Service | Model ID | Hugging Face repo | Rec. GPU | VRAM | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `qwen_vl` | `huihui-qwen38-27b-abliterated` *(Default)* | `huihui-ai/Huihui-Qwen3.8-27B-abliterated` | A100 | 20 GB | Quality-first abliterated 27B VLM (4-bit A100 / BF16 H100) |
+| `qwen_vl` | `huihui-qwen38-27b-abliterated` | `huihui-ai/Huihui-Qwen3.8-27B-abliterated` | A100 | 20 GB | Quality-first abliterated 27B VLM (4-bit A100 / BF16 H100) |
 | `qwen_vl` | `qwen38-27b-heretic-ara` | `trohrbaugh/Qwen3.8-27B-heretic-ara` | A100 | 20 GB | Heretic-ARA adaptive refusal-ablated 27B VLM |
 | `qwen_vl` | `huihui-qwen3-vl-32b-abliterated` | `huihui-ai/Huihui-Qwen3-VL-32B-Instruct-abliterated` | A100 | 24 GB | High-capacity 32B uncensored VLM |
 | `qwen_vl` | `qwen36-35b-a3b-text-abliterated` | `Bahushruth/Qwen3.6-35B-A3B-abliterated-v4` | H100 | 70 GB | Uncensored 35B MoE text-only reasoning LLM |
@@ -169,7 +183,7 @@ flowchart LR
 | `qwen_vl` | `huihui-qwen3-vl-8b-abliterated` | `huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated` | L4 | 18 GB | Balanced 8B uncensored VLM for L4/T4 |
 | `qwen_vl` | `gemma-4-e4b-ultra-uncensored` | `llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic` | T4 | 6 GB | Lightweight uncensored Gemma 4 E4B VLM |
 | `qwen_vl` | `huihui-qwen3-vl-4b-abliterated` | `huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated` | T4 | 6 GB | Ultra-fast 4B uncensored VLM for T4 |
-| `qwen_vl` | `qwen38-27b` | `Qwen/Qwen3.8-27B` | A100 | 20 GB | Official Qwen3.8 27B VLM (original alignment) |
+| `qwen_vl` | `qwen38-27b` *(Default)* | `Qwen/Qwen3.8-27B` | A100 | 20 GB | Official Qwen3.8 27B VLM (original alignment) |
 | `qwen_vl` | `qwen3-vl-32b-instruct` | `Qwen/Qwen3-VL-32B-Instruct` | A100 | 24 GB | Official 32B VLM |
 | `qwen_vl` | `qwen36-35b-a3b` | `Qwen/Qwen3.6-35B-A3B` | H100 | 70 GB | Official 35B MoE, multimodal |
 | `qwen_vl` | `gemma-4-12b-it` | `google/gemma-4-12B-it` | L4 | 10 GB | Official Gemma 4 12B |
@@ -178,7 +192,7 @@ flowchart LR
 | `qwen_vl` | `qwen3-vl-4b-instruct` | `Qwen/Qwen3-VL-4B-Instruct` | T4 | 6 GB | Official 4B VLM |
 | `qwen_vl` | `bilge-9b-base` | `BILGEM-AI/Bilge-9B-base` | L4 | 18 GB | TÜBİTAK BİLGEM Turkish 9B **base** model (not chat-tuned; ChatML prompt). Gated: HF token + Bilge Community License |
 | `qwen_vl` | `bilge-gemma3-27b-translate` | `BILGEM-AI/Bilge-gemma3-27b-translate` | A100 | 20 GB | TÜBİTAK BİLGEM TR↔EN translation (Gemma 3 27B, accepts images). Gated: HF token + Bilge and Gemma terms |
-| `flux` | `krea-2-turbo-uncensored` *(Default)* | `unsloth/Krea-2-Turbo` | A100 | 34 GB | 8-step Krea 2 + `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` |
+| `flux` | `krea-2-turbo-uncensored` | `unsloth/Krea-2-Turbo` | A100 | 34 GB | 8-step Krea 2 + `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` |
 | `flux` | `krea-2-turbo-bnb-4bit` | `OzzyGT/Krea_2_Turbo_bnb_nf4` | L4 | 12 GB | 4-bit NF4 Krea-2-Turbo + TextFusion refusal LoRA |
 | `flux` | `moss-image-sft` | `OpenMOSS-Team/MOSS-Image-SFT` | L4 | 16 GB | Apache-2.0 native out-of-the-box uncensored model |
 | `flux` | `z-image-turbo` | `Tongyi-MAI/Z-Image-Turbo` | L4 | 16 GB | Fast 8-step Apache-2.0 photorealistic generator |
@@ -186,7 +200,7 @@ flowchart LR
 | `flux` | `chroma1-hd` | `lodestones/Chroma1-HD` | A100 | 28 GB | Fully uncensored Apache-2.0 FLUX-family + negative prompt |
 | `flux` | `flux-2-klein-4b` | `black-forest-labs/FLUX.2-klein-4B` | T4 | 13 GB | Lightweight 4-step FLUX.2 model |
 | `flux` | `flux-1-dev-bnb-4bit` | `diffusers/FLUX.1-dev-bnb-4bit` | T4 | 12 GB | Legacy 4-bit NF4 FLUX.1-dev T4 fallback |
-| `flux` | `krea-2-turbo-standard` | `unsloth/Krea-2-Turbo` | A100 | 34 GB | Krea 2 Turbo as released, no refusal-reduction LoRA |
+| `flux` | `krea-2-turbo-standard` *(Default)* | `unsloth/Krea-2-Turbo` | A100 | 34 GB | Krea 2 Turbo as released, no refusal-reduction LoRA |
 | `flux` | `krea-2-turbo-bnb-4bit-standard` | `OzzyGT/Krea_2_Turbo_bnb_nf4` | L4 | 12 GB | 4-bit Krea 2 Turbo, no refusal-reduction LoRA |
 | `tts_tr` | `chatterbox-multilingual-tr` | `ResembleAI/chatterbox` | T4 | 4 GB | MIT, native Turkish `tr` + voice clone |
 | `tts_tr` | `coqui-xtts-v2-tr` *(Default)* | `coqui/XTTS-v2` | T4 | 4 GB | Turkish + 6s reference voice clone |

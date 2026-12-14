@@ -438,9 +438,9 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(await screen.findByTestId('drive-auth-box')).toHaveTextContent(
-      'https://accounts.google.com/o/oauth2/auth?drive=1'
-    );
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.access }));
+    expect(within(await screen.findByTestId('drive-auth-box')).getByRole('link'))
+      .toHaveAttribute('href', 'https://accounts.google.com/o/oauth2/auth?drive=1');
 
     await user.click(
       within(screen.getByTestId('drive-auth-box')).getByRole('button', {
@@ -473,6 +473,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
 
     // Add account in Settings: auto-opens external URL + auto-starts loopback + allows manual paste
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.accounts }));
     await user.click(await screen.findByRole('button', { name: /add account/i }));
 
     await waitFor(() => {
@@ -622,6 +623,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
 
     // Check Settings still reflects updated acc-b usage (45.5) while acc-a keeps 99.0
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.accounts }));
     expect(screen.getByTestId('account-row-acc-a')).toHaveTextContent('99.0 CU');
     expect(screen.getByTestId('account-row-acc-b')).toHaveTextContent('45.5 CU');
 
@@ -680,6 +682,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.access }));
     await user.click(screen.getByRole('button', { name: /Connect Drive/i }));
 
     expect(await screen.findByTestId('drive-error-box')).toHaveTextContent(
@@ -723,22 +726,20 @@ describe('App Tauri IPC & Live Events Integration', () => {
       }
     });
 
-    const { container, unmount } = render(<App />);
+    const { unmount } = render(<App />);
     await waitFor(() => {
       expect(screen.getByTestId('topbar-account-switcher')).toHaveTextContent('acca@example.com');
     });
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.access }));
 
-    const driveCard = Array.from(container.querySelectorAll('div.card')).find((c) =>
-      c.textContent?.includes('Google Drive')
-    )!;
-    const driveSwitch = driveCard.querySelector('button.switch')!;
-    const driveInputs = driveCard.querySelectorAll('input.input');
-    const hfInput = driveInputs[0] as HTMLInputElement;
-    const pathInput = driveInputs[driveInputs.length - 1] as HTMLInputElement;
-
+    await user.click(screen.getByRole('tab', { name: 'Hugging Face' }));
+    const hfInput = screen.getByLabelText(translationsEn.settings.hfToken);
     await user.type(hfInput, 'token-unsaved-edit');
+    await user.click(screen.getByRole('tab', { name: 'Google Drive' }));
+    const driveSwitch = screen.getByRole('switch', { name: translationsEn.settings.useDriveCache });
+    const pathInput = screen.getByLabelText(translationsEn.settings.driveCachePath);
     await user.clear(pathInput);
     await user.type(pathInput, '/content/drive/MyDrive/unsaved-tauri-poll');
     await user.click(driveSwitch); // toggles use_drive_cache false
@@ -749,8 +750,8 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     expect(pollCount).toBeGreaterThan(initialPolls);
-    expect(hfInput.value).toBe('token-unsaved-edit');
-    expect(pathInput.value).toBe('/content/drive/MyDrive/unsaved-tauri-poll');
+    expect(hfInput).toHaveValue('token-unsaved-edit');
+    expect(pathInput).toHaveValue('/content/drive/MyDrive/unsaved-tauri-poll');
     expect(driveSwitch).not.toHaveClass('on');
 
     unmount();
@@ -765,12 +766,9 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     await user.click(preview.getByRole('button', { name: /Ayarlar/i }));
-    const previewDriveCard = Array.from(preview.container.querySelectorAll('div.card')).find((c) =>
-      c.textContent?.includes('Drive')
-    )!;
-    const previewSwitch = previewDriveCard.querySelector('button.switch')!;
-    const previewInputs = previewDriveCard.querySelectorAll('input.input');
-    const previewPathInput = previewInputs[previewInputs.length - 1] as HTMLInputElement;
+    await user.click(await screen.findByRole('tab', { name: translations.tr.settings.sections.access }));
+    const previewSwitch = preview.getByRole('switch', { name: translations.tr.settings.useDriveCache });
+    const previewPathInput = preview.getByLabelText(translations.tr.settings.driveCachePath);
 
     await user.click(previewSwitch);
     await user.clear(previewPathInput);
@@ -781,7 +779,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     expect(previewSwitch).toHaveClass('on');
-    expect(previewPathInput.value).toBe('/content/drive/MyDrive/unsaved-preview-poll');
+    expect(previewPathInput).toHaveValue('/content/drive/MyDrive/unsaved-preview-poll');
   });
 
   it('prevents an in-flight syncState poll started before a mutation from overwriting fresher post-mutation state', async () => {
@@ -903,6 +901,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.accounts }));
 
     // 1. Cancel mid-auto-loopback -> calls cancel_add_account & abandoned complete_add_account(null) rejects -> NO .toast error flash
     await user.click(await screen.findByRole('button', { name: /add account/i }));
@@ -1204,6 +1203,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
 
     // Navigate to Settings, change api_port to 9123 and generate an API key
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.api }));
     const openaiRow = screen.getByTestId('settings-openai-url-row');
     const apiCard = openaiRow.closest('div.card')!;
     const portInput = apiCard.querySelector('input[type="number"]') as HTMLInputElement;
@@ -1284,6 +1284,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
     currentDashboard.config.completed_tour_sections = tourSections;
 
     await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.api }));
     const apiCard = (await screen.findByTestId('settings-openai-url-row')).closest('div.card')!;
     const portInput = apiCard.querySelector('input[type="number"]') as HTMLInputElement;
     await user.clear(portInput);
@@ -1485,6 +1486,8 @@ describe('App Tauri IPC & Live Events Integration', () => {
     render(<App />);
     const card = await screen.findByTestId('service-card-qwen_vl');
     const retryBox = within(card).getByTestId('service-retry-gpus-qwen_vl');
+    // Fallback GPUs sit in the folded "new machine" options.
+    await user.click(within(retryBox).getByRole('button', { expanded: false }));
 
     await user.click(within(retryBox).getByRole('button', { name: 'L4' }));
     await user.click(within(retryBox).getByRole('button', { name: 'A100' }));
@@ -1516,11 +1519,13 @@ describe('App Tauri IPC & Live Events Integration', () => {
     render(<App />);
     const card = await screen.findByTestId('service-card-qwen_vl');
     const retryBox = within(card).getByTestId('service-retry-gpus-qwen_vl');
+    // Fallback GPUs sit in the folded "new machine" options.
+    await user.click(within(retryBox).getByRole('button', { expanded: false }));
     await user.click(within(retryBox).getByRole('button', { name: 'L4' }));
 
     expect(await screen.findByText(/config write failed: disk full/)).toBeInTheDocument();
     await waitFor(() =>
-      expect(retryBox).toHaveTextContent(translationsEn.services.retryAuto)
+      expect(retryBox).toHaveTextContent(translationsEn.services.retryNone)
     );
   });
   it('explains a failed background refresh and that it retries on its own', async () => {
@@ -1568,6 +1573,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
     render(<App />);
     await screen.findByTestId('service-card-qwen_vl');
     await user.click(screen.getByRole('button', { name: new RegExp(translationsEn.nav.settings) }));
+    await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.models }));
     const name = await screen.findByRole('textbox', { name: translationsEn.settings.modelNameLabel });
     await user.type(name, 'My model');
     await user.type(screen.getByRole('textbox', { name: translationsEn.settings.hfRepoLabel }), 'org/my-model');
@@ -1611,10 +1617,12 @@ describe('App Tauri IPC & Live Events Integration', () => {
     render(<App />);
     const card = await screen.findByTestId('service-card-qwen_vl');
     const retryBox = within(card).getByTestId('service-retry-gpus-qwen_vl');
+    // Fallback GPUs sit in the folded "new machine" options.
+    await user.click(within(retryBox).getByRole('button', { expanded: false }));
 
     await user.click(within(retryBox).getByRole('button', { name: 'L4' }));
     expect(await screen.findByText(/config write failed/)).toBeInTheDocument();
-    await waitFor(() => expect(retryBox).toHaveTextContent(translationsEn.services.retryAuto));
+    await waitFor(() => expect(retryBox).toHaveTextContent(translationsEn.services.retryNone));
 
     // Error toasts last TOAST_DURATION_MS.error; re-trigger shortly before the first one expires.
     const errorMs = TOAST_DURATION_MS.error;
@@ -1649,6 +1657,8 @@ describe('App Tauri IPC & Live Events Integration', () => {
     expect(region).toHaveAttribute('aria-live', 'polite');
 
     const retryBox = within(card).getByTestId('service-retry-gpus-qwen_vl');
+    // Fallback GPUs sit in the folded "new machine" options.
+    await user.click(within(retryBox).getByRole('button', { expanded: false }));
     await user.click(within(retryBox).getByRole('button', { name: 'L4' }));
 
     const toast = await within(region).findByText(/config write failed: disk full/);
@@ -2169,6 +2179,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
       );
       await screen.findByTestId('service-card-qwen_vl');
       await user.click(navButton(translationsEn.nav.settings));
+      await userEvent.setup().click(await screen.findByRole('tab', { name: translationsEn.settings.sections.updates }));
       await screen.findByTestId('settings-updates-card');
       await waitFor(() => expect(listeners.has('log-appended')).toBe(true));
       await act(async () => {
@@ -2184,5 +2195,112 @@ describe('App Tauri IPC & Live Events Integration', () => {
       });
       expect(commits).toBe(0);
     });
+  });
+
+  it('opens Settings directly on the Hugging Face tab from a gated-model error on ServiceCard', async () => {
+    const user = userEvent.setup();
+    currentDashboard.catalog.push({
+      id: 'bilge-gemma3-27b-translate',
+      service: 'qwen_vl',
+      name: 'BİLGE Gemma3 27B Translate',
+      hf_repo: 'BILGEM-AI/Bilge-gemma3-27b-translate',
+      recommended_gpu: 'A100',
+      vram_gb: 20,
+      description_en: 'Gated translation model',
+      description_tr: 'Erişim onaylı çeviri modeli',
+      supports_vision: true,
+      supports_voice_clone: false,
+      default_voice: null,
+      requires_hf_token: true,
+      custom_allowed: true,
+      is_custom: false,
+    });
+    currentDashboard.config.services.qwen_vl.selected_model_id = 'bilge-gemma3-27b-translate';
+    currentDashboard.services.qwen_vl.status = 'error';
+    currentDashboard.services.qwen_vl.active_model_id = 'bilge-gemma3-27b-translate';
+    currentDashboard.services.qwen_vl.error_code = 'HF_TOKEN_REQUIRED';
+    currentDashboard.services.qwen_vl.error_message =
+      'Hugging Face token required for `BİLGE Gemma3 27B Translate` (`BILGEM-AI/Bilge-gemma3-27b-translate`).';
+
+    render(<App />);
+    const hfBtn = await screen.findByTestId('service-open-hf-settings-qwen_vl');
+    await user.click(hfBtn);
+
+    const hfTab = await screen.findByRole('tab', { name: 'Hugging Face' });
+    expect(hfTab).toHaveAttribute('aria-selected', 'true');
+    const hfInput = screen.getByLabelText(translationsEn.settings.hfToken);
+    expect(hfInput).toBeVisible();
+  });
+
+  it('shows an error toast on Dashboard when start_service or start_service_on_machine rejects without an inline card error, and suppresses duplicates when an inline error matches', async () => {
+    const user = userEvent.setup();
+    let mode: 'no-inline' | 'matching-inline' = 'no-inline';
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'get_dashboard_state') return structuredClone(currentDashboard);
+      if (cmd === 'get_logs') return [];
+      if (cmd === 'get_mcp_activity') return [];
+      if (cmd === 'list_machines') {
+        return {
+          machines: [
+            {
+              id: 'ep-idle-1',
+              name: 'idle-l4',
+              origin: 'cli',
+              hardware: 'L4',
+              vram_gb: 24,
+              service: null,
+              status: 'running',
+            },
+          ],
+          request: null,
+        };
+      }
+      if (cmd === 'start_service') {
+        if (mode === 'matching-inline') {
+          currentDashboard.services.qwen_vl.status = 'error';
+          currentDashboard.services.qwen_vl.error_code = 'HF_TOKEN_REQUIRED';
+          currentDashboard.services.qwen_vl.error_message =
+            'Hugging Face token required for BILGEM-AI/Bilge-gemma3-27b-translate';
+          throw {
+            code: 'HF_TOKEN_REQUIRED',
+            message: 'Hugging Face token required for BILGEM-AI/Bilge-gemma3-27b-translate',
+          };
+        }
+        throw new Error('Machine is no longer available');
+      }
+      if (cmd === 'start_service_on_machine') {
+        throw new Error('Machine adoption failed');
+      }
+      return prevImpl ? prevImpl(cmd, args) : null;
+    });
+
+    render(<App />);
+    const card = await screen.findByTestId('service-card-qwen_vl');
+
+    // 1. Plain start rejects without setting runtime.error_message -> toast MUST appear.
+    await user.click(within(card).getByRole('button', { name: translationsEn.services.start }));
+    const region = document.querySelector('.toast-region') as HTMLElement;
+    await waitFor(() => expect(region).toHaveTextContent('Machine is no longer available'));
+
+    // Dismiss toast before next assertion.
+    await user.click(within(region).getByRole('button', { name: translationsEn.toasts.dismiss }));
+    await waitFor(() => expect(document.querySelector('.toast')).toBeNull());
+
+    // 2. Start with matching inline error -> inline alert appears and NO duplicate toast.
+    mode = 'matching-inline';
+    await user.click(within(card).getByRole('button', { name: translationsEn.services.start }));
+    await within(card).findByTestId('service-runtime-error');
+    expect(document.querySelector('.toast')).toBeNull();
+
+    // 3. start_service_on_machine rejects with sleeping/no inline error -> toast MUST appear.
+    currentDashboard.services.qwen_vl.status = 'sleeping';
+    currentDashboard.services.qwen_vl.error_code = null;
+    currentDashboard.services.qwen_vl.error_message = null;
+    const whereWrap = within(card).getByTestId('service-where-qwen_vl');
+    await user.click(within(whereWrap).getByRole('button', { name: translationsEn.services.where }));
+    await user.click(await screen.findByRole('option', { name: /idle-l4/ }));
+    await user.click(within(card).getByRole('button', { name: translationsEn.services.startOnMachine }));
+    await waitFor(() => expect(region).toHaveTextContent('Machine adoption failed'));
   });
 });

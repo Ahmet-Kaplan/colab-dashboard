@@ -17,6 +17,8 @@ import {
 import type { Translations } from '../i18n/translations';
 import { formatStatusMessage, formatUserError } from '../i18n/errorMessages';
 import { formatNumber } from '../lib/format';
+import { parseEligibleGpus } from '../lib/gpu';
+import { MachineRequestPanel } from './MachineRequestPanel';
 import type {
   LanguageCode,
   MachineInfo,
@@ -28,7 +30,9 @@ import type {
 } from '../types/api';
 import {
   getUsageHistory,
+  cancelMachineRequest,
   listMachines,
+  requestMachine,
   probeMachineLoad,
   stopMachine,
   subscribeToBackendEvents,
@@ -695,6 +699,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
   const [liveLoad, setLiveLoad] = useState(true);
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [confirm, setConfirm] = useState<MachineInfo | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
   const [range, setRange] = useState<UsageHistoryRange>('24h');
   const [history, setHistory] = useState<UsageHistoryReport | null>(null);
   const [showTable, setShowTable] = useState(false);
@@ -855,6 +860,39 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
     }
   };
 
+  // While a machine request is searching, follow its progress from the backend's cached
+  // snapshot (no `colab` call); a finished search also brings the new machine into the list.
+  const requestStatus = snap?.request?.status ?? null;
+  useEffect(() => {
+    if (requestStatus !== 'searching') return;
+    const id = setInterval(() => {
+      const snapEpoch = snapEpochRef.current;
+      listMachines(false)
+        .then((s) => {
+          if (snapEpoch !== snapEpochRef.current) return;
+          setSnap((prev) => (prev ? { ...prev, request: s.request, machines: s.machines } : s));
+          if (s.request?.status !== 'searching') void refreshList();
+        })
+        .catch(() => {
+          /* the next tick retries */
+        });
+    }, 2000);
+    return () => clearInterval(id);
+  }, [requestStatus, refreshList]);
+
+  const runRequestAction = async (action: () => Promise<MachinesSnapshot>) => {
+    setRequestBusy(true);
+    try {
+      const s = await action();
+      snapEpochRef.current += 1;
+      setSnap(s);
+    } catch (e) {
+      onToast?.(formatUserError(e, t), 'error');
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
   const usage = snap?.usage;
   const hasChart = (history?.samples.filter((s) => s.balance_cu != null).length ?? 0) >= 2;
   const balance = usage?.balance_cu ?? history?.current_balance_cu ?? null;
@@ -925,6 +963,17 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
             )}
           </span>
         </div>
+        <MachineRequestPanel
+          request={snap?.request ?? null}
+          eligibleGpus={parseEligibleGpus(snap?.usage.raw_output)}
+          t={t}
+          language={language}
+          busy={requestBusy || !snap}
+          onRequest={(gpu, highMem, retryGpus) =>
+            void runRequestAction(() => requestMachine(gpu, highMem, retryGpus))
+          }
+          onCancel={() => void runRequestAction(cancelMachineRequest)}
+        />
         {listError && (
           <div className="machines-error" role="alert" data-testid="machines-list-error">
             <AlertTriangle size={13} aria-hidden="true" />

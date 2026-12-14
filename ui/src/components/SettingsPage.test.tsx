@@ -132,6 +132,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
         onResetAllTours={vi.fn().mockResolvedValue(undefined)}
       />
     );
+    await user.click(screen.getByRole('tab', { name: 'Models' }));
     await user.click(screen.getByRole('button', { name: t.settings.serviceLabel }));
     const options = within(screen.getByRole('listbox')).getAllByRole('option');
     const labels = options.map((o) => o.textContent ?? '');
@@ -150,6 +151,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     const { container } = render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: false })}
         driveState={{
           drive_status: 'disabled',
@@ -172,14 +174,13 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     expect(primaryButtons.length).toBeGreaterThanOrEqual(1);
     expect(primaryButtons[0]).toHaveTextContent('Save');
 
-    // Drive card has one switch and drive_cache_path is its last input.input
+    // Locate the cache path by its accessible label, independent of the advanced fields.
     const cards = Array.from(container.querySelectorAll('div.card'));
     const driveCard = cards.find((c) => c.textContent?.includes('Google Drive'));
     expect(driveCard).toBeDefined();
     const switches = driveCard!.querySelectorAll('button.switch');
     expect(switches).toHaveLength(1);
-    const driveInputs = driveCard!.querySelectorAll('input.input');
-    const pathInput = driveInputs[driveInputs.length - 1] as HTMLInputElement;
+    const pathInput = screen.getByLabelText(t.settings.driveCachePath) as HTMLInputElement;
     expect(pathInput).toBeDisabled();
 
     await user.click(switches[0]);
@@ -221,7 +222,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     expect(screen.getByTestId('settings-guidance-progress')).toHaveTextContent('2 of 7 page tours seen');
   });
 
-  it('wraps every settings-grid card in a padded item so WebKitGTK columns stay aligned', () => {
+  it('groups general preferences and exposes one settings panel at a time', () => {
     const { container } = render(
       <SettingsPage
         config={makeConfig()}
@@ -241,7 +242,9 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
       />
     );
     const children = Array.from(container.querySelector('.settings-grid')!.children);
-    expect(children.length).toBeGreaterThanOrEqual(5);
+    expect(children).toHaveLength(4);
+    expect(screen.getAllByRole('tab')).toHaveLength(6);
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('General');
     for (const child of children) {
       expect(child).toHaveClass('settings-grid-item');
       expect(child.firstElementChild).toHaveClass('card');
@@ -267,6 +270,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     ];
     const { rerender } = render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'disabled',
@@ -294,6 +298,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
       };
       rerender(
         <SettingsPage
+        request={{ section: 'access' }}
           config={makeConfig({ use_drive_cache: true })}
           driveState={driveState}
           t={t}
@@ -320,6 +325,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     // Switch to auth_required and confirm auth URL + confirmDriveAuth
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'auth_required',
@@ -338,10 +344,12 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     );
 
     const authLink = screen.getByRole('link', {
-      name: 'https://accounts.google.com/o/oauth2/auth?mock=1',
+      name: t.drive.openUrl,
     });
     expect(authLink).toHaveAttribute('href', 'https://accounts.google.com/o/oauth2/auth?mock=1');
 
+    expect(screen.queryByRole('button', { name: t.settings.driveConnect })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Hugging Face' }));
     await user.click(screen.getByRole('button', { name: /Confirm Drive Authorized/i }));
     expect(onConfirmDriveAuth).toHaveBeenCalledTimes(1);
   });
@@ -364,6 +372,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         accounts={makeAccounts()}
         activeAccountId="acc-1"
@@ -451,6 +460,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         accounts={makeAccounts()}
         activeAccountId="acc-1"
@@ -480,6 +490,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     const { container, rerender } = render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={initialConfig}
         t={t}
         onSaveConfig={onSaveConfig}
@@ -493,8 +504,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
       c.textContent?.includes('Google Drive')
     )!;
     const driveSwitch = driveCard.querySelector('button.switch')!;
-    const driveInputs = driveCard.querySelectorAll('input.input');
-    const pathInput = driveInputs[driveInputs.length - 1] as HTMLInputElement;
+    const pathInput = screen.getByLabelText(t.settings.driveCachePath) as HTMLInputElement;
 
     await user.click(driveSwitch);
     await user.clear(pathInput);
@@ -504,6 +514,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     // Rerender with a new object reference holding identical config values (simulates poll)
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: false })}
         t={t}
         onSaveConfig={onSaveConfig}
@@ -519,6 +530,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     // Genuine backend config update still syncs draft
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({
           use_drive_cache: true,
           drive_cache_path: '/content/drive/MyDrive/saved-from-backend',
@@ -561,6 +573,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         accounts={makeAccounts()}
         activeAccountId="acc-1"
@@ -632,6 +645,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     const { rerender } = render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'error',
@@ -655,6 +669,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'mounted',
@@ -676,6 +691,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     // Also verify disabled clears driveActionError
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'auth_required',
@@ -698,6 +714,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     rerender(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: false })}
         driveState={{
           drive_status: 'disabled',
@@ -721,6 +738,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     const mismatched = makeAccounts().map((a) => ({ ...a, is_active: true }));
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         accounts={mismatched}
         activeAccountId="acc-2"
@@ -745,6 +763,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     const { container } = render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: false })}
         driveState={{
           drive_status: 'disabled',
@@ -799,6 +818,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         t={t}
         onSaveConfig={vi.fn().mockResolvedValue(undefined)}
@@ -833,6 +853,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     render(
       <SettingsPage
+        request={{ section: 'accounts' }}
         config={makeConfig()}
         accounts={accounts}
         activeAccountId="acc-1"
@@ -864,6 +885,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     const onOpenOnboarding = vi.fn();
     render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'configured',
@@ -883,6 +905,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     expect(screen.getByTestId('drive-status-badge')).toHaveTextContent('Configured');
     expect(screen.getByTestId('drive-no-vm-hint')).toHaveTextContent('No active Colab VM is running');
+    await user.click(screen.getByRole('tab', { name: t.settings.sections.general }));
     await user.click(screen.getByTestId('settings-setup-check-btn'));
     expect(onOpenOnboarding).toHaveBeenCalledTimes(1);
   });
@@ -898,6 +921,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     const { container } = render(
       <SettingsPage
+        request={{ section: 'api' }}
         config={makeConfig({ api_port: 8765, api_key: null })}
         openaiBaseUrl="http://127.0.0.1:8765/openai/v1"
         anthropicBaseUrl="http://127.0.0.1:8765/anthropic"
@@ -938,14 +962,14 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
 
     // Generate, toggle visibility, copy, and clear API key
     const keyInput = screen.getByTestId('settings-api-key-input') as HTMLInputElement;
-    expect(keyInput.type).toBe('text');
+    expect(keyInput.type).toBe('password');
     await user.click(screen.getByRole('button', { name: t.settings.generateKey }));
     expect(keyInput.value).toMatch(/^sk-colab-[0-9a-f]{48}$/);
 
     await user.click(screen.getByTestId('settings-toggle-api-key'));
-    expect(keyInput.type).toBe('password');
-    await user.click(screen.getByTestId('settings-toggle-api-key'));
     expect(keyInput.type).toBe('text');
+    await user.click(screen.getByTestId('settings-toggle-api-key'));
+    expect(keyInput.type).toBe('password');
 
     const generated = keyInput.value;
     await user.click(screen.getByTestId('settings-copy-api-key'));
@@ -1045,6 +1069,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     await user.tab();
     expect(cooldown.value).toBe('5');
 
+    await user.click(screen.getByRole('tab', { name: t.settings.sections.api }));
     const mcp = screen.getByLabelText(t.settings.mcpPort) as HTMLInputElement;
     await user.clear(mcp);
     await user.type(mcp, '99999');
@@ -1084,6 +1109,7 @@ describe('SettingsPage error sanitizing', () => {
   it('sanitizes the backend drive_error shown in the Drive card', () => {
     render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={makeConfig({ use_drive_cache: true })}
         driveState={{
           drive_status: 'error',
@@ -1121,6 +1147,7 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
   ) {
     render(
       <SettingsPage
+        request={{ section: 'access' }}
         config={config}
         driveState={driveState}
         t={t}
@@ -1137,8 +1164,9 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
   it('is closed and empty by default, and saves nothing new (shared client stays)', async () => {
     const user = userEvent.setup();
     const onSave = renderPage(makeConfig());
-    const box = screen.getByTestId('drive-client') as HTMLDetailsElement;
-    expect(box.open).toBe(false);
+    expect(screen.getByTestId('drive-client')).not.toBeVisible();
+    expect(screen.getByLabelText(t.settings.hfToken)).not.toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Google Drive', selected: true })).toHaveTextContent('Google Drive');
     expect(screen.queryByTestId('drive-client-reauth')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: t.settings.save }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
@@ -1147,10 +1175,75 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     expect(onSave.mock.calls[0][0]).not.toHaveProperty('drive_client_secret');
   });
 
+  it('keeps a masked wizard draft across page tabs and Drive refreshes, then saves from Review', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      config: makeConfig(), t, onSaveConfig: save, onAddCustomModel: vi.fn(),
+      onRemoveCustomModel: vi.fn(), onResetAllTours: vi.fn(),
+    };
+    const { rerender } = render(<SettingsPage {...props} />);
+    const general = screen.getByRole('tab', { name: 'General' });
+    await user.click(general);
+    await user.keyboard('{ArrowRight}');
+    const access = screen.getByRole('tab', { name: 'Model access' });
+    expect(access).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    const token = screen.getByLabelText(t.settings.hfToken);
+    await user.type(token, 'synthetic-private-value');
+    await user.click(screen.getByRole('button', { name: t.settings.showKey }));
+    expect(token).toHaveAttribute('type', 'text');
+    await user.click(general);
+    rerender(<SettingsPage {...props} config={makeConfig({ use_drive_cache: true })} />);
+    await user.click(access);
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('synthetic-private-value');
+    await user.click(screen.getByRole('button', { name: t.settings.wizard.reviewAction }));
+    const review = screen.getByRole('tabpanel', { name: 'Review' });
+    expect(review).not.toHaveTextContent('synthetic-private-value');
+    expect(review).toHaveTextContent(props.config.drive_cache_path);
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: t.settings.wizard.finish }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      hf_token: 'synthetic-private-value', use_drive_cache: true,
+    }));
+  });
+
+  it('navigates tabs by keyboard, preserves edits, and masks credentials on return', async () => {
+    const user = userEvent.setup();
+    const save = renderPage(makeConfig());
+    const drive = screen.getByRole('tab', { name: 'Google Drive' });
+    const hf = screen.getByRole('tab', { name: 'Hugging Face' });
+    const review = screen.getByRole('tab', { name: t.settings.wizard.review });
+    await user.click(screen.getByRole('switch', { name: t.settings.useDriveCache }));
+    await user.click(drive);
+    await user.keyboard('{ArrowLeft}');
+    expect(review).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Review' })).toBeVisible();
+    await user.keyboard('{Home}{ArrowRight}');
+    expect(hf).toHaveFocus();
+    expect(hf).toHaveAttribute('aria-selected', 'true');
+    const panel = screen.getByRole('tabpanel', { name: 'Hugging Face' });
+    expect(hf).toHaveAttribute('aria-controls', panel.id);
+    const token = within(panel).getByLabelText(t.settings.hfToken);
+    await user.type(token, 'example');
+    await user.click(within(panel).getByRole('button', { name: t.settings.showKey }));
+    expect(token).toHaveAttribute('type', 'text');
+    await user.click(drive);
+    expect(screen.getByRole('switch', { name: t.settings.useDriveCache })).toBeChecked();
+    await user.keyboard('{End}');
+    expect(review).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('example');
+    await user.click(screen.getByRole('button', { name: t.settings.save }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ hf_token: 'example', use_drive_cache: true }));
+  });
+
   it('saves a trimmed client, hides the secret by default and asks to save before connecting', async () => {
     const user = userEvent.setup();
     const onSave = renderPage(makeConfig({ use_drive_cache: true }));
-    await user.click(screen.getByText(t.settings.driveClientSection));
+    await user.click(screen.getByRole('button', { name: /Advanced OAuth/ }));
     const id = screen.getByLabelText(t.settings.driveClientId) as HTMLInputElement;
     const secret = screen.getByLabelText(t.settings.driveClientSecret) as HTMLInputElement;
     expect(secret.type).toBe('password');
@@ -1180,7 +1273,8 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     const onSave = renderPage(
       makeConfig({ drive_client_id: 'my-client.apps.example', drive_client_secret: 'my-secret' })
     );
-    expect((screen.getByTestId('drive-client') as HTMLDetailsElement).open).toBe(true);
+    await user.click(screen.getByRole('button', { name: /Advanced OAuth/ }));
+    expect(screen.getByTestId('drive-client')).toBeVisible();
     await user.clear(screen.getByLabelText(t.settings.driveClientId));
     await user.clear(screen.getByLabelText(t.settings.driveClientSecret));
     await user.click(screen.getByRole('button', { name: t.settings.save }));
@@ -1204,23 +1298,26 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     expect(screen.queryByTestId('drive-client-in-use')).not.toBeInTheDocument();
   });
 
-  it('opens with the hint when a login made with an own client outlives the setting', () => {
+  it('shows a hint when a login made with an own client outlives the setting', async () => {
+    const user = userEvent.setup();
     renderPage(makeConfig({ use_drive_cache: true }), {
       ...DRIVE,
       drive_persistent_configured: true,
       drive_client_reauth_needed: true,
     });
-    expect((screen.getByTestId('drive-client') as HTMLDetailsElement).open).toBe(true);
+    await user.click(screen.getByRole('button', { name: /Advanced OAuth/ }));
+    expect(screen.getByTestId('drive-client')).toBeVisible();
     expect(screen.getByTestId('drive-client-reauth')).toHaveTextContent(
       t.settings.driveClientReauthShared
     );
   });
 
-  it('with the model cache off the saved login can still be removed and the hint says where Connect is', () => {
+  it('with the model cache off the saved login can still be removed and the hint says where Connect is', async () => {
     renderPage(
       makeConfig({ drive_client_id: 'my-client.apps.example', drive_client_secret: 'my-secret' }),
       { ...DRIVE, drive_persistent_configured: true, drive_client_reauth_needed: true }
     );
+    await userEvent.setup().click(screen.getByRole('button', { name: /Advanced OAuth/ }));
     expect(screen.getByRole('button', { name: t.settings.drivePersistentClear })).toBeEnabled();
     expect(screen.queryByRole('button', { name: t.settings.driveConnect })).not.toBeInTheDocument();
     const hint = screen.getByTestId('drive-client-reauth');

@@ -1088,7 +1088,8 @@ def test_models_catalog_json_f8_invariants():
     assert "diffusers/FLUX.2-dev-bnb-4bit" in repos
 
     defaults = [e for e in catalog if e.get("is_default")]
-    assert {e["id"] for e in defaults} == {"huihui-qwen38-27b-abliterated", "krea-2-turbo-uncensored"}
+    assert {e["id"] for e in defaults} == {"qwen38-27b", "krea-2-turbo-standard"}
+    assert not any(e.get("uncensored") for e in defaults)
 
     # `name` is a required Rust field: one entry without it makes the app silently fall back to
     # its 4-entry built-in catalog. Every entry carries at least the first entry's keys.

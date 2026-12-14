@@ -65,13 +65,13 @@ export function useDashboardData(showToast: ShowToast) {
     if (loadedLanguage) cacheLanguage(loadedLanguage);
   }, [loadedLanguage]);
 
-  const syncState = useCallback(async () => {
+  const syncState = useCallback(async (): Promise<DashboardState | null> => {
     const startEpoch = mutationEpochRef.current;
     try {
       const next = await getDashboardState();
-      if (startEpoch !== mutationEpochRef.current) return;
+      if (startEpoch !== mutationEpochRef.current) return null;
       // A poll that starts and finishes during a pending config save would revert the edit.
-      if (configSavesInFlightRef.current > 0 && shaSyncedRef.current) return;
+      if (configSavesInFlightRef.current > 0 && shaSyncedRef.current) return null;
       if (!shaSyncedRef.current) {
         shaSyncedRef.current = true;
         try {
@@ -80,11 +80,12 @@ export function useDashboardData(showToast: ShowToast) {
         } catch {
           // ignore if backend does not support sha sync yet
         }
-        if (startEpoch !== mutationEpochRef.current) return;
+        if (startEpoch !== mutationEpochRef.current) return null;
       }
+      const normalized = normalizeDashboardState(next);
       hasStateRef.current = true;
       setBootError(null);
-      setState(normalizeDashboardState(next));
+      setState(normalized);
       if (!setupCheckedRef.current && !next.config.onboarding_dismissed) {
         setupCheckedRef.current = true;
         void syncSetup();
@@ -96,6 +97,7 @@ export function useDashboardData(showToast: ShowToast) {
       ) {
         setUsageLoading(false);
       }
+      return normalized;
     } catch (e) {
       if (!hasStateRef.current) {
         setBootError(e ?? new Error(''));
@@ -104,6 +106,7 @@ export function useDashboardData(showToast: ShowToast) {
         const detail = formatUserError(e, tt).replace(/([^.!?…])$/, '$1.');
         showToast(`${tt.toasts.syncFailed} ${detail} ${tt.toasts.syncFailedHint}`, 'error');
       }
+      return null;
     }
   }, [showToast, syncSetup]);
 

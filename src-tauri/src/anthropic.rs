@@ -97,7 +97,7 @@ pub async fn messages(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
         cfg.services
             .get(&ServiceId::QwenVl)
             .map(|s| s.selected_model_id.clone())
-            .unwrap_or_else(|| "huihui-qwen38-27b-abliterated".to_string())
+            .unwrap_or_else(|| "qwen38-27b".to_string())
     };
 
     let (openai_req, req_model, is_stream) =

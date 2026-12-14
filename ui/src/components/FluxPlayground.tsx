@@ -43,6 +43,8 @@ interface FluxPlaygroundProps {
   onPendingPromptConsumed?: () => void;
   t: Translations;
   onStartService: () => void;
+  /** Remembers the picked model as the service's selected model (saved in the app config). */
+  onSelectModel?: (modelId: string) => void;
 }
 
 const SIZE_OPTIONS: DarkSelectOption[] = [
@@ -91,6 +93,7 @@ export const FluxPlayground: React.FC<FluxPlaygroundProps> = ({
   onPendingPromptConsumed,
   t,
   onStartService,
+  onSelectModel,
 }) => {
   const [modelId, setModelId] = useState(selectedModelId);
   const [prompt, setPrompt] = useState('');
@@ -355,7 +358,10 @@ export const FluxPlayground: React.FC<FluxPlaygroundProps> = ({
             <DarkSelect
               value={modelId}
               options={modelOptions}
-              onChange={setModelId}
+              onChange={(val) => {
+                setModelId(val);
+                onSelectModel?.(val);
+              }}
               ariaLabel={t.flux.modelLabel}
             />
           </div>

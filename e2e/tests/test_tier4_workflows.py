@@ -484,6 +484,7 @@ def test_t4_05_release_readiness_hot_rebind_mcp_hygiene_and_zero_orphans(
     nav = ui.page.locator("nav button.nav-item")
     by_text = nav.filter(has_text=re.compile(r"Settings|Ayarlar", re.I))
     (by_text.first if by_text.count() >= 1 else nav.last).click()
+    ui.page.locator("#settings-tab-api").click()
     api_card = ui.page.locator("div.card:not([data-tour='settings-idle'])").filter(
         has=ui.page.locator("h3", has_text=re.compile(r"Local (OpenAI )?API|API Router|Dual .*API|Yerel .*API", re.I))
     )
@@ -745,6 +746,7 @@ def test_t4_07_claude_code_and_codex_dual_router_port_rebind_workflow(
     nav = ui.page.locator("nav button.nav-item")
     by_set = nav.filter(has_text=re.compile(r"Settings|Ayarlar", re.I))
     (by_set.first if by_set.count() >= 1 else nav.last).click()
+    ui.page.locator("#settings-tab-api").click()
     body_txt = ui.page.locator("body").inner_text()
     assert f":{p1}/openai/v1" in body_txt and f":{p1}/anthropic" in body_txt
     ui.stop()

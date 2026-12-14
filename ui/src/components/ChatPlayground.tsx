@@ -66,6 +66,8 @@ interface ChatPlaygroundProps {
   onPendingPromptConsumed?: () => void;
   t: Translations;
   onStartService: () => void;
+  /** Remembers the picked model as the service's selected model (saved in the app config). */
+  onSelectModel?: (modelId: string) => void;
 }
 
 export const ChatPlayground: React.FC<ChatPlaygroundProps> = ({
@@ -81,6 +83,7 @@ export const ChatPlayground: React.FC<ChatPlaygroundProps> = ({
   onPendingPromptConsumed,
   t,
   onStartService,
+  onSelectModel,
 }) => {
   const store = useSyncExternalStore(chatManager.subscribe, chatManager.getSnapshot);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -366,9 +369,12 @@ export const ChatPlayground: React.FC<ChatPlaygroundProps> = ({
               <DarkSelect
                 value={currentModelId}
                 options={modelOptions}
-                onChange={(val) =>
-                  activeThread && void chatManager.updateThreadMeta(activeThread.id, { model_id: val })
-                }
+                onChange={(val) => {
+                  if (activeThread) {
+                    void chatManager.updateThreadMeta(activeThread.id, { model_id: val });
+                  }
+                  onSelectModel?.(val);
+                }}
                 ariaLabel={t.services.model}
               />
             </div>

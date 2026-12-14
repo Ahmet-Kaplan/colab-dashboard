@@ -84,6 +84,7 @@ pub enum ServiceStatus {
 #[serde(rename_all = "snake_case")]
 pub enum BootStage {
     Idle,
+    CheckingAccess,
     ProvisioningVm,
     MountingDrive,
     UploadingWorker,
@@ -100,6 +101,7 @@ impl BootStage {
     pub fn stage_index(self) -> u8 {
         match self {
             BootStage::Idle => 0,
+            BootStage::CheckingAccess => 0,
             BootStage::ProvisioningVm => 1,
             BootStage::MountingDrive => 2,
             BootStage::UploadingWorker => 3,
@@ -646,6 +648,13 @@ pub struct AppState {
     pub usage_history: crate::usage_history::UsageHistoryStore,
     pub machines: Mutex<crate::machines::MachinesCache>,
     pub machine_probe_lock: Mutex<()>,
+    /// The "request a machine" search (see `colab::machine_request`).
+    pub machine_request: std::sync::Mutex<crate::colab::machine_request::MachineRequestSlot>,
+    /// Fallback GPUs approved for the start in progress only (never written to the config).
+    pub once_retry_gpus:
+        std::sync::Mutex<HashMap<crate::config::ServiceId, Vec<crate::config::GpuType>>>,
+    /// Requested machines whose release (`colab stop`) is in flight.
+    pub releasing_spares: std::sync::Mutex<std::collections::HashSet<String>>,
     pub last_update_check: RwLock<Option<crate::updater::UpdateCheckResult>>,
     pub metrics: RuntimeMetrics,
     alert_cooldowns: std::sync::Mutex<HashMap<String, std::time::Instant>>,
@@ -866,6 +875,9 @@ impl AppState {
             usage_history,
             machines: Mutex::new(crate::machines::MachinesCache::default()),
             machine_probe_lock: Mutex::new(()),
+            machine_request: std::sync::Mutex::new(Default::default()),
+            once_retry_gpus: std::sync::Mutex::new(Default::default()),
+            releasing_spares: std::sync::Mutex::new(Default::default()),
             last_update_check: RwLock::new(None),
             metrics: RuntimeMetrics::default(),
             alert_cooldowns: std::sync::Mutex::new(HashMap::new()),
@@ -1351,7 +1363,11 @@ impl AppState {
                 };
                 rt.progress.stage = stage;
                 rt.progress.stage_index = stage_index;
-                rt.progress.stage_total = BOOT_STAGE_TOTAL;
+                rt.progress.stage_total = if stage == BootStage::CheckingAccess {
+                    0
+                } else {
+                    BOOT_STAGE_TOTAL
+                };
                 rt.progress.percent = percent;
                 if detail.is_some() {
                     rt.progress.detail = detail;

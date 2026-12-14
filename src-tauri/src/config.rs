@@ -237,28 +237,44 @@ pub struct ServiceConfig {
     /// service fields that appear in the serialized defaults.
     #[serde(default)]
     pub mount_drive: Option<bool>,
+    /// The GPU the user last picked for each model (model id -> choice). Memory only: `gpu` and
+    /// `high_mem` above stay what a start uses; the UI copies a remembered choice into them when
+    /// that model is selected again. Always serialized (see `mount_drive`).
+    #[serde(default)]
+    pub model_gpus: std::collections::BTreeMap<String, ModelGpuChoice>,
+}
+
+/// A remembered GPU choice for one model (see [`ServiceConfig::model_gpus`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelGpuChoice {
+    pub gpu: GpuType,
+    #[serde(default)]
+    pub high_mem: bool,
 }
 
 impl ServiceConfig {
     pub fn default_for(service: ServiceId) -> Self {
         match service {
+            // Defaults are official (vendor-aligned) releases; uncensored fine-tunes are opt-in.
             ServiceId::QwenVl => Self {
-                selected_model_id: "huihui-qwen38-27b-abliterated".to_string(),
+                selected_model_id: "qwen38-27b".to_string(),
                 gpu: GpuType::A100,
                 high_mem: false,
                 idle_timeout_minutes: default_idle_timeout(),
                 local_port: service.default_local_port(),
                 retry_gpus: Vec::new(),
                 mount_drive: None,
+                model_gpus: Default::default(),
             },
             ServiceId::Flux => Self {
-                selected_model_id: "krea-2-turbo-uncensored".to_string(),
+                selected_model_id: "krea-2-turbo-standard".to_string(),
                 gpu: GpuType::A100,
                 high_mem: false,
                 idle_timeout_minutes: default_idle_timeout(),
                 local_port: service.default_local_port(),
                 retry_gpus: Vec::new(),
                 mount_drive: None,
+                model_gpus: Default::default(),
             },
             ServiceId::TtsTr => Self {
                 selected_model_id: "coqui-xtts-v2-tr".to_string(),
@@ -268,9 +284,10 @@ impl ServiceConfig {
                 local_port: service.default_local_port(),
                 retry_gpus: Vec::new(),
                 mount_drive: None,
+                model_gpus: Default::default(),
             },
-            // L4 first; only T4 as capacity fallback. An empty list would walk
-            // L4 -> A100 -> H100 (costly CU, minutes of PTX JIT for Cycles).
+            // L4 first; only T4 as capacity fallback (never the costly A100/H100, whose PTX JIT
+            // for Cycles also takes minutes). Fallbacks are opt-in: an empty list means L4 only.
             ServiceId::Blender => Self {
                 selected_model_id: BLENDER_DEFAULT_MODEL_ID.to_string(),
                 gpu: GpuType::L4,
@@ -279,6 +296,7 @@ impl ServiceConfig {
                 local_port: service.default_local_port(),
                 retry_gpus: vec![GpuType::T4],
                 mount_drive: None,
+                model_gpus: Default::default(),
             },
         }
     }
@@ -373,6 +391,11 @@ pub struct AppConfig {
     pub use_drive_cache: bool,
     #[serde(default = "default_drive_cache_path")]
     pub drive_cache_path: String,
+    /// Whether the saved permanent Drive login (rclone) may be used on the Colab VM. Off by
+    /// default: since 2026-12-12 Colab removes a runtime within seconds after rclone connects
+    /// to Google Drive from it, which made every start fail. `true` tries it again.
+    #[serde(default)]
+    pub drive_rclone_on_vm: bool,
     /// Optional user-owned Google OAuth client for the permanent Drive login (rclone). `None`
     /// keeps rclone's shared client. Used only when a new Drive login is made.
     #[serde(default)]
@@ -430,6 +453,7 @@ impl Default for AppConfig {
             hf_token: None,
             use_drive_cache: false,
             drive_cache_path: default_drive_cache_path(),
+            drive_rclone_on_vm: false,
             drive_client_id: None,
             drive_client_secret: None,
             daily_cu_limit: None,
@@ -1082,6 +1106,48 @@ pub fn parse_catalog_json(raw: &str) -> Result<Vec<ModelEntry>, serde_json::Erro
 fn fallback_catalog() -> Vec<ModelEntry> {
     vec![
         ModelEntry {
+            id: "qwen38-27b".to_string(),
+            service: ServiceId::QwenVl,
+            name: "Qwen3.8 27B (Official, Vision)".to_string(),
+            hf_repo: "Qwen/Qwen3.8-27B".to_string(),
+            recommended_gpu: GpuType::A100,
+            vram_gb: 20.0,
+            description_en: "Official Qwen3.8 27B vision-language model (4-bit on A100, BF16 on H100).".to_string(),
+            description_tr: "Resmî Qwen3.8 27B görsel-dil modeli (A100'de 4-bit, H100'de BF16).".to_string(),
+            supports_vision: true,
+            supports_voice_clone: false,
+            supports_image_reference: false,
+            max_reference_images: 0,
+            default_voice: None,
+            default_lora: None,
+            requires_hf_token: false,
+            uncensored: false,
+            custom_allowed: true,
+            is_custom: false,
+            is_default: true,
+        },
+        ModelEntry {
+            id: "krea-2-turbo-standard".to_string(),
+            service: ServiceId::Flux,
+            name: "Krea 2 Turbo (Standard, A100)".to_string(),
+            hf_repo: "unsloth/Krea-2-Turbo".to_string(),
+            recommended_gpu: GpuType::A100,
+            vram_gb: 34.0,
+            description_en: "8-step Krea 2 Turbo as released, without the refusal-reduction LoRA.".to_string(),
+            description_tr: "Ret azaltma LoRA'sı olmadan, yayımlandığı haliyle 8 adımlı Krea 2 Turbo.".to_string(),
+            supports_vision: false,
+            supports_voice_clone: false,
+            supports_image_reference: true,
+            max_reference_images: 4,
+            default_voice: None,
+            default_lora: Some("none".to_string()),
+            requires_hf_token: false,
+            uncensored: false,
+            custom_allowed: true,
+            is_custom: false,
+            is_default: true,
+        },
+        ModelEntry {
             id: "huihui-qwen38-27b-abliterated".to_string(),
             service: ServiceId::QwenVl,
             name: "Huihui Qwen3.8 27B (Abliterated)".to_string(),
@@ -1100,7 +1166,7 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             uncensored: true,
             custom_allowed: true,
             is_custom: false,
-            is_default: true,
+            is_default: false,
         },
         ModelEntry {
             id: "krea-2-turbo-uncensored".to_string(),
@@ -1121,7 +1187,7 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             uncensored: true,
             custom_allowed: true,
             is_custom: false,
-            is_default: true,
+            is_default: false,
         },
         ModelEntry {
             id: "flux-2-dev-bnb-4bit".to_string(),
@@ -1683,25 +1749,34 @@ mod tests {
     #[test]
     fn default_service_configs_and_fallback_catalog_use_upgraded_models() {
         let qwen_cfg = ServiceConfig::default_for(ServiceId::QwenVl);
-        assert_eq!(qwen_cfg.selected_model_id, "huihui-qwen38-27b-abliterated");
+        assert_eq!(qwen_cfg.selected_model_id, "qwen38-27b");
         assert_eq!(qwen_cfg.gpu, GpuType::A100);
 
         let flux_cfg = ServiceConfig::default_for(ServiceId::Flux);
-        assert_eq!(flux_cfg.selected_model_id, "krea-2-turbo-uncensored");
+        assert_eq!(flux_cfg.selected_model_id, "krea-2-turbo-standard");
         assert_eq!(flux_cfg.gpu, GpuType::A100);
 
         let fallback = fallback_catalog();
         assert!(fallback.iter().any(|m| {
             m.id == "huihui-qwen38-27b-abliterated"
                 && m.hf_repo == "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
-                && m.is_default
+                && !m.is_default
         }));
+        // No uncensored model is ever the default, in either catalog; each default selection
+        // exists in both and is the entry flagged `is_default`.
+        for catalog in [fallback_catalog(), parse_catalog_json(include_str!("../../colab-workers/models_catalog.json")).unwrap()] {
+            assert!(catalog.iter().all(|m| !(m.uncensored && m.is_default)));
+            for cfg in [&qwen_cfg, &flux_cfg] {
+                let entry = catalog.iter().find(|m| m.id == cfg.selected_model_id).unwrap();
+                assert!(entry.is_default && !entry.uncensored, "{}", entry.id);
+            }
+        }
         assert!(fallback.iter().any(|m| {
             m.id == "krea-2-turbo-uncensored"
                 && m.hf_repo == "unsloth/Krea-2-Turbo"
                 && m.default_lora.as_deref()
                     == Some("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora")
-                && m.is_default
+                && !m.is_default
         }));
         assert!(fallback.iter().any(|m| {
             m.id == "flux-2-dev-bnb-4bit" && m.hf_repo == "diffusers/FLUX.2-dev-bnb-4bit"

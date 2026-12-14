@@ -60,6 +60,29 @@ compute_source_fingerprint() {
   printf '%s:%s:%s\n' "$rev" "$dirty" "$tree_hash"
 }
 
+# Desktop notification, only when started without a terminal (KDE launcher, file manager, menu
+# entry): there the build output goes to the journal and nothing else would tell the user why no
+# window has appeared yet.
+notify() {
+  [[ -t 1 ]] && return 0
+  command -v notify-send >/dev/null 2>&1 || return 0
+  notify-send -a "Colab Dashboard" -i colab-dashboard "$@" >/dev/null 2>&1 || true
+}
+
+# One run.sh at a time. Without this, a second launch while the first is still rebuilding starts a
+# second build (rewriting ui/dist under the first one) and, once done, kills the window the first
+# run has just opened. The lock is taken before the rebuild decision and released before the app
+# starts (fd 9 is closed for every child, so neither the build nor the app inherits it).
+LOCK_FILE="$ROOT_DIR/src-tauri/target/.run.lock"
+mkdir -p "$(dirname "$LOCK_FILE")"
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  echo "[run] Another run.sh is already building or launching — waiting for it to finish..."
+  notify "Colab Dashboard is already starting" "Another launch is still building; the window will open when it is done."
+  flock 9
+fi
+
+# Computed under the lock, so a run that waited sees the build the other run just finished.
 SOURCE_FINGERPRINT="$(compute_source_fingerprint)"
 
 needs_rebuild() {
@@ -78,13 +101,18 @@ needs_rebuild() {
 DID_REBUILD=false
 if [[ "$NO_BUILD" == "false" ]] && needs_rebuild; then
   echo "[run] Build is missing or out of date — rebuilding via scripts/setup.sh..."
+  notify "Colab Dashboard is rebuilding" "The sources changed since the last build. The window opens when the build is done (about a minute)."
   # Low priority so a rebuild does not starve other work on this machine.
-  nice -n 10 "$ROOT_DIR/scripts/setup.sh"
+  if ! nice -n 10 "$ROOT_DIR/scripts/setup.sh" 9>&-; then
+    echo "[run] Build failed; the app was not started. See the output above." >&2
+    notify -u critical "Colab Dashboard build failed" "The app was not started. Details: journalctl --user -b | grep run.sh, or run ./run.sh in a terminal."
+    exit 1
+  fi
   mkdir -p "$(dirname "$FINGERPRINT_FILE")"
   compute_source_fingerprint > "$FINGERPRINT_FILE"
   DID_REBUILD=true
   # Drop stale copies of our own crates so target/ does not grow unbounded.
-  "$ROOT_DIR/scripts/prune-target.sh" || true
+  "$ROOT_DIR/scripts/prune-target.sh" 9>&- || true
 fi
 
 # PIDs of running desktop app (GUI) instances only. The MCP stdio bridge (`--mcp`) and Blender CLI
@@ -138,4 +166,6 @@ if [[ "$DID_REBUILD" == "true" ]] || running_differs; then
 fi
 
 echo "[run] Launching Colab Dashboard..."
+# Release the lock: the app must not hold it for its whole lifetime.
+exec 9>&-
 exec "$BIN_PATH"

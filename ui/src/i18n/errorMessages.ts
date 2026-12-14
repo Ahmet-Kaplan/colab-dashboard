@@ -45,9 +45,14 @@ const CODE_MESSAGES: Record<Exclude<BackendErrorCode, 'UNKNOWN'>, ErrorKey> = {
   SKILL_LOCALLY_MODIFIED: 'skillLocallyModified',
   CLI_SHIM_INSTALL_FAILED: 'cliShimInstallFailed',
   WORKER_TOKEN_DELIVERY_FAILED: 'workerTokenDeliveryFailed',
+  HF_TOKEN_REQUIRED: 'hfTokenRequired',
+  HF_TOKEN_INVALID: 'hfTokenInvalid',
+  HF_ACCESS_DENIED: 'hfAccessDenied',
+  HF_REPO_NOT_FOUND: 'hfRepoNotFound',
+  HF_PREFLIGHT_FAILED: 'hfPreflightFailed',
 };
 
-/** Message prefixes of the Blender/skill/CLI-shim errors (`*_PREFIX` in errors.rs), lower-cased. */
+/** Message prefixes of the Blender/skill/CLI-shim/HF errors (`*_PREFIX` in errors.rs), lower-cased. */
 const PREFIX_MESSAGES: ReadonlyArray<readonly [string, ErrorKey]> = [
   ['blender model not allowed', 'blenderModelNotAllowed'],
   ['blender gpu mismatch', 'blenderGpuMismatch'],
@@ -57,7 +62,85 @@ const PREFIX_MESSAGES: ReadonlyArray<readonly [string, ErrorKey]> = [
   ['skill was modified locally', 'skillLocallyModified'],
   ['cli shortcut install failed', 'cliShimInstallFailed'],
   ['worker token delivery failed', 'workerTokenDeliveryFailed'],
+  ['hugging face token required', 'hfTokenRequired'],
+  ['hugging face token is invalid', 'hfTokenInvalid'],
+  ['hugging face access denied', 'hfAccessDenied'],
+  ['hugging face model repository not found', 'hfRepoNotFound'],
+  ['hugging face access check failed', 'hfPreflightFailed'],
 ];
+
+const HF_ERROR_CODES = new Set<string>([
+  'HF_TOKEN_REQUIRED',
+  'HF_TOKEN_INVALID',
+  'HF_ACCESS_DENIED',
+  'HF_REPO_NOT_FOUND',
+  'HF_PREFLIGHT_FAILED',
+]);
+
+/** Classifies raw Hugging Face Hub errors before the generic 401 Google-auth rule. */
+export function classifyRawHfErrorCode(raw: string | null | undefined): BackendErrorCode | null {
+  const lower = (raw ?? '').trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.startsWith('hugging face token required')) return 'HF_TOKEN_REQUIRED';
+  if (lower.startsWith('hugging face token is invalid')) return 'HF_TOKEN_INVALID';
+  if (lower.startsWith('hugging face access denied')) return 'HF_ACCESS_DENIED';
+  if (lower.startsWith('hugging face model repository not found')) return 'HF_REPO_NOT_FOUND';
+  if (lower.startsWith('hugging face access check failed')) return 'HF_PREFLIGHT_FAILED';
+  const mentionsHf =
+    lower.includes('huggingface.co') ||
+    lower.includes('gated repo') ||
+    lower.includes('gatedrepo') ||
+    lower.includes('repositorynotfound') ||
+    lower.includes('hf_hub');
+  if (!mentionsHf) return null;
+  if (
+    lower.includes('invalid username or password') ||
+    lower.includes('invalid credentials') ||
+    lower.includes('invalid user token')
+  ) {
+    return 'HF_TOKEN_INVALID';
+  }
+  if (
+    lower.includes('not in the authorized list') ||
+    (lower.includes('gated') && /\b403\b/.test(lower)) ||
+    (lower.includes('restricted') && /\b403\b/.test(lower))
+  ) {
+    return 'HF_ACCESS_DENIED';
+  }
+  if (
+    lower.includes('gated repo') ||
+    lower.includes('gatedrepo') ||
+    lower.includes('cannot access gated') ||
+    (lower.includes('access to model') && lower.includes('restricted'))
+  ) {
+    return lower.includes('please log in') || lower.includes('must be authenticated')
+      ? 'HF_TOKEN_REQUIRED'
+      : 'HF_ACCESS_DENIED';
+  }
+  if (
+    lower.includes('repository not found') ||
+    lower.includes('repositorynotfound') ||
+    /\b404\b/.test(lower)
+  ) {
+    return 'HF_REPO_NOT_FOUND';
+  }
+  if (/\b401\b/.test(lower)) return 'HF_TOKEN_INVALID';
+  if (/\b403\b/.test(lower)) return 'HF_ACCESS_DENIED';
+  return null;
+}
+
+/** Builds a safe canonical `https://huggingface.co/<owner>/<repo>` URL, or `null` if invalid. */
+export function safeHfModelUrl(hfRepo: string | null | undefined): string | null {
+  const trimmed = (hfRepo ?? '').trim();
+  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(trimmed)) return null;
+  const [owner, name] = trimmed.split('/');
+  if (owner === '.' || owner === '..' || name === '.' || name === '..') return null;
+  return `https://huggingface.co/${owner}/${name}`;
+}
+
+export function isHfErrorCode(code: string | null | undefined): boolean {
+  return Boolean(code && HF_ERROR_CODES.has(code));
+}
 
 /** Localized message for a backend error code, or `null` for `UNKNOWN` / unrecognised codes. */
 export function messageForErrorCode(code: string | null | undefined, t: Translations): string | null {
@@ -116,6 +199,11 @@ export function formatUserError(err: unknown, t: Translations): string {
   }
   for (const [prefix, key] of PREFIX_MESSAGES) {
     if (lower.startsWith(prefix)) return t.errors[key];
+  }
+  const rawHfCode = classifyRawHfErrorCode(trimmed);
+  if (rawHfCode) {
+    const hfMsg = messageForErrorCode(rawHfCode, t);
+    if (hfMsg) return hfMsg;
   }
   if (lower.startsWith('failed to bind ')) {
     return lower.includes('port is already in use') ? t.errors.portInUse : t.errors.bindFailed;
@@ -292,6 +380,68 @@ const RUNNING_VM_CODES = new Set<string>(['VM_STOP_FAILED', 'KILL_ALL_PARTIAL', 
 export function mentionsRunningVm(raw: string | null | undefined, code?: string | null): boolean {
   if (code && RUNNING_VM_CODES.has(code)) return true;
   return /still running|burning cu|consuming (?:cu|compute)|retry stop|stop to terminate/i.test(raw ?? '');
+}
+
+export interface ServiceErrorPresentation {
+  code: string | null;
+  message: string;
+  hint: string | null;
+  showHfSettings: boolean;
+  showHfModelLink: boolean;
+  showAccountSettings: boolean;
+  showGpuFallback: boolean;
+}
+
+/**
+ * Resolves concise, localized, actionable presentation for a service's runtime error.
+ * Avoids raw URL/traceback dumps and suppresses irrelevant GPU/retry hints on HF or auth errors.
+ */
+export function presentServiceError(
+  raw: string | null | undefined,
+  code: string | null | undefined,
+  t: Translations
+): ServiceErrorPresentation {
+  const effectiveCode =
+    code && code !== 'UNKNOWN' ? code : classifyRawHfErrorCode(raw);
+
+  if (effectiveCode && isHfErrorCode(effectiveCode)) {
+    const localized = messageForErrorCode(effectiveCode, t) ?? formatStatusMessage(raw, t);
+    return {
+      code: effectiveCode,
+      message: localized,
+      hint: null,
+      showHfSettings: effectiveCode !== 'HF_PREFLIGHT_FAILED',
+      showHfModelLink:
+        effectiveCode === 'HF_TOKEN_REQUIRED' ||
+        effectiveCode === 'HF_ACCESS_DENIED' ||
+        effectiveCode === 'HF_REPO_NOT_FOUND',
+      showAccountSettings: false,
+      showGpuFallback: false,
+    };
+  }
+
+  if (effectiveCode === 'AUTH_REQUIRED') {
+    return {
+      code: effectiveCode,
+      message: messageForErrorCode(effectiveCode, t) ?? formatStatusMessage(raw, t),
+      hint: null,
+      showHfSettings: false,
+      showHfModelLink: false,
+      showAccountSettings: true,
+      showGpuFallback: false,
+    };
+  }
+
+  const runningVm = mentionsRunningVm(raw, effectiveCode);
+  return {
+    code: effectiveCode ?? null,
+    message: formatStatusMessage(raw, t),
+    hint: runningVm ? t.services.errorHintRunning : t.services.errorHint,
+    showHfSettings: false,
+    showHfModelLink: false,
+    showAccountSettings: false,
+    showGpuFallback: !runningVm && /503|service unavailable|capacity/i.test(raw ?? ''),
+  };
 }
 
 function truncate(text: string): string {

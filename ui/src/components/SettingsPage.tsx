@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Settings2,
+  Users,
+  Boxes,
+  Network,
+  Download,
+  Cloud,
+  Monitor,
   Bell,
   Check,
   Clock,
@@ -30,11 +37,24 @@ import type { Translations } from '../i18n/translations';
 import { formatUserError } from '../i18n/errorMessages';
 import { testNotification } from '../api/tauri';
 import type { DarkSelectOption } from './DarkSelect';
+import { applyConfigPatch, diffConfig } from '../api/configPatch';
 import { DriveCacheSection } from './settings/DriveCacheSection';
 import { AccountsSection } from './settings/AccountsSection';
 import { ModelsSection } from './settings/ModelsSection';
 import { UpdatesSection } from './settings/UpdatesSection';
 import { NumberField } from './settings/NumberField';
+
+const sections = ['general', 'access', 'accounts', 'models', 'api', 'updates'] as const;
+type Section = (typeof sections)[number];
+export type SettingsRequest = { section: Section; focusToken?: boolean };
+const icons = {
+  general: Settings2,
+  access: Cloud,
+  accounts: Users,
+  models: Boxes,
+  api: Network,
+  updates: Download,
+};
 
 interface SettingsPageProps {
   config: AppConfig;
@@ -63,6 +83,7 @@ interface SettingsPageProps {
   updateInfo?: UpdateCheckResult | null;
   updateProgress?: UpdateProgressEvent | null;
   onUpdateInfoChange?: (info: UpdateCheckResult | null) => void;
+  request?: SettingsRequest | null;
 }
 
 function generateRandomApiKey(): string {
@@ -107,23 +128,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   updateInfo = null,
   updateProgress = null,
   onUpdateInfoChange,
+  request = null,
 }) => {
   const tourSeen = tourProgress(config.completed_tour_sections ?? []);
   const [draft, setDraft] = useState<AppConfig>(() => structuredClone(config));
-  const lastSyncedConfigJsonRef = useRef<string>(JSON.stringify(config));
+  const previousConfig = useRef(config);
+  const [section, setSection] = useState<Section>(request?.section ?? 'general');
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [showApiKey, setShowApiKey] = useState(true);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<'openai' | 'anthropic' | null>(null);
 
+  const labels = t.settings.sections;
+  const navigate = (next: Section) => {
+    setSection(next);
+    setShowApiKey(false);
+  };
   useEffect(() => {
-    const nextJson = JSON.stringify(config);
-    if (nextJson !== lastSyncedConfigJsonRef.current) {
-      lastSyncedConfigJsonRef.current = nextJson;
-      setDraft(structuredClone(config));
-    }
+    if (request) navigate(request.section);
+  }, [request]);
+
+  const handleTabKey = (event: React.KeyboardEvent, index: number) => {
+    const last = sections.length - 1;
+    const target = {
+      ArrowLeft: index ? index - 1 : last,
+      ArrowRight: index === last ? 0 : index + 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    navigate(sections[target]);
+    document.getElementById('settings-tab-' + sections[target])?.focus();
+  };
+
+  useEffect(() => {
+    // A Drive connection or account refresh can update one field mid-wizard.
+    // Apply only incoming changes, keeping edits on the other steps and tabs.
+    const patch = diffConfig(previousConfig.current, config);
+    previousConfig.current = config;
+    if (Object.keys(patch).length) setDraft((prev) => applyConfigPatch(prev, patch));
   }, [config]);
 
   const serviceOptions: DarkSelectOption[] = [
@@ -146,6 +192,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   const handleSave = async () => {
+    setShowApiKey(false);
     setSaving(true);
     setSaveError(null);
     const dailyLimit = normalizeCuLimit(draft.daily_cu_limit);
@@ -203,16 +250,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const effectivePort = Math.max(1024, Math.min(65535, Number(draft.api_port) || 8765));
   const usePropsUrls = draft.api_port === config.api_port;
   const effectiveOpenaiUrl =
-    usePropsUrls && openaiBaseUrl
-      ? openaiBaseUrl
-      : `http://127.0.0.1:${effectivePort}/openai/v1`;
+    usePropsUrls && openaiBaseUrl ? openaiBaseUrl : `http://127.0.0.1:${effectivePort}/openai/v1`;
   const effectiveAnthropicUrl =
     usePropsUrls && anthropicBaseUrl
       ? anthropicBaseUrl
       : `http://127.0.0.1:${effectivePort}/anthropic`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="settings-page">
       <div className="section-header">
         <h2>{t.settings.title}</h2>
 
@@ -229,152 +274,377 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      <div className="settings-grid">
-        {/* Per-Service Idle Timeout */}
-        <div className="settings-grid-item">
-          <div className="card" data-tour="settings-idle">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Clock size={16} color="#818cf8" />
-              <h3 style={{ fontSize: 15 }}>{t.settings.idleSection}</h3>
-            </div>
+      <div className="settings-tabs" role="tablist" aria-label={t.settings.title}>
+        {sections.map((id, index) => {
+          const Icon = icons[id];
+          return (
+            <button
+              key={id}
+              id={`settings-tab-${id}`}
+              type="button"
+              role="tab"
+              data-tour={id === 'models' ? 'settings-custom-models' : undefined}
+              aria-selected={section === id}
+              aria-controls={`settings-panel-${id}`}
+              tabIndex={section === id ? 0 : -1}
+              onClick={() => navigate(id)}
+              onKeyDown={(e) => handleTabKey(e, index)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {labels[id]}
+            </button>
+          );
+        })}
+      </div>
 
-            {SERVICE_IDS.filter((sid) => draft.services[sid]).map((sid) => (
-              <div key={sid} className="toggle-row">
+      <div
+        role="tabpanel"
+        id="settings-panel-general"
+        aria-labelledby="settings-tab-general"
+        hidden={section !== 'general'}
+      >
+        <div className="settings-grid">
+          {/* Per-Service Idle Timeout */}
+          <div className="settings-grid-item">
+            <div className="card" data-tour="settings-idle">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={16} color="#818cf8" />
+                <h3 style={{ fontSize: 15 }}>{t.settings.idleSection}</h3>
+              </div>
+
+              {SERVICE_IDS.filter((sid) => draft.services[sid]).map((sid) => (
+                <div key={sid} className="toggle-row">
+                  <span className="toggle-label" style={{ fontWeight: 500 }}>
+                    {t.services[sid].title}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <NumberField
+                      t={t}
+                      min={1}
+                      max={240}
+                      ariaLabel={`${t.services[sid].title} — ${t.settings.idleSection}`}
+                      value={draft.services[sid].idle_timeout_minutes}
+                      onCommit={(v) => updateServiceTimeout(sid, v)}
+                    />
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 24 }}>
+                      {t.settings.minutesUnit}
+                    </span>
+                  </div>
+                </div>
+              ))}
+
+              <div className="toggle-row">
                 <span className="toggle-label" style={{ fontWeight: 500 }}>
-                  {t.services[sid].title}
+                  {t.settings.autoWakeTitle}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.auto_wake}
+                  aria-label={t.settings.autoWakeTitle}
+                  className={`switch ${draft.auto_wake ? 'on' : ''}`}
+                  onClick={() => setDraft((p) => ({ ...p, auto_wake: !p.auto_wake }))}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Dedicated Notifications & GPU Retry Card */}
+          <div className="settings-grid-item">
+            <div className="card" data-testid="settings-notifications-card">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Bell size={16} color="#818cf8" />
+                <h3 style={{ fontSize: 15 }}>{t.settings.notificationsSectionTitle}</h3>
+              </div>
+
+              <div className="toggle-row">
+                <span className="toggle-label" style={{ fontWeight: 500 }}>
+                  {t.settings.notificationsTitle}
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      void testNotification().catch(() => {});
+                    }}
+                  >
+                    {t.settings.testNotification}
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.notifications_enabled !== false}
+                    aria-label={t.settings.notificationsTitle}
+                    className={`switch ${draft.notifications_enabled !== false ? 'on' : ''}`}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        notifications_enabled: p.notifications_enabled === false,
+                      }))
+                    }
+                  />
+                </span>
+              </div>
+
+              <div className="toggle-row">
+                <span className="toggle-label" style={{ fontWeight: 500 }}>
+                  {t.settings.notificationSoundTitle}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={
+                    draft.notifications_enabled !== false && draft.notification_sound !== false
+                  }
+                  aria-label={t.settings.notificationSoundTitle}
+                  className={`switch ${
+                    draft.notifications_enabled !== false && draft.notification_sound !== false
+                      ? 'on'
+                      : ''
+                  }`}
+                  disabled={draft.notifications_enabled === false}
+                  onClick={() =>
+                    setDraft((p) => ({
+                      ...p,
+                      notification_sound: p.notification_sound === false,
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="toggle-row">
+                <span className="toggle-label" style={{ fontWeight: 500 }}>
+                  {t.settings.retryRoundsLabel}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <NumberField
                     t={t}
-                    min={1}
-                    max={240}
-                    ariaLabel={`${t.services[sid].title} — ${t.settings.idleSection}`}
-                    value={draft.services[sid].idle_timeout_minutes}
-                    onCommit={(v) => updateServiceTimeout(sid, v)}
+                    min={0}
+                    max={500}
+                    title="0 = ∞ (unlimited)"
+                    ariaLabel={t.settings.retryRoundsLabel}
+                    value={draft.provision_retry_rounds ?? 12}
+                    onCommit={(v) => setDraft((p) => ({ ...p, provision_retry_rounds: v }))}
+                  />
+                </div>
+              </div>
+
+              <div className="toggle-row">
+                <span className="toggle-label" style={{ fontWeight: 500 }}>
+                  {t.settings.retryCooldownLabel}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <NumberField
+                    t={t}
+                    min={5}
+                    max={300}
+                    ariaLabel={t.settings.retryCooldownLabel}
+                    value={draft.provision_retry_cooldown_secs ?? 30}
+                    onCommit={(v) => setDraft((p) => ({ ...p, provision_retry_cooldown_secs: v }))}
                   />
                   <span style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 24 }}>
-                    {t.settings.minutesUnit}
+                    {t.settings.secondsUnit}
                   </span>
                 </div>
               </div>
-            ))}
-
-            <div className="toggle-row">
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.autoWakeTitle}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.auto_wake}
-                aria-label={t.settings.autoWakeTitle}
-                className={`switch ${draft.auto_wake ? 'on' : ''}`}
-                onClick={() => setDraft((p) => ({ ...p, auto_wake: !p.auto_wake }))}
-              />
             </div>
           </div>
-        </div>
 
-        {/* Dedicated Notifications & GPU Retry Card */}
-        <div className="settings-grid-item">
-          <div className="card" data-testid="settings-notifications-card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bell size={16} color="#818cf8" />
-              <h3 style={{ fontSize: 15 }}>{t.settings.notificationsSectionTitle}</h3>
+          {/* CU Guardrails + Language + Tour Reset */}
+          <div className="settings-grid-item">
+            <div className="card" data-tour="settings-guardrails">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ShieldAlert size={16} color="#f59e0b" />
+                <h3 style={{ fontSize: 15 }}>{t.settings.guardrailsSection}</h3>
+              </div>
+
+              <div className="row-2">
+                <div className="field">
+                  <label>{t.settings.dailyCuLimit}</label>
+                  <input
+                    aria-label={t.settings.dailyCuLimit}
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={draft.daily_cu_limit ?? ''}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        daily_cu_limit: e.target.value === '' ? null : Number(e.target.value),
+                      }))
+                    }
+                    placeholder={t.settings.unlimitedPlaceholder}
+                  />
+                </div>
+
+                <div className="field">
+                  <label>{t.settings.sessionCuLimit}</label>
+                  <input
+                    aria-label={t.settings.sessionCuLimit}
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={draft.session_cu_limit ?? ''}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        session_cu_limit: e.target.value === '' ? null : Number(e.target.value),
+                      }))
+                    }
+                    placeholder={t.settings.unlimitedPlaceholder}
+                  />
+                </div>
+              </div>
             </div>
-
-            <div className="toggle-row">
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.notificationsTitle}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void testNotification().catch(() => {});
-                  }}
-                >
-                  {t.settings.testNotification}
-                </button>
+          </div>
+          <div className="settings-grid-item">
+            <div className="card">
+              <div className="settings-card-title">
+                <Monitor size={16} />
+                <h3>{t.settings.appPreferences}</h3>
+              </div>
+              <div className="toggle-row" style={{ marginTop: 4 }}>
+                <span className="toggle-label" style={{ fontWeight: 500 }}>
+                  {t.settings.closeToTrayTitle}
+                </span>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={draft.notifications_enabled !== false}
-                  aria-label={t.settings.notificationsTitle}
-                  className={`switch ${draft.notifications_enabled !== false ? 'on' : ''}`}
-                  onClick={() =>
-                    setDraft((p) => ({
-                      ...p,
-                      notifications_enabled: p.notifications_enabled === false,
-                    }))
-                  }
-                />
-              </span>
-            </div>
-
-            <div className="toggle-row">
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.notificationSoundTitle}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.notifications_enabled !== false && draft.notification_sound !== false}
-                aria-label={t.settings.notificationSoundTitle}
-                className={`switch ${
-                  draft.notifications_enabled !== false && draft.notification_sound !== false
-                    ? 'on'
-                    : ''
-                }`}
-                disabled={draft.notifications_enabled === false}
-                onClick={() =>
-                  setDraft((p) => ({
-                    ...p,
-                    notification_sound: p.notification_sound === false,
-                  }))
-                }
-              />
-            </div>
-
-            <div className="toggle-row">
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.retryRoundsLabel}
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <NumberField
-                  t={t}
-                  min={0}
-                  max={500}
-                  title="0 = ∞ (unlimited)"
-                  ariaLabel={t.settings.retryRoundsLabel}
-                  value={draft.provision_retry_rounds ?? 12}
-                  onCommit={(v) => setDraft((p) => ({ ...p, provision_retry_rounds: v }))}
+                  aria-checked={draft.close_to_tray}
+                  aria-label={t.settings.closeToTrayTitle}
+                  className={`switch ${draft.close_to_tray ? 'on' : ''}`}
+                  onClick={() => setDraft((p) => ({ ...p, close_to_tray: !p.close_to_tray }))}
                 />
               </div>
-            </div>
 
-            <div className="toggle-row">
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.retryCooldownLabel}
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <NumberField
-                  t={t}
-                  min={5}
-                  max={300}
-                  ariaLabel={t.settings.retryCooldownLabel}
-                  value={draft.provision_retry_cooldown_secs ?? 30}
-                  onCommit={(v) => setDraft((p) => ({ ...p, provision_retry_cooldown_secs: v }))}
-                />
-                <span style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 24 }}>
-                  {t.settings.secondsUnit}
-                </span>
+              <div className="settings-preferences">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    {t.settings.languageLabel}
+                  </span>
+                  <div className="lang-switch">
+                    <button
+                      type="button"
+                      className={draft.language === 'tr' ? 'active' : ''}
+                      onClick={() => setDraft((p) => ({ ...p, language: 'tr' as LanguageCode }))}
+                    >
+                      TR
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.language === 'en' ? 'active' : ''}
+                      onClick={() => setDraft((p) => ({ ...p, language: 'en' as LanguageCode }))}
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span
+                    className="settings-guidance-progress"
+                    data-testid="settings-guidance-progress"
+                  >
+                    {t.tour.progress
+                      .replace('{done}', String(tourSeen.done))
+                      .replace('{total}', String(tourSeen.total))}
+                  </span>
+                  {onOpenOnboarding && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="settings-setup-check-btn"
+                      onClick={onOpenOnboarding}
+                    >
+                      {t.onboarding.settingsCheckBtn}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void onResetAllTours()}
+                  >
+                    <RotateCcw size={13} />
+                    {t.settings.replayTutorial}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </div>
+      </div>
 
+      <div
+        role="tabpanel"
+        id="settings-panel-access"
+        aria-labelledby="settings-tab-access"
+        hidden={section !== 'access'}
+      >
+        <DriveCacheSection
+          draft={draft}
+          setDraft={setDraft}
+          config={config}
+          driveState={driveState}
+          accounts={accounts}
+          activeAccountId={activeAccountId}
+          activeVms={activeVms}
+          t={t}
+          visible={section === 'access'}
+          request={request?.focusToken ? request : null}
+          onSave={handleSave}
+          saving={saving}
+          saved={savedFlag}
+          onConnectDrive={onConnectDrive}
+          onConfirmDriveAuth={onConfirmDriveAuth}
+        />
+      </div>
+
+      <div
+        role="tabpanel"
+        id="settings-panel-accounts"
+        aria-labelledby="settings-tab-accounts"
+        hidden={section !== 'accounts'}
+      >
+        <AccountsSection
+          accounts={accounts}
+          activeAccountId={activeAccountId}
+          activeVms={activeVms}
+          t={t}
+          onSwitchAccount={onSwitchAccount}
+          onSwitchAccountWithStop={onSwitchAccountWithStop}
+          onRemoveAccount={onRemoveAccount}
+          onStartAddAccount={onStartAddAccount}
+          onCompleteAddAccount={onCompleteAddAccount}
+          onCancelAddAccount={onCancelAddAccount}
+          onImportCliAccount={onImportCliAccount}
+          onRefreshAllAccountsUsage={onRefreshAllAccountsUsage}
+        />
+      </div>
+
+      <div
+        role="tabpanel"
+        id="settings-panel-models"
+        aria-labelledby="settings-tab-models"
+        hidden={section !== 'models'}
+      >
+        <ModelsSection
+          config={config}
+          serviceOptions={serviceOptions}
+          t={t}
+          onAddCustomModel={onAddCustomModel}
+          onRemoveCustomModel={onRemoveCustomModel}
+        />
+      </div>
+
+      <div
+        role="tabpanel"
+        id="settings-panel-api"
+        aria-labelledby="settings-tab-api"
+        hidden={section !== 'api'}
+      >
         {/* Local OpenAI API Server */}
         <div className="settings-grid-item">
           <div className="card">
@@ -423,7 +693,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     data-testid="settings-copy-openai-url"
                     onClick={() => void handleCopyRouterUrl('openai', effectiveOpenaiUrl)}
                   >
-                    {copiedUrl === 'openai' ? <Check size={13} color="#10b981" /> : <Copy size={13} />}
+                    {copiedUrl === 'openai' ? (
+                      <Check size={13} color="#10b981" />
+                    ) : (
+                      <Copy size={13} />
+                    )}
                     {copiedUrl === 'openai' ? t.snippets.copied : t.settings.copyKey}
                   </button>
                 </div>
@@ -503,20 +777,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
 
-            <div className="toggle-row" style={{ marginTop: 4 }}>
-              <span className="toggle-label" style={{ fontWeight: 500 }}>
-                {t.settings.closeToTrayTitle}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.close_to_tray}
-                aria-label={t.settings.closeToTrayTitle}
-                className={`switch ${draft.close_to_tray ? 'on' : ''}`}
-                onClick={() => setDraft((p) => ({ ...p, close_to_tray: !p.close_to_tray }))}
-              />
-            </div>
-
             <div className="toggle-row">
               <span className="toggle-label" style={{ fontWeight: 500 }}>
                 {t.settings.mcpEnabledTitle}
@@ -527,9 +787,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 aria-checked={draft.mcp_enabled ?? true}
                 aria-label={t.settings.mcpEnabledTitle}
                 className={`switch ${(draft.mcp_enabled ?? true) ? 'on' : ''}`}
-                onClick={() =>
-                  setDraft((p) => ({ ...p, mcp_enabled: !(p.mcp_enabled ?? true) }))
-                }
+                onClick={() => setDraft((p) => ({ ...p, mcp_enabled: !(p.mcp_enabled ?? true) }))}
               />
             </div>
 
@@ -553,168 +811,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
         </div>
-
-        {/* HF Token & Google Drive Cache */}
-        <div className="settings-grid-item">
-          <DriveCacheSection
-            draft={draft}
-            setDraft={setDraft}
-            config={config}
-            driveState={driveState}
-            accounts={accounts}
-            activeAccountId={activeAccountId}
-            activeVms={activeVms}
-            t={t}
-            onConnectDrive={onConnectDrive}
-            onConfirmDriveAuth={onConfirmDriveAuth}
-          />
-        </div>
-
-        {/* CU Guardrails + Language + Tour Reset */}
-        <div className="settings-grid-item">
-          <div className="card" data-tour="settings-guardrails">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ShieldAlert size={16} color="#f59e0b" />
-              <h3 style={{ fontSize: 15 }}>{t.settings.guardrailsSection}</h3>
-            </div>
-
-            <div className="row-2">
-              <div className="field">
-                <label>{t.settings.dailyCuLimit}</label>
-                <input
-                  aria-label={t.settings.dailyCuLimit}
-                  className="input"
-                  type="number"
-                  min={0}
-                  step={0.5}
-                  value={draft.daily_cu_limit ?? ''}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      daily_cu_limit: e.target.value === '' ? null : Number(e.target.value),
-                    }))
-                  }
-                  placeholder={t.settings.unlimitedPlaceholder}
-                />
-              </div>
-
-              <div className="field">
-                <label>{t.settings.sessionCuLimit}</label>
-                <input
-                  aria-label={t.settings.sessionCuLimit}
-                  className="input"
-                  type="number"
-                  min={0}
-                  step={0.5}
-                  value={draft.session_cu_limit ?? ''}
-                  onChange={(e) =>
-                    setDraft((p) => ({
-                      ...p,
-                      session_cu_limit: e.target.value === '' ? null : Number(e.target.value),
-                    }))
-                  }
-                  placeholder={t.settings.unlimitedPlaceholder}
-                />
-              </div>
-            </div>
-
-            <div
-              style={{
-                marginTop: 'auto',
-                paddingTop: 12,
-                borderTop: '1px solid var(--border-subtle)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  {t.settings.languageLabel}
-                </span>
-                <div className="lang-switch">
-                  <button
-                    type="button"
-                    className={draft.language === 'tr' ? 'active' : ''}
-                    onClick={() => setDraft((p) => ({ ...p, language: 'tr' as LanguageCode }))}
-                  >
-                    TR
-                  </button>
-                  <button
-                    type="button"
-                    className={draft.language === 'en' ? 'active' : ''}
-                    onClick={() => setDraft((p) => ({ ...p, language: 'en' as LanguageCode }))}
-                  >
-                    EN
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span
-                  className="settings-guidance-progress"
-                  data-testid="settings-guidance-progress"
-                >
-                  {t.tour.progress
-                    .replace('{done}', String(tourSeen.done))
-                    .replace('{total}', String(tourSeen.total))}
-                </span>
-                {onOpenOnboarding && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="settings-setup-check-btn"
-                    onClick={onOpenOnboarding}
-                  >
-                    {t.onboarding.settingsCheckBtn}
-                  </button>
-                )}
-                <button type="button" className="btn btn-sm" onClick={() => void onResetAllTours()}>
-                  <RotateCcw size={13} />
-                  {t.settings.replayTutorial}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Google / Colab Accounts Manager */}
-      <AccountsSection
-        accounts={accounts}
-        activeAccountId={activeAccountId}
-        activeVms={activeVms}
-        t={t}
-        onSwitchAccount={onSwitchAccount}
-        onSwitchAccountWithStop={onSwitchAccountWithStop}
-        onRemoveAccount={onRemoveAccount}
-        onStartAddAccount={onStartAddAccount}
-        onCompleteAddAccount={onCompleteAddAccount}
-        onCancelAddAccount={onCancelAddAccount}
-        onImportCliAccount={onImportCliAccount}
-        onRefreshAllAccountsUsage={onRefreshAllAccountsUsage}
-      />
-
-      {/* Custom Models Manager */}
-      <ModelsSection
-        config={config}
-        serviceOptions={serviceOptions}
-        t={t}
-        onAddCustomModel={onAddCustomModel}
-        onRemoveCustomModel={onRemoveCustomModel}
-      />
-
-      {/* App Updates (GitHub Releases) */}
-      <UpdatesSection
-        draft={draft}
-        setDraft={setDraft}
-        updateInfo={updateInfo}
-        updateProgress={updateProgress}
-        onUpdateInfoChange={onUpdateInfoChange}
-        t={t}
-      />
+      <div
+        role="tabpanel"
+        id="settings-panel-updates"
+        aria-labelledby="settings-tab-updates"
+        hidden={section !== 'updates'}
+      >
+        <UpdatesSection
+          draft={draft}
+          setDraft={setDraft}
+          updateInfo={updateInfo}
+          updateProgress={updateProgress}
+          onUpdateInfoChange={onUpdateInfoChange}
+          t={t}
+        />
+      </div>
     </div>
   );
 };

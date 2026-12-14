@@ -1,5 +1,7 @@
 pub mod cli;
 pub mod drive;
+pub mod hf_preflight;
+pub mod machine_request;
 pub mod progress;
 pub mod provisioning;
 pub mod tunnel;
@@ -25,7 +27,7 @@ pub(crate) use progress::{
     evaluate_worker_health, extract_vm_resources_from_health, WorkerHealthEval,
     WorkerHealthResponse,
 };
-pub use provisioning::{start_service, start_service_with_options};
+pub use provisioning::{start_service, start_service_interactive, approve_fallback_gpu_once, start_service_on_machine, start_service_with_options};
 pub(crate) use provisioning::refuse_gpu_change_of_running_blender;
 pub(crate) use tunnel::kill_tunnel;
 pub use tunnel::{

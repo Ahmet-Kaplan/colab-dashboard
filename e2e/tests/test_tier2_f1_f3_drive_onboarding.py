@@ -55,6 +55,7 @@ def test_t2_f1_01_drive_disabled_never_mounts_and_connect_drive_never_spawns_vm(
     ui = start_ui(initial_state=ui_state)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-access").click()
     drive_card = ui.page.locator("div.card").filter(has_text=re.compile(r"Google Drive", re.I))
     assert drive_card.count() == 1
     assert re.search(r"disabled|kapalı|kapali|off", drive_card.inner_text(), re.I)
@@ -147,6 +148,7 @@ def test_t2_f1_03_disabling_drive_cache_cancels_pending_auth_and_sets_disabled(
     ui = start_ui(initial_state=state, invoke_handler=_handler)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-access").click()
     drive_card = ui.page.locator("div.card").filter(has_text="Google Drive")
     drive_card.locator("button.switch").click()
     save_btn = ui.page.locator("button.btn-primary").filter(has_text=re.compile(r"Save|Kaydet", re.I))

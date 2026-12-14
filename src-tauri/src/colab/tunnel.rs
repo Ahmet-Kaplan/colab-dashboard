@@ -274,6 +274,17 @@ pub(super) async fn confirm_blender_token_rotation_via_exec(
         .ok_or_else(|| format!("token rotation check produced no status: {}", stderr.trim()))
 }
 
+/// Error for a tunnel to a session that Colab no longer lists, or `None` while it is assigned.
+pub(super) fn vm_gone_message(live: &[super::LiveSessionInfo], session_name: &str) -> Option<String> {
+    if live.iter().any(|s| s.name == session_name) {
+        return None;
+    }
+    Some(format!(
+        "Colab VM `{session_name}` is no longer assigned (Colab reclaimed it or it was stopped elsewhere). \
+         Not reconnecting: that would open a new CPU-only VM under the same name. Start the service again."
+    ))
+}
+
 pub(super) async fn spawn_tunnel(
     state: &Arc<AppState>,
     service: ServiceId,
@@ -284,6 +295,15 @@ pub(super) async fn spawn_tunnel(
 ) -> Result<Arc<Mutex<Vec<String>>>, String> {
     kill_tunnel(state, service).await;
     let auth = state.active_account_context().await;
+    // `colab ssh --proxy-mode -s NAME` creates a new CPU-only runtime when NAME is unknown. A VM
+    // that Colab reclaimed mid-start would so be replaced, silently, by a machine without a GPU
+    // or a worker (the start then times out and the stray VM keeps billing). Never tunnel to a
+    // session that is no longer assigned.
+    if let Ok(live) = list_sessions_for_state(state).await {
+        if let Some(msg) = vm_gone_message(&live, session_name) {
+            return Err(msg);
+        }
+    }
     // The user's own key, or the app's key when ~/.ssh has none. The same key goes to the
     // ProxyCommand (public half, announced to Colab) and to `ssh -i` (private half).
     let identity = match ssh_identity() {
@@ -872,18 +892,21 @@ pub(super) async fn stop_service_inner_with_reason(
     refresh_usage: bool,
     reason: PreStopReason,
 ) -> Result<(), String> {
-    let prev = {
+    let (prev, prev_stage) = {
         let mut services = state.services.write().await;
         if let Some(rt) = services.get_mut(&service) {
             let prev = rt.status;
+            let prev_stage = rt.progress.stage;
             rt.status = ServiceStatus::Stopping;
-            Some(prev)
+            (Some(prev), Some(prev_stage))
         } else {
-            None
+            (None, None)
         }
     };
+    let cancelled_during_access_check =
+        prev == Some(ServiceStatus::Starting) && prev_stage == Some(BootStage::CheckingAccess);
     // Whether a VM may exist for this service; decides if a failed `colab stop` is an error.
-    let had_vm = prev.is_some_and(|p| p != ServiceStatus::Sleeping);
+    let had_vm = !cancelled_during_access_check && prev.is_some_and(|p| p != ServiceStatus::Sleeping);
     state.notify_service_cancel(service);
     state.emit_service_state(service).await;
 
@@ -921,27 +944,34 @@ pub(super) async fn stop_service_inner_with_reason(
         None => None,
     };
 
-    let session_name = service.session_name();
-    let stop_args = vec!["stop".to_string(), "-s".to_string(), session_name];
-    let stop_res = run_colab_streaming_inner(state, service, &stop_args, 30, false).await;
-    // A "not found"/404 means the session is already gone, which is what we wanted.
-    let session_gone = stop_res
-        .as_ref()
-        .err()
-        .map(|e| {
-            let lower = e.to_ascii_lowercase();
-            lower.contains("404") || lower.contains("not found")
-        })
-        .unwrap_or(false);
-    // Any other failure (network/backend outage, timeout, auth) leaves the VM possibly running
-    // and billing. Don't report that as Sleeping/success: surface it so the user (or the
-    // watchdog's reconciliation and CU guardrail) can retry.
-    let stop_failure = match &stop_res {
-        Err(e) if had_vm && !session_gone => Some(format!(
-            "{STOP_FAILED_PREFIX} `{}`: {e}. It may still be running and consuming compute units; retry Stop.",
-            service.session_name()
-        )),
-        _ => None,
+    // Cancelling a pending Hugging Face access check happens before any VM allocation or adoption:
+    // do not issue `colab stop` (which could touch an unrelated preexisting session).
+    let (stop_res, session_gone, stop_failure) = if cancelled_during_access_check {
+        (Ok(()), false, None)
+    } else {
+        let session_name = service.session_name();
+        let stop_args = vec!["stop".to_string(), "-s".to_string(), session_name];
+        let stop_res = run_colab_streaming_inner(state, service, &stop_args, 30, false).await;
+        // A "not found"/404 means the session is already gone, which is what we wanted.
+        let session_gone = stop_res
+            .as_ref()
+            .err()
+            .map(|e| {
+                let lower = e.to_ascii_lowercase();
+                lower.contains("404") || lower.contains("not found")
+            })
+            .unwrap_or(false);
+        // Any other failure (network/backend outage, timeout, auth) leaves the VM possibly running
+        // and billing. Don't report that as Sleeping/success: surface it so the user (or the
+        // watchdog's reconciliation and CU guardrail) can retry.
+        let stop_failure = match &stop_res {
+            Err(e) if had_vm && !session_gone => Some(format!(
+                "{STOP_FAILED_PREFIX} `{}`: {e}. It may still be running and consuming compute units; retry Stop.",
+                service.session_name()
+            )),
+            _ => None,
+        };
+        (stop_res, session_gone, stop_failure)
     };
 
     {
@@ -1050,6 +1080,8 @@ pub async fn kill_all_vms_with_reason(
     reason: PreStopReason,
 ) -> Result<(), String> {
     state.cancel_pending_drive_auth().await;
+    // A machine request still searching would be assigned a new paid VM right after this sweep.
+    super::machine_request::cancel(state).await;
     state
         .push_log(
             None,

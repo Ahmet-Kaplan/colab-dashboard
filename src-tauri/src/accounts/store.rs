@@ -383,6 +383,9 @@ pub async fn remove_account(state: &Arc<AppState>, account_id: String) -> Result
 
 pub async fn switch_account(state: &Arc<AppState>, account_id: String) -> Result<(), String> {
     let _switch_guard = state.switch_account_lock.lock().await;
+    // A machine request searches on the account it was started for; do not let it land a VM on
+    // an account the dashboard no longer shows.
+    crate::colab::machine_request::cancel(state).await;
     let summary = state.switch_active_account_state(&account_id).await?;
     state
         .push_log(

@@ -64,7 +64,7 @@ export const ModelsSection: React.FC<ModelsSectionProps> = ({
   };
 
   return (
-    <div className="card" data-tour="settings-custom-models" aria-label={t.settings.customModelsSection}>
+    <div className="card" aria-label={t.settings.customModelsSection}>
       <h3 style={{ fontSize: 15 }}>{t.settings.customModelsSection}</h3>
 
       <form onSubmit={handleAddModel} className="row-3" style={{ alignItems: 'end' }}>

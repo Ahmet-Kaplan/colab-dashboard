@@ -52,6 +52,23 @@ export interface Translations {
     listError: string;
     listErrorHint: string;
     loadingHint: string;
+    request: {
+      title: string;
+      hint: string;
+      gpu: string;
+      fallbacks: string;
+      start: string;
+      cancel: string;
+      dismiss: string;
+      /** `{gpu}` is replaced. */
+      searching: string;
+      /** `{gpu}` and `{name}` are replaced. */
+      ready: string;
+      /** `{time}` is replaced. */
+      readyHint: string;
+      failed: string;
+      cancelled: string;
+    };
     origin: { dashboard: string; cli: string; external: string };
     originHint: { dashboard: string; cli: string; external: string };
     unnamed: string;
@@ -186,6 +203,12 @@ export interface Translations {
     errorHint: string;
     /** Next step when the error says a VM may still be running (Start is not the fix). */
     errorHintRunning: string;
+    /** Action button that opens Settings directly on the Hugging Face step. */
+    openHfSettings: string;
+    /** Action link that opens the model's Hugging Face page to accept gated terms. */
+    openHfModelPage: string;
+    /** Action button that opens Settings for Google account reconnection. */
+    openAccountSettings: string;
     qwen_vl: { title: string };
     flux: { title: string };
     tts_tr: { title: string };
@@ -193,12 +216,29 @@ export interface Translations {
     model: string;
     gpu: string;
     highRam: string;
-    highRamOn: string;
-    highRamOff: string;
     /** Suffix on a GPU another service is already using. */
     gpuBusy: string;
     retryGpus: string;
-    retryAuto: string;
+    /** Tag shown when no fallback GPU is selected: the start waits for the chosen GPU only. */
+    retryNone: string;
+    retryGpusHint: string;
+    retryAskRemember: string;
+    retryOnceActive: string;
+    where: string;
+    whereMachines: string;
+    whereNew: string;
+    newMachineSettings: string;
+    highRamUnsupported: string;
+    /** Shown while the chosen GPU has no capacity; `{gpu}` is replaced. */
+    retryAskTitle: string;
+    retryAskHint: string;
+    /** Button that allows one more GPU; `{gpu}` and `{vram}` are replaced. */
+    retryAskAdd: string;
+    /** `{free}` is replaced with the free VRAM in GB. */
+    machineFreeVram: string;
+    machineHint: string;
+    machineHintExternal: string;
+    startOnMachine: string;
     idleRemaining: string;
     idleSleeping: string;
     start: string;
@@ -414,6 +454,25 @@ export interface Translations {
     presets: string[];
   };
   settings: {
+    sections: { general: string; access: string; accounts: string; models: string; api: string; updates: string; };
+    appPreferences: string;
+    wizard: {
+      driveHelp: string;
+      advanced: string;
+      hfTitle: string;
+      hfHelp: string;
+      getToken: string;
+      review: string;
+      reviewTitle: string;
+      reviewHelp: string;
+      reviewAction: string;
+      finish: string;
+      tokenSet: string;
+      noToken: string;
+      edit: string;
+      off: string;
+      customClient: string;
+    };
     title: string;
     save: string;
     saved: string;
@@ -453,8 +512,9 @@ export interface Translations {
     hfToken: string;
     hfTokenPlaceholder: string;
     useDriveCache: string;
+    driveConsentHint: string;
     driveCachePath: string;
-    driveClientSection: string;
+    driveCacheLabel: string;
     driveClientIntro: string;
     driveClientId: string;
     driveClientIdPlaceholder: string;
@@ -744,6 +804,11 @@ export interface Translations {
     skillLocallyModified: string;
     cliShimInstallFailed: string;
     workerTokenDeliveryFailed: string;
+    hfTokenRequired: string;
+    hfTokenInvalid: string;
+    hfAccessDenied: string;
+    hfRepoNotFound: string;
+    hfPreflightFailed: string;
     generic: string;
   };
 }
@@ -794,6 +859,20 @@ export const translations: Record<Language, Translations> = {
       listError: 'Makine listesi alınamadı',
       listErrorHint: 'İnternet bağlantınızı ve Ayarlar → Hesaplar\'da bir Colab hesabının bağlı olduğunu kontrol edip Yenile\'ye basın.',
       loadingHint: 'Bu hesaptaki tüm açık Colab makineleri soruluyor; genellikle birkaç saniye sürer.',
+      request: {
+        title: 'Modelsiz makine iste',
+        hint: 'Model seçmeden GPU kapasitesi aranır; makine gelince Kontrol Paneli\'nden bir servisi ona kurabilirsiniz. Boştaki makine de CU harcar.',
+        gpu: 'GPU',
+        fallbacks: 'Yedek GPU\'lar',
+        start: 'Makine İste',
+        cancel: 'Talebi İptal Et',
+        dismiss: 'Tamam',
+        searching: '{gpu} makinesi aranıyor',
+        ready: 'Makine hazır: {gpu} ({name})',
+        readyHint: 'Kontrol Paneli\'nde bir servisin "Makine" alanından seçip modeli kurun. Kullanılmazsa {time} itibarıyla otomatik kapatılır.',
+        failed: 'Makine talebi başarısız oldu',
+        cancelled: 'Makine talebi iptal edildi.',
+      },
       origin: { dashboard: 'Uygulama', cli: 'CLI', external: 'Harici' },
       originHint: {
         dashboard: 'Bu uygulamanın başlattığı servis makinesi',
@@ -923,6 +1002,7 @@ export const translations: Record<Language, Translations> = {
     },
     bootStages: {
       idle: 'Beklemede',
+      checking_access: 'Erişim kontrol ediliyor',
       provisioning_vm: 'VM açılıyor',
       mounting_drive: 'Drive bağlanıyor',
       uploading_worker: 'Worker yükleniyor',
@@ -941,6 +1021,9 @@ export const translations: Record<Language, Translations> = {
     services: {
       errorHint: 'Ayrıntıların tamamı Günlükler sayfasında. Yeniden denemek için Başlat\'a basın ya da yukarıdan başka bir GPU seçin.',
       errorHintRunning: 'VM hâlâ çalışıyor ve CU harcıyor olabilir. Üst çubuktaki VM Durdur düğmesiyle ya da Makineler & Kredi sayfasından durdurun; ayrıntılar Günlükler\'de.',
+      openHfSettings: 'Hugging Face ayarlarını aç',
+      openHfModelPage: 'Hugging Face model sayfasını aç',
+      openAccountSettings: 'Hesap ayarlarını aç',
       qwen_vl: { title: 'Sohbet & Görüş' },
       flux: { title: 'Görsel Stüdyosu' },
       tts_tr: { title: 'Türkçe TTS' },
@@ -948,11 +1031,24 @@ export const translations: Record<Language, Translations> = {
       model: 'Model',
       gpu: 'GPU',
       highRam: 'Yüksek RAM',
-      highRamOn: 'Açık',
-      highRamOff: 'Kapalı',
       gpuBusy: 'meşgul',
       retryGpus: 'Yedek GPU\'lar',
-      retryAuto: 'Otomatik',
+      retryNone: 'Yok',
+      retryGpusHint: 'Seçtiğiniz GPU\'da kapasite yoksa yalnızca burada işaretlediklerinize geçilir.',
+      retryAskRemember: 'Sonraki başlatmalarda da kullan',
+      retryOnceActive: 'Yalnızca bu başlatma için ayrıca deneniyor: {gpus}',
+      where: 'Nerede çalışsın',
+      whereMachines: 'Açık makineler (hemen başlar)',
+      whereNew: 'Yeni makine iste',
+      newMachineSettings: 'Yeni makine seçenekleri',
+      highRamUnsupported: '{gpu} desteklemiyor',
+      retryAskTitle: '{gpu} şu an müsait değil; beklemeye devam ediliyor.',
+      retryAskHint: 'İsterseniz başka bir GPU da denensin (CU maliyeti farklı olabilir):',
+      retryAskAdd: '{gpu} ({vram} GB) de dene',
+      machineFreeVram: '{free} GB boş',
+      machineHint: 'Model, zaten açık olan bu makineye kurulur; yeni makine beklenmez. Servisi durdurmak makineyi de kapatır.',
+      machineHintExternal: 'Bu makine uygulama dışında açılmış. Üzerinde çalışan not defteri varsa VRAM\'i paylaşır; servisi durdurmak makineyi de kapatır.',
+      startOnMachine: 'Bu Makinede Başlat',
       idleRemaining: 'Kapanmaya kalan',
       idleSleeping: 'Boşta kapanma',
       start: 'Başlat',
@@ -1186,6 +1282,32 @@ export const translations: Record<Language, Translations> = {
       ],
     },
     settings: {
+      sections: {
+        general: 'Genel',
+        access: 'Model erişimi',
+        accounts: 'Hesaplar',
+        models: 'Modeller',
+        api: 'API ve MCP',
+        updates: 'Güncellemeler',
+      },
+      appPreferences: 'Uygulama',
+      wizard: {
+        driveHelp: 'Modelleri tekrar indirmemek için Google Drive’ı kullanabilirsiniz.',
+        advanced: 'Gelişmiş OAuth ayarları',
+        hfTitle: 'Model indirme izni',
+        hfHelp: 'Kısıtlı modeller için erişim izni olan hesabınızın okuma anahtarını girin. Açık modeller için bu adımı atlayabilirsiniz.',
+        getToken: 'Hugging Face’te anahtar oluştur',
+        review: 'Özet',
+        reviewTitle: 'Erişim ayarlarını gözden geçirin',
+        reviewHelp: 'Model erişimi başlatma sırasında kontrol edilir.',
+        reviewAction: 'Özeti gör',
+        finish: 'Ayarları kaydet',
+        tokenSet: 'Erişim anahtarı girildi',
+        noToken: 'Anahtar girilmedi',
+        edit: 'Düzenle',
+        off: 'Önbellek kapalı',
+        customClient: 'Özel OAuth istemcisi',
+      },
       title: 'Ayarlar',
       save: 'Kaydet',
       saved: 'Kaydedildi',
@@ -1208,7 +1330,7 @@ export const translations: Record<Language, Translations> = {
       driveAccountLabel: 'Drive Hesabı',
       driveStorageLabel: 'Kullanılan Depolama',
       drivePersistentSetup: 'Kalıcı Yetkilendirmeyi Kur (rclone)',
-      drivePersistentReady: 'Kalıcı (onay gerekmez)',
+      drivePersistentReady: 'Kayıtlı giriş bu makinede kullanılmıyor.',
       drivePersistentClear: 'Kalıcı Yetkilendirmeyi Sil',
       apiSection: 'Yerel API Yönlendirici',
       routerEndpointsLabel: 'Yönlendirici Adresleri',
@@ -1221,27 +1343,24 @@ export const translations: Record<Language, Translations> = {
       clearKey: 'Temizle',
       showKey: 'Anahtarı göster',
       hideKey: 'Anahtarı gizle',
-      hfDriveSection: 'Hugging Face ve Drive Önbellek',
-      hfToken: 'Hugging Face Token',
+      hfDriveSection: 'Model erişimi',
+      hfToken: 'Hugging Face erişim anahtarı',
       hfTokenPlaceholder: 'hf_...',
       useDriveCache: 'Google Drive model önbelleği',
+      driveConsentHint: 'API ve MCP başlatmaları Drive önbelleğini kullanmaz.',
       driveCachePath: 'Drive önbellek yolu',
-      driveClientSection: 'Kendi Google OAuth istemciniz (isteğe bağlı)',
-      driveClientIntro:
-        'Boş bırakırsanız kalıcı Drive girişi rclone\'un ortak istemcisiyle yapılır. O istemci 2026 içinde kullanımdan kalkıyor ve yoğun saatlerde kotaya takılabiliyor. Google Cloud Console\'da Drive API\'yi açıp "Masaüstü uygulaması" türünde bir OAuth istemcisi oluşturun; kimliğini ve gizli anahtarını buraya yazın.',
-      driveClientId: 'İstemci kimliği (client ID)',
+      driveCacheLabel: 'Önbellek',
+      driveClientIntro: 'Kalıcı Drive girişi için isteğe bağlı Google OAuth istemcisi. Ortak istemciyi kullanmak için boş bırakın.',
+      driveClientId: 'İstemci kimliği',
       driveClientIdPlaceholder: '…apps.googleusercontent.com',
-      driveClientSecret: 'İstemci gizli anahtarı (client secret)',
+      driveClientSecret: 'İstemci gizli anahtarı',
       driveClientSecretPlaceholder: 'Yalnızca bu bilgisayarda saklanır',
       driveClientInUse: 'Kalıcı Drive girişi bu istemciyle yapıldı.',
-      driveClientSaveFirst: 'Drive\'a bağlanmadan önce Ayarları kaydedin: giriş, kayıtlı istemciyle yapılır.',
-      driveClientSecretMissing: 'Gizli anahtar boş. Google, masaüstü istemcilerinde de gizli anahtar ister; giriş büyük olasılıkla reddedilir.',
-      driveClientReauth:
-        'Kayıtlı Drive girişi başka bir istemciyle yapılmış ve o istemci çalıştıkça işlemeye devam eder. Kendi istemcinizi kullanmak için "Kalıcı Yetkilendirmeyi Sil"e, ardından "Drive Bağla"ya basın.',
-      driveClientConnectNeedsCache:
-        '"Drive Bağla" düğmesi, Google Drive model önbelleği anahtarı açıkken görünür.',
-      driveClientReauthShared:
-        'Kayıtlı Drive girişi kendi istemcinizle yapılmış ve o istemci durdukça çalışmaya devam eder. Ortak istemciye dönmek için "Kalıcı Yetkilendirmeyi Sil"e, ardından "Drive Bağla"ya basın.',
+      driveClientSaveFirst: 'Yeni istemciyi kullanmak için ayarları kaydedin.',
+      driveClientSecretMissing: 'Google OAuth istemcisinin gizli anahtarını girin.',
+      driveClientReauth: 'Kayıtlı giriş farklı bir istemci kullanıyor. Yeni istemci için yeniden yetkilendirin.',
+      driveClientConnectNeedsCache: 'Drive Bağla düğmesi için Google Drive adımında önbelleği açın.',
+      driveClientReauthShared: 'Ortak istemciye dönmek için kalıcı girişi yeniden yetkilendirin.',
       driveStatusLabel: 'Drive Bağlantı Durumu',
       driveStatusText: {
         disabled: 'Devre dışı',
@@ -1254,8 +1373,7 @@ export const translations: Record<Language, Translations> = {
       driveConnect: 'Drive Bağla',
       driveRetry: 'Drive Bağlantısını Yeniden Dene',
       driveVerify: 'Drive Bağlantısını Yenile',
-      driveAuthPrompt:
-        'Aşağıdaki bağlantıyı tarayıcıda açıp Google Drive yetkisini verin, ardından onaylayın:',
+      driveAuthPrompt: 'Tarayıcıda Drive erişimine izin verin, ardından burada onaylayın.',
       driveConfirmAuth: 'Drive Yetkisini Onayla',
       driveCopyUrl: 'URL Kopyala',
       guardrailsSection: 'CU Limitleri',
@@ -1316,7 +1434,7 @@ export const translations: Record<Language, Translations> = {
       copiedUrl: 'Kopyalandı',
       confirmAuth: 'Drive Yetkisini Onayla',
       confirming: 'Onaylanıyor...',
-      noVmHint: 'Aktif Colab VM yok. Drive, ilk servis başlatıldığında otomatik bağlanır.',
+      noVmHint: 'Aktif makine yok. Elle başlattığınızda Drive bağlantısı denenecek.',
       saveFirstHint: 'Önce Ayarları kaydedin veya doğrudan Drive Bağla düğmesine basın.',
       errorTitle: 'Google Drive önbelleği kullanılamıyor',
       errorHint: 'Servisler önbellek olmadan da başlar; modeller yalnızca her seferinde yeniden indirilir. Düzeltmek için Ayarlar → Hugging Face ve Drive Önbelleği bölümünden Drive\'ı yeniden bağlayın.',
@@ -1546,6 +1664,11 @@ export const translations: Record<Language, Translations> = {
       skillLocallyModified: 'Kurulu skill dosyası elle değiştirilmiş. Üzerine yazmak için onaylayın; mevcut dosyanın yedeği alınır.',
       cliShimInstallFailed: 'CLI kısayolu kurulamadı. Klasöre yazma izniniz olduğunu kontrol edip tekrar deneyin.',
       workerTokenDeliveryFailed: 'Servis erişim anahtarı Colab VM\'e iletilemedi. Servisi yeniden başlatmayı deneyin.',
+      hfTokenRequired: 'Bu model için Hugging Face erişim anahtarı gerekiyor. Model sayfasında erişim koşullarını kabul edin.',
+      hfTokenInvalid: 'Kayıtlı Hugging Face token geçersiz veya süresi dolmuş. Ayarlardan token\'ı güncelleyin.',
+      hfAccessDenied: 'Hugging Face hesabınızın bu modele erişim izni yok. Model sayfasından lisans şartlarını onaylayın.',
+      hfRepoNotFound: 'Model deposu Hugging Face\'te bulunamadı veya gizli. Depo adını ve token erişimini kontrol edin.',
+      hfPreflightFailed: 'Hugging Face erişimi şu an doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.',
       generic: 'İşlem tamamlanamadı. Ayrıntılar için Günlükler sayfasına bakın.',
     },
   },
@@ -1594,6 +1717,20 @@ export const translations: Record<Language, Translations> = {
       listError: 'Could not list machines',
       listErrorHint: 'Check your internet connection and that a Colab account is connected in Settings → Accounts, then press Refresh.',
       loadingHint: 'Asking Colab for every open machine on this account. This usually takes a few seconds.',
+      request: {
+        title: 'Request a machine without a model',
+        hint: 'Looks for GPU capacity without picking a model; once the machine is up, deploy a service to it from the Dashboard. An idle machine still uses CU.',
+        gpu: 'GPU',
+        fallbacks: 'Fallback GPUs',
+        start: 'Request Machine',
+        cancel: 'Cancel Request',
+        dismiss: 'OK',
+        searching: 'Looking for a {gpu} machine',
+        ready: 'Machine ready: {gpu} ({name})',
+        readyHint: 'Pick it in a service\'s "Machine" field on the Dashboard to deploy a model. If unused, it is released at {time}.',
+        failed: 'Machine request failed',
+        cancelled: 'Machine request cancelled.',
+      },
       origin: { dashboard: 'This app', cli: 'CLI', external: 'External' },
       originHint: {
         dashboard: 'Service machine started by this app',
@@ -1723,6 +1860,7 @@ export const translations: Record<Language, Translations> = {
     },
     bootStages: {
       idle: 'Idle',
+      checking_access: 'Checking access',
       provisioning_vm: 'Provisioning VM',
       mounting_drive: 'Mounting Drive',
       uploading_worker: 'Uploading worker',
@@ -1741,6 +1879,9 @@ export const translations: Record<Language, Translations> = {
     services: {
       errorHint: 'Full details are in Logs. Press Start to try again, or pick another GPU above.',
       errorHintRunning: 'The VM may still be running and using CU. Stop it with Stop VMs in the top bar or from Machines & Credits; details are in Logs.',
+      openHfSettings: 'Open Hugging Face settings',
+      openHfModelPage: 'Open model page on Hugging Face',
+      openAccountSettings: 'Open account settings',
       qwen_vl: { title: 'Chat & Vision' },
       flux: { title: 'Image Studio' },
       tts_tr: { title: 'Turkish TTS' },
@@ -1748,11 +1889,24 @@ export const translations: Record<Language, Translations> = {
       model: 'Model',
       gpu: 'GPU',
       highRam: 'High-RAM',
-      highRamOn: 'On',
-      highRamOff: 'Off',
       gpuBusy: 'busy',
       retryGpus: 'Fallback GPUs',
-      retryAuto: 'Auto',
+      retryNone: 'None',
+      retryGpusHint: 'If the GPU you picked has no capacity, only the ones ticked here are tried instead.',
+      retryAskRemember: 'Use for future starts too',
+      retryOnceActive: 'Also trying, for this start only: {gpus}',
+      where: 'Where to run',
+      whereMachines: 'Running machines (starts right away)',
+      whereNew: 'Request a new machine',
+      newMachineSettings: 'New machine options',
+      highRamUnsupported: 'not available on {gpu}',
+      retryAskTitle: '{gpu} has no capacity right now; still waiting for it.',
+      retryAskHint: 'You can allow another GPU as well (its CU cost may differ):',
+      retryAskAdd: 'Also try {gpu} ({vram} GB)',
+      machineFreeVram: '{free} GB free',
+      machineHint: 'The model is deployed to this machine, which is already up, so there is no wait for a new one. Stopping the service also stops the machine.',
+      machineHintExternal: 'This machine was opened outside the app. A notebook running on it shares the VRAM; stopping the service also stops the machine.',
+      startOnMachine: 'Start on This Machine',
       idleRemaining: 'Stops in',
       idleSleeping: 'Idle timeout',
       start: 'Start',
@@ -1986,6 +2140,32 @@ export const translations: Record<Language, Translations> = {
       ],
     },
     settings: {
+      sections: {
+        general: 'General',
+        access: 'Model access',
+        accounts: 'Accounts',
+        models: 'Models',
+        api: 'API & MCP',
+        updates: 'Updates',
+      },
+      appPreferences: 'Application',
+      wizard: {
+        driveHelp: 'Use Google Drive to reuse downloaded models.',
+        advanced: 'Advanced OAuth settings',
+        hfTitle: 'Model download access',
+        hfHelp: 'Enter a read token from an account with access to restricted models. You can skip this step for public models.',
+        getToken: 'Create a token on Hugging Face',
+        review: 'Review',
+        reviewTitle: 'Review your access settings',
+        reviewHelp: 'Model access is checked at startup.',
+        reviewAction: 'Review settings',
+        finish: 'Save settings',
+        tokenSet: 'Token entered',
+        noToken: 'No token entered',
+        edit: 'Edit',
+        off: 'Cache disabled',
+        customClient: 'Custom OAuth client',
+      },
       title: 'Settings',
       save: 'Save',
       saved: 'Saved',
@@ -2008,7 +2188,7 @@ export const translations: Record<Language, Translations> = {
       driveAccountLabel: 'Drive Account',
       driveStorageLabel: 'Storage Used',
       drivePersistentSetup: 'Set up permanent authorization (rclone)',
-      drivePersistentReady: 'Permanent (no prompts)',
+      drivePersistentReady: 'The saved login is inactive on the VM.',
       drivePersistentClear: 'Remove permanent authorization',
       apiSection: 'Local API Router',
       routerEndpointsLabel: 'Router URLs',
@@ -2021,27 +2201,24 @@ export const translations: Record<Language, Translations> = {
       clearKey: 'Clear',
       showKey: 'Show key',
       hideKey: 'Hide key',
-      hfDriveSection: 'Hugging Face and Drive Cache',
+      hfDriveSection: 'Model access',
       hfToken: 'Hugging Face Token',
       hfTokenPlaceholder: 'hf_...',
       useDriveCache: 'Google Drive model cache',
+      driveConsentHint: 'API and MCP starts skip the Drive cache.',
       driveCachePath: 'Drive cache path',
-      driveClientSection: 'Your own Google OAuth client (optional)',
-      driveClientIntro:
-        'Left empty, the permanent Drive login uses rclone\'s shared client. That client is being retired during 2026 and can hit its quota at busy hours. In Google Cloud Console, enable the Drive API, create an OAuth client of type "Desktop app", and enter its ID and secret here.',
+      driveCacheLabel: 'Cache',
+      driveClientIntro: 'Optional Google OAuth client for permanent Drive access. Leave blank to use the shared client.',
       driveClientId: 'Client ID',
       driveClientIdPlaceholder: '…apps.googleusercontent.com',
       driveClientSecret: 'Client secret',
       driveClientSecretPlaceholder: 'Stored on this computer only',
       driveClientInUse: 'The permanent Drive login was made with this client.',
-      driveClientSaveFirst: 'Save settings before you connect Drive: the login uses the saved client.',
-      driveClientSecretMissing: 'The secret is empty. Google expects one for desktop clients too, so the login will probably be refused.',
-      driveClientReauth:
-        'The saved Drive login was made with another client and keeps working while that client does. To use your own, click "Remove permanent authorization", then "Connect Drive".',
-      driveClientConnectNeedsCache:
-        '"Connect Drive" is shown while the Google Drive model cache switch is on.',
-      driveClientReauthShared:
-        'The saved Drive login was made with your own client and keeps working while that client exists. To go back to the shared client, click "Remove permanent authorization", then "Connect Drive".',
+      driveClientSaveFirst: 'Save settings to use the new client.',
+      driveClientSecretMissing: 'Enter the Google OAuth client secret.',
+      driveClientReauth: 'The saved login uses another client. Authorize again to use this one.',
+      driveClientConnectNeedsCache: 'Enable caching in the Google Drive step to show Connect Drive.',
+      driveClientReauthShared: 'Authorize again to switch back to the shared client.',
       driveStatusLabel: 'Drive Connection Status',
       driveStatusText: {
         disabled: 'Disabled',
@@ -2051,11 +2228,10 @@ export const translations: Record<Language, Translations> = {
         mounted: 'Mounted',
         error: 'Error',
       },
-      driveConnect: 'Connect Drive (rclone)',
+      driveConnect: 'Connect Drive',
       driveRetry: 'Retry Drive connection',
       driveVerify: 'Reconnect Drive',
-      driveAuthPrompt:
-        'Open the authorization link below in your browser, grant Google Drive access, then confirm:',
+      driveAuthPrompt: 'Grant Drive access in your browser, then confirm here.',
       driveConfirmAuth: 'Confirm Drive Authorized',
       driveCopyUrl: 'Copy URL',
       guardrailsSection: 'CU Limits',
@@ -2116,7 +2292,7 @@ export const translations: Record<Language, Translations> = {
       copiedUrl: 'Copied',
       confirmAuth: 'Confirm Drive Authorized',
       confirming: 'Confirming...',
-      noVmHint: 'No active Colab VM is running. Drive mounts automatically on next service start.',
+      noVmHint: 'No active Colab VM is running. Drive will connect on the next manual start.',
       saveFirstHint: 'Save settings or click Connect Drive to turn on the Drive cache.',
       errorTitle: 'Google Drive cache unavailable',
       errorHint: 'Services still start without the cache; models just download fresh each time. To fix it, reconnect Drive in Settings → Hugging Face and Drive Cache.',
@@ -2346,6 +2522,11 @@ export const translations: Record<Language, Translations> = {
       skillLocallyModified: 'The installed skill file was edited by hand. Confirm to overwrite it; a backup of the current file is kept.',
       cliShimInstallFailed: 'The command-line shortcut could not be installed. Check that the folder is writable and try again.',
       workerTokenDeliveryFailed: 'The service access key could not be delivered to the Colab VM. Try restarting the service.',
+      hfTokenRequired: 'This gated model requires a Hugging Face token. Add your token and accept the model license.',
+      hfTokenInvalid: 'Your saved Hugging Face token is invalid or expired. Update your token in Settings.',
+      hfAccessDenied: 'Your Hugging Face account does not have access to this model. Accept its license terms on the model page.',
+      hfRepoNotFound: 'The model repository was not found on Hugging Face or is private. Check the repo name and token access.',
+      hfPreflightFailed: 'Could not verify Hugging Face access right now. Check your connection and try again.',
       generic: 'Action could not be completed. Check Logs for details.',
     },
   },

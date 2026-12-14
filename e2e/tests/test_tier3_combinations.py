@@ -953,6 +953,7 @@ def test_t3_15_f1_f2_onboarding_skippable_drive_then_deferred_connect(
     nav = ui.page.locator("nav button.nav-item")
     by_set = nav.filter(has_text=re.compile(r"Settings|Ayarlar", re.I))
     (by_set.first if by_set.count() >= 1 else nav.last).click()
+    ui.page.locator("#settings-tab-access").click()
     drive_card = ui.page.locator("div.card").filter(has_text="Google Drive")
     drive_card.locator("button.switch").click()
     connect_btn = drive_card.locator("button").filter(has_text=re.compile(r"connect|bağla|bagla", re.I))
@@ -1059,6 +1060,11 @@ def test_t3_17_f6_f10_dual_router_urls_ui_and_spotlight_tour_sha(
     nav = ui.page.locator("nav button.nav-item")
     by_set = nav.filter(has_text=re.compile(r"Settings|Ayarlar", re.I))
     (by_set.first if by_set.count() >= 1 else nav.last).click()
+    # The stale SHA also resets the first-visit tour for Settings.
+    overlay.wait_for(state="visible")
+    ui.page.keyboard.press("Escape")
+    overlay.wait_for(state="detached")
+    ui.page.locator("#settings-tab-api").click()
     txt = ui.page.locator("body").inner_text()
     assert ":9123/openai/v1" in txt and ":9123/anthropic" in txt
 

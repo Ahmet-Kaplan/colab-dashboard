@@ -31,6 +31,8 @@ interface TtsPlaygroundProps {
   onPendingPromptConsumed?: () => void;
   t: Translations;
   onStartService: () => void;
+  /** Remembers the picked model as the service's selected model (saved in the app config). */
+  onSelectModel?: (modelId: string) => void;
 }
 
 const FORMAT_OPTIONS: DarkSelectOption[] = [
@@ -79,6 +81,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
   onPendingPromptConsumed,
   t,
   onStartService,
+  onSelectModel,
 }) => {
   const [modelId, setModelId] = useState(selectedModelId);
   const [voice, setVoice] = useState('default_tr');
@@ -109,6 +112,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
 
   const handleModelSelect = (nextId: string) => {
     setModelId(nextId);
+    onSelectModel?.(nextId);
     const m = models.find((x) => x.id === nextId);
     if (m?.default_voice) setVoice(m.default_voice);
   };

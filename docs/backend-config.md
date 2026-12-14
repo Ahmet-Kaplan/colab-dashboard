@@ -38,9 +38,10 @@ and shows the sanitized `message` for `UNKNOWN` or unrecognised codes.
   results, the OpenAI/Anthropic gateway, logs and service status text keep their existing
   wording. Reword a message only together with its test.
 * Families: VM stop (`VM_STOP_FAILED`, `KILL_ALL_PARTIAL`, `STOP_FAILED`, `ALREADY_STOPPED`),
-  updater (`UPDATE_*`), auth/OAuth (`AUTH_REQUIRED`, `OAUTH_*`), ports (`PORT_RANGE`, `PORT_IN_USE`,
-  `BIND_FAILED`), service state (`SERVICE_SLEEPING`, `SERVICES_ACTIVE`), worker/network
-  (`WORKER_ERROR`, `STREAM_ERROR`, `CONNECTION_REFUSED`, `TIMEOUT`), accounts (`ACCOUNT_NOT_FOUND`).
+  updater (`UPDATE_*`), auth/OAuth (`AUTH_REQUIRED`, `OAUTH_*`), Hugging Face model access
+  (`HF_*`; see [API Contract](API_CONTRACT.md#hugging-face-error-codes-errorcode)), ports (`PORT_RANGE`, `PORT_IN_USE`, `BIND_FAILED`), service state
+  (`SERVICE_SLEEPING`, `SERVICES_ACTIVE`), worker/network (`WORKER_ERROR`, `STREAM_ERROR`,
+  `CONNECTION_REFUSED`, `TIMEOUT`), accounts (`ACCOUNT_NOT_FOUND`).
   The full list is in `ErrorCode`.
 
 ## Updater verification (releases, checksums, signing)
@@ -128,6 +129,21 @@ Rollout flags are plain booleans in `config.json` (`auto_wake`, `fast_gpu_fallba
 `mcp_require_approval`, `use_drive_cache`, `auto_check_updates`). A new flag must default to the
 safe/old behaviour via `#[serde(default = ...)]`, so an old config enables nothing unexpectedly and
 turning the flag off in `config.json` is the rollback.
+
+### Permanent Drive login on the VM (`drive_rclone_on_vm`)
+
+`drive_rclone_on_vm` (default `false`) decides whether the saved permanent Drive login is used
+on the Colab VM (upload of the rclone config, `rclone mount`). It is off because Colab, since
+2026-12-12, removes a runtime within seconds after rclone connects to Google Drive from it.
+
+With model caching enabled, a manual dashboard start uses `colab drivemount` even if a permanent
+login exists. Grant access in the browser and confirm in the dashboard within five minutes.
+Only a verified mount enables the cache. On failure the model starts without it. API, MCP and
+automatic recovery starts skip browser authorization and the cache. With model caching disabled,
+Blender's separate permanent-login mount stays off by default.
+
+Setting `drive_rclone_on_vm` to `true` restores the old rclone path for saved logins, including
+unattended starts, with the risk of losing the VM.
 
 ### Own Google OAuth client for the Drive login
 

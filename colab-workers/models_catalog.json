@@ -12,7 +12,7 @@
     "supports_voice_clone": false,
     "default_voice": null,
     "default_lora": null,
-    "is_default": true,
+    "is_default": false,
     "requires_hf_token": false,
     "custom_allowed": true,
     "uncensored": true
@@ -156,7 +156,7 @@
     "supports_voice_clone": false,
     "default_voice": null,
     "default_lora": null,
-    "is_default": false,
+    "is_default": true,
     "requires_hf_token": false,
     "custom_allowed": true,
     "uncensored": false
@@ -320,7 +320,7 @@
     "max_reference_images": 4,
     "default_voice": null,
     "default_lora": "Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora",
-    "is_default": true,
+    "is_default": false,
     "requires_hf_token": false,
     "custom_allowed": true,
     "uncensored": true
@@ -474,7 +474,7 @@
     "max_reference_images": 4,
     "default_voice": null,
     "default_lora": "none",
-    "is_default": false,
+    "is_default": true,
     "requires_hf_token": false,
     "custom_allowed": true,
     "uncensored": false

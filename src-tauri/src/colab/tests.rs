@@ -232,6 +232,26 @@ colabdash-qwen_vl A100 Running
     }
 
     #[test]
+    fn health_timeout_spares_a_worker_that_is_still_logging_and_explains_a_silent_one() {
+        use std::time::Duration;
+        // Dependency install still printing: keep waiting past the 300s startup deadline.
+        assert!(worker_log_recently_active(Some(Duration::from_secs(5))));
+        assert!(!worker_log_recently_active(Some(Duration::from_secs(121))));
+        assert!(!worker_log_recently_active(None));
+
+        let unreadable =
+            health_timeout_message(ServiceId::QwenVl, 18001, 301, false, Some("exec timed out"));
+        assert!(unreadable.starts_with(
+            "Timed out after 301s waiting for qwen_vl worker /health on 127.0.0.1:18001"
+        ));
+        assert!(unreadable.contains("could not be read: exec timed out"));
+        let silent = health_timeout_message(ServiceId::Flux, 18002, 300, false, None);
+        assert!(silent.contains("wrote nothing to its log"));
+        let stalled = health_timeout_message(ServiceId::Flux, 18002, 480, true, None);
+        assert!(stalled.contains("stopped writing to its log"));
+    }
+
+    #[test]
     fn pip_packages_include_tts_engine_deps() {
         let qwen = pip_packages_for_service(
             ServiceId::QwenVl,
@@ -768,7 +788,16 @@ sys.exit(0)
             drive_cache_path: "/content/drive/MyDrive/initial-path".to_string(),
             ..Default::default()
         };
-        let state = AppState::new(cfg);
+        // A saved login must not suppress browser consent when VM rclone is disabled.
+        let root = state_flag.with_extension("accounts");
+        std::fs::create_dir_all(&root).unwrap();
+        let state = AppState::new_with_accounts(
+            cfg,
+            crate::accounts::AccountsStore::load_from_dir(root.clone()),
+        );
+        let conf = state.active_rclone_config_path().await;
+        assert!(conf.starts_with(&root));
+        std::fs::write(conf, "[gdrive]\ntype = drive\n").unwrap();
 
         let (ready_tx, ready_rx) = oneshot::channel::<DriveConnectionState>();
         let st = Arc::clone(&state);
@@ -813,6 +842,7 @@ sys.exit(0)
         );
         assert!(mount_handle.await.unwrap().unwrap());
         let _ = std::fs::remove_file(&state_flag);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -954,7 +984,7 @@ sys.exit(0)
 
         let st_start = Arc::clone(&state);
         let start_handle = tokio::spawn(async move {
-            start_service(&st_start, ServiceId::Flux).await
+            start_service_interactive(&st_start, ServiceId::Flux, None, None, None).await
         });
 
         // Wait until Flux reaches AuthRequired while holding start_locks[Flux] & drive_mount_lock
@@ -1104,7 +1134,7 @@ sys.exit(0)
 
         let st_start = Arc::clone(&state);
         let start_handle = tokio::spawn(async move {
-            start_service(&st_start, ServiceId::Flux).await
+            start_service_interactive(&st_start, ServiceId::Flux, None, None, None).await
         });
 
         timeout(Duration::from_secs(5), async {
@@ -1241,7 +1271,7 @@ sys.exit(0)
 
             let st_start = Arc::clone(&state);
             let start_handle = tokio::spawn(async move {
-                start_service(&st_start, ServiceId::Flux).await
+                start_service_interactive(&st_start, ServiceId::Flux, None, None, None).await
             });
 
             timeout(Duration::from_secs(5), async {
@@ -1362,7 +1392,7 @@ sys.exit(0)
         let cmd_log_path = mock_guard.dir.join("commands.log");
 
         let cfg = crate::config::AppConfig {
-            use_drive_cache: false,
+            use_drive_cache: true,
             ..Default::default()
         };
         let state = AppState::new(cfg);
@@ -1402,6 +1432,7 @@ sys.exit(0)
         drop(services);
 
         let cmd_log = std::fs::read_to_string(&cmd_log_path).unwrap_or_default();
+        assert!(!cmd_log.contains("drivemount"), "unattended start must skip consent");
         let lines: Vec<&str> = cmd_log.lines().collect();
         assert!(
             lines.iter().any(|l| l.starts_with("colab upload -s colabdash-flux")),
@@ -2333,34 +2364,41 @@ sys.exit(0)
             GpuType::L4,
             GpuType::T4,
         ];
-        // When A100 is free: High-RAM -> Standard -> H100 -> G4
+        // No fallback GPUs selected: the requested GPU only (High-RAM -> Standard). A start must
+        // never move to a costlier accelerator such as H100 on its own.
         assert_eq!(
-            build_gpu_provision_plan(GpuType::A100, true, 34, Some(&all), &[], &[]),
-            vec![
-                (GpuType::A100, true),
-                (GpuType::A100, false),
-                (GpuType::H100, false),
-                (GpuType::G4, false),
-            ]
+            build_gpu_provision_plan(GpuType::A100, true, Some(&all), &[], &[]),
+            vec![(GpuType::A100, true), (GpuType::A100, false)]
         );
-        // When A100 is already held by another service: skip A100 completely to avoid HTTP 412
+        // A100 held by another session and nothing else allowed: still only A100 (the round
+        // loop keeps waiting and the user can approve another GPU meanwhile).
         assert_eq!(
-            build_gpu_provision_plan(GpuType::A100, true, 20, Some(&all), &[GpuType::A100], &[]),
-            vec![
-                (GpuType::H100, false),
-                (GpuType::G4, false),
-                (GpuType::L4, false),
-            ]
+            build_gpu_provision_plan(GpuType::A100, true, Some(&all), &[GpuType::A100], &[]),
+            vec![(GpuType::A100, false)]
         );
-        // Custom retry_gpus strictly limits fallback attempts to user-selected GPUs
+        // A100 held by another session: go straight to the approved fallbacks, in the user's order.
+        assert_eq!(
+            build_gpu_provision_plan(
+                GpuType::A100,
+                true,
+                Some(&all),
+                &[GpuType::A100],
+                &[GpuType::H100, GpuType::L4]
+            ),
+            vec![(GpuType::H100, false), (GpuType::L4, false)]
+        );
+        // Fallbacks are exactly the user-selected GPUs; ineligible and duplicate ones are dropped.
+        assert_eq!(
+            build_gpu_provision_plan(GpuType::A100, false, Some(&all), &[], &[GpuType::L4]),
+            vec![(GpuType::A100, false), (GpuType::L4, false)]
+        );
         assert_eq!(
             build_gpu_provision_plan(
                 GpuType::A100,
                 false,
-                20,
-                Some(&all),
+                Some(&[GpuType::A100, GpuType::L4]),
                 &[],
-                &[GpuType::L4]
+                &[GpuType::H100, GpuType::L4, GpuType::L4, GpuType::A100]
             ),
             vec![(GpuType::A100, false), (GpuType::L4, false)]
         );
@@ -2369,27 +2407,15 @@ sys.exit(0)
             build_gpu_provision_plan(
                 GpuType::L4,
                 true,
-                12,
                 Some(&[GpuType::L4, GpuType::T4]),
                 &[],
-                &[]
+                &[GpuType::T4]
             ),
             vec![(GpuType::L4, false), (GpuType::T4, false)]
         );
         assert_eq!(
-            build_gpu_provision_plan(
-                GpuType::H100,
-                true,
-                34,
-                Some(&[GpuType::H100, GpuType::G4, GpuType::A100]),
-                &[],
-                &[]
-            ),
-            vec![
-                (GpuType::H100, false),
-                (GpuType::G4, false),
-                (GpuType::A100, false),
-            ]
+            build_gpu_provision_plan(GpuType::H100, true, Some(&[GpuType::H100, GpuType::G4]), &[], &[]),
+            vec![(GpuType::H100, false)]
         );
         assert!(!build_colab_new_args("s", "H100", true).contains(&"--high-mem".to_string()));
         assert!(!build_colab_new_args("s", "G4", true).contains(&"--high-mem".to_string()));
@@ -2435,7 +2461,8 @@ sys.exit(0)
         let cleaned = format_drive_mount_error(noisy);
         assert!(!cleaned.contains("[0;32m"));
         assert!(!cleaned.contains("[0;31m"));
-        assert!(cleaned.contains("rclone"));
+        // The hint no longer sends the user to the rclone login: Colab removes a VM that uses it.
+        assert!(cleaned.contains("without the Drive cache") && !cleaned.contains("rclone"), "{cleaned}");
     }
 
     // ---- Fault injection: subprocess resilience (pipes, stdin, stop failures) ----
@@ -2874,6 +2901,145 @@ sys.exit(0)
             .lines()
             .map(str::to_string)
             .collect()
+    }
+
+    /// `colab` mock listing one browser-opened L4 runtime; every call is logged.
+    const ONE_EXTERNAL_L4_MOCK: &str = r#"#!/usr/bin/env python3
+import os, sys
+base = os.path.dirname(os.path.abspath(__file__))
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+with open(os.path.join(base, "commands.log"), "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+if cmd == "sessions":
+    print("[?] gpu-l4-s-mock-browser | Hardware: L4 | Shape: Standard | Variant: GPU")
+sys.exit(0)
+"#;
+
+    /// Deploying to a running machine must never fall back to requesting a new VM, and a failed
+    /// hand-over must leave the service, its configured GPU and the machine untouched.
+    #[tokio::test]
+    async fn deploy_to_machine_never_requests_or_stops_a_vm_when_the_hand_over_fails() {
+        use crate::config::GpuType;
+        let _lock = COLAB_PATH_LOCK.lock().await;
+        let mock = MockColabPathGuard::new(ONE_EXTERNAL_L4_MOCK);
+        let state = blender_state();
+        let gpu_before = state.config.read().await.services[&ServiceId::TtsTr].gpu;
+
+        // The machine is gone: refused before anything is touched.
+        let err = crate::colab::start_service_on_machine(&state, ServiceId::TtsTr, "ep-gone", None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("no longer active"), "{err}");
+
+        // The machine exists but cannot be recorded (this mock is not the real CLI, so the
+        // hand-over helper fails): still no `colab new`, no `colab stop`.
+        let err = crate::colab::start_service_on_machine(
+            &state,
+            ServiceId::TtsTr,
+            "gpu-l4-s-mock-browser",
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Could not attach to machine"), "{err}");
+
+        // Too small for the model: refused by VRAM, again without touching the machine.
+        let err = crate::colab::start_service_on_machine(
+            &state,
+            ServiceId::Flux,
+            "gpu-l4-s-mock-browser",
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("too small"), "{err}");
+
+        let calls = commands(&mock);
+        assert!(
+            !calls.iter().any(|c| c.starts_with("new") || c.starts_with("stop")),
+            "{calls:?}"
+        );
+        let svcs = state.services.read().await;
+        assert_eq!(svcs[&ServiceId::TtsTr].status, ServiceStatus::Sleeping);
+        assert_eq!(svcs[&ServiceId::Flux].status, ServiceStatus::Sleeping);
+        drop(svcs);
+        assert_eq!(state.config.read().await.services[&ServiceId::TtsTr].gpu, gpu_before);
+        assert_ne!(gpu_before, GpuType::L4);
+    }
+
+    /// A one-time fallback approval is added to the allowed GPUs of the running start only: it
+    /// is never written to the config and is refused outside a start and for Blender.
+    #[tokio::test]
+    async fn one_time_fallback_approval_lasts_for_the_start_in_progress_only() {
+        use super::super::provisioning::configured_retry_gpus;
+        use crate::config::GpuType;
+        let state = blender_state();
+        state.config.write().await.services.get_mut(&ServiceId::QwenVl).unwrap().retry_gpus =
+            vec![GpuType::L4];
+        let saved = state.config.read().await.services[&ServiceId::QwenVl].retry_gpus.clone();
+
+        let err = crate::colab::approve_fallback_gpu_once(&state, ServiceId::QwenVl, GpuType::H100)
+            .await
+            .unwrap_err();
+        assert!(err.contains("not starting"), "{err}");
+
+        state.services.write().await.get_mut(&ServiceId::QwenVl).unwrap().status =
+            ServiceStatus::Starting;
+        state.services.write().await.get_mut(&ServiceId::Blender).unwrap().status =
+            ServiceStatus::Starting;
+        assert!(
+            crate::colab::approve_fallback_gpu_once(&state, ServiceId::Blender, GpuType::H100)
+                .await
+                .is_err()
+        );
+        let once = crate::colab::approve_fallback_gpu_once(&state, ServiceId::QwenVl, GpuType::H100)
+            .await
+            .unwrap();
+        assert_eq!(once, vec![GpuType::H100]);
+        // Approving twice does not duplicate.
+        crate::colab::approve_fallback_gpu_once(&state, ServiceId::QwenVl, GpuType::H100)
+            .await
+            .unwrap();
+
+        let mut allowed = saved.clone();
+        allowed.push(GpuType::H100);
+        assert_eq!(configured_retry_gpus(&state, ServiceId::QwenVl).await, allowed);
+        assert_eq!(configured_retry_gpus(&state, ServiceId::Flux).await, Vec::<GpuType>::new());
+        assert_eq!(state.config.read().await.services[&ServiceId::QwenVl].retry_gpus, saved);
+    }
+
+    #[test]
+    fn tunnel_is_refused_once_the_session_is_no_longer_assigned() {
+        use crate::colab::LiveSessionInfo;
+        let live = vec![LiveSessionInfo {
+            name: "colabdash-flux".into(),
+            endpoint: Some("ep".into()),
+            hardware: Some("A100".into()),
+            shape: None,
+            variant: None,
+        }];
+        assert_eq!(vm_gone_message(&live, "colabdash-flux"), None);
+        // Colab reclaimed the VM: `colab ssh` would silently create a CPU-only one instead.
+        let msg = vm_gone_message(&live, "colabdash-qwen_vl").unwrap();
+        assert!(msg.contains("no longer assigned") && msg.contains("CPU-only"), "{msg}");
+        assert!(vm_gone_message(&[], "colabdash-qwen_vl").is_some());
+    }
+
+    #[test]
+    fn only_a_self_obtained_non_blender_vm_is_requested_again_after_vanishing() {
+        use crate::colab::provisioning::{vanished_vm_restart_eligible, MAX_VANISHED_VM_RESTARTS};
+        assert!(vanished_vm_restart_eligible(ServiceId::QwenVl, true, false, 0));
+        // Provisioning itself failed: there never was a VM to lose.
+        assert!(!vanished_vm_restart_eligible(ServiceId::QwenVl, false, false, 0));
+        // A machine the user picked is not replaced behind their back.
+        assert!(!vanished_vm_restart_eligible(ServiceId::QwenVl, true, true, 0));
+        assert!(!vanished_vm_restart_eligible(ServiceId::Blender, true, false, 0));
+        assert!(!vanished_vm_restart_eligible(
+            ServiceId::QwenVl,
+            true,
+            false,
+            MAX_VANISHED_VM_RESTARTS
+        ));
     }
 
     #[tokio::test]
@@ -3421,7 +3587,9 @@ sys.exit(0)
         let _lock = COLAB_PATH_LOCK.lock().await;
         let mock = MockColabPathGuard::new(DRIVE_MOCK);
         let invoker = super::super::cli::resolve_colab_invoker().expect("mock colab");
-        for has_login in [false, true] {
+        // `rclone_allowed` is `drive_rclone_on_vm`: off by default, because Colab removes a VM
+        // on which rclone connects to Drive. Off, nothing is uploaded and nothing is run.
+        for (has_login, rclone_allowed) in [(false, false), (true, false), (true, true)] {
             for mount_drive in [None, Some(true), Some(false)] {
                 let root = temp_root("d1");
                 let state = blender_state_in(&root, crate::test_support::unique_free_port());
@@ -3433,6 +3601,7 @@ sys.exit(0)
                 if has_login {
                     std::fs::write(&conf, "[gdrive]\ntype = drive\n").unwrap();
                 }
+                state.config.write().await.drive_rclone_on_vm = rclone_allowed;
                 let _ = std::fs::remove_file(mock.dir.join("commands.log"));
                 let outcome = mount_drive_for_blender(
                     &state,
@@ -3448,11 +3617,14 @@ sys.exit(0)
                     (false, md) => BlenderDriveOutcome::NoRcloneLogin {
                         required: md == Some(true),
                     },
+                    (true, _) if !rclone_allowed => BlenderDriveOutcome::Failed(
+                        crate::colab::drive::RCLONE_ON_VM_BLOCKED_MSG.to_string(),
+                    ),
                     (true, _) => BlenderDriveOutcome::Mounted,
                 };
                 assert_eq!(
                     outcome, expected,
-                    "login={has_login} mount_drive={mount_drive:?}"
+                    "login={has_login} allowed={rclone_allowed} mount_drive={mount_drive:?}"
                 );
                 let cmds =
                     std::fs::read_to_string(mock.dir.join("commands.log")).unwrap_or_default();
@@ -3867,5 +4039,268 @@ sys.exit(0)
         super::super::tunnel::kill_tunnel(&state, ServiceId::Blender).await;
         server.abort();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn gated_model_without_hf_token_fails_before_vm_allocation_and_recovers_on_config_change() {
+        let mut cfg = crate::config::AppConfig {
+            notifications_enabled: false,
+            hf_token: None,
+            ..Default::default()
+        };
+        cfg.services.get_mut(&ServiceId::QwenVl).unwrap().selected_model_id =
+            "bilge-gemma3-27b-translate".to_string();
+        let state = AppState::new(cfg);
+
+        // 1. Plain start fails before any VM allocation / provision attempt.
+        let err = start_service(&state, ServiceId::QwenVl).await.unwrap_err();
+        assert_eq!(
+            crate::errors::ErrorCode::classify(&err),
+            crate::errors::ErrorCode::HfTokenRequired
+        );
+        assert_eq!(
+            state
+                .metrics
+                .provision_attempts_total
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "must reject locally before any VM provisioning attempt"
+        );
+        {
+            let svcs = state.services.read().await;
+            let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+            assert_eq!(rt.status, ServiceStatus::Error);
+            assert_eq!(rt.progress.stage, crate::state::BootStage::Error);
+            assert_eq!(rt.progress.stage_index, 0);
+            assert_eq!(
+                rt.active_model_id.as_deref(),
+                Some("bilge-gemma3-27b-translate")
+            );
+            assert_eq!(
+                state.ui_service_copy(rt.clone()).error_code,
+                Some(crate::errors::ErrorCode::HfTokenRequired)
+            );
+        }
+
+        // 2. Deploying to an existing machine also fails BEFORE adopting or mutating GPU config.
+        let orig_gpu = state
+            .config
+            .read()
+            .await
+            .services
+            .get(&ServiceId::QwenVl)
+            .unwrap()
+            .gpu;
+        let err_machine = start_service_on_machine(
+            &state,
+            ServiceId::QwenVl,
+            "ep-existing-1",
+            Some("bilge-gemma3-27b-translate".to_string()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            crate::errors::ErrorCode::classify(&err_machine),
+            crate::errors::ErrorCode::HfTokenRequired
+        );
+        assert_eq!(
+            state
+                .config
+                .read()
+                .await
+                .services
+                .get(&ServiceId::QwenVl)
+                .unwrap()
+                .gpu,
+            orig_gpu
+        );
+
+        // 3. Saving a non-empty hf_token clears the stale HF error back to Sleeping.
+        let tmp_cfg = std::env::temp_dir().join(format!(
+            "colab-dash-hf-recover-{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut patch = serde_json::Map::new();
+        patch.insert("hf_token".to_string(), serde_json::json!("hf_test_token_123"));
+        crate::commands::update_config_to_path(&state, &patch, Some(&tmp_cfg))
+            .await
+            .expect("update_config succeeds");
+        {
+            let svcs = state.services.read().await;
+            let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+            assert_eq!(rt.status, ServiceStatus::Sleeping);
+            assert!(rt.error_message.is_none());
+            assert_eq!(rt.progress.stage, crate::state::BootStage::Idle);
+        }
+
+        // 4. Switching model clears a stale HF error, but never clears a VM_STOP_FAILED warning.
+        {
+            let mut svcs = state.services.write().await;
+            let rt = svcs.get_mut(&ServiceId::QwenVl).unwrap();
+            rt.status = ServiceStatus::Error;
+            rt.error_message = Some(format!(
+                "{} `colabdash-qwen_vl`: boom. It may still be running and consuming compute units.",
+                crate::colab::tunnel::STOP_FAILED_PREFIX
+            ));
+        }
+        let mut model_patch = serde_json::Map::new();
+        model_patch.insert(
+            "services".to_string(),
+            serde_json::json!({"qwen_vl": {"selected_model_id": "qwen38-27b"}}),
+        );
+        crate::commands::update_config_to_path(&state, &model_patch, Some(&tmp_cfg))
+            .await
+            .expect("update_config succeeds");
+        {
+            let svcs = state.services.read().await;
+            let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+            assert_eq!(
+                rt.status,
+                ServiceStatus::Error,
+                "must keep VM_STOP_FAILED warning visible"
+            );
+        }
+
+        let _ = std::fs::remove_file(&tmp_cfg);
+    }
+
+    #[tokio::test]
+    async fn gated_preflight_failure_preserves_already_running_service() {
+        let state = AppState::new(crate::config::AppConfig {
+            notifications_enabled: false,
+            hf_token: None,
+            ..Default::default()
+        });
+        {
+            let mut svcs = state.services.write().await;
+            let rt = svcs.get_mut(&ServiceId::QwenVl).unwrap();
+            rt.status = ServiceStatus::Running;
+            rt.active_model_id = Some("qwen38-27b".to_string());
+            rt.tunnel_connected = true;
+        }
+
+        let err = start_service_with_options(
+            &state,
+            ServiceId::QwenVl,
+            Some("bilge-gemma3-27b-translate".to_string()),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            crate::errors::ErrorCode::classify(&err),
+            crate::errors::ErrorCode::HfTokenRequired
+        );
+        let svcs = state.services.read().await;
+        let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+        assert_eq!(rt.status, ServiceStatus::Running);
+        assert_eq!(rt.active_model_id.as_deref(), Some("qwen38-27b"));
+        assert!(rt.tunnel_connected);
+        assert!(rt.error_message.is_none());
+    }
+
+    #[tokio::test]
+    async fn stop_while_hf_preflight_pending_aborts_before_vm_allocation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::sync::Notify;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        let hit = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let hit_srv = Arc::clone(&hit);
+        let release_srv = Arc::clone(&release);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let hit_srv = Arc::clone(&hit_srv);
+                let release_srv = Arc::clone(&release_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    hit_srv.notify_one();
+                    release_srv.notified().await;
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+                        .await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let _hf_guard =
+            super::super::hf_preflight::set_test_hf_base_url(&format!("http://127.0.0.1:{port}"));
+
+        let mut cfg = crate::config::AppConfig {
+            notifications_enabled: false,
+            hf_token: Some("hf_synthetic_cancel_test".to_string()),
+            ..Default::default()
+        };
+        cfg.services
+            .get_mut(&ServiceId::QwenVl)
+            .unwrap()
+            .selected_model_id = "bilge-gemma3-27b-translate".to_string();
+        let state = AppState::new(cfg);
+
+        let st_start = Arc::clone(&state);
+        let start_task = tokio::spawn(async move { start_service(&st_start, ServiceId::QwenVl).await });
+
+        // Wait until the preflight request actually reaches the delayed loopback HF mock.
+        timeout(Duration::from_secs(5), hit.notified())
+            .await
+            .expect("preflight should reach mock HF server");
+
+        // Verify the distinct checking_access stage (no fake 0/8, repo-only detail).
+        {
+            let svcs = state.services.read().await;
+            let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+            assert_eq!(rt.status, ServiceStatus::Starting);
+            assert_eq!(rt.progress.stage, crate::state::BootStage::CheckingAccess);
+            assert_eq!(rt.progress.stage_index, 0);
+            assert_eq!(rt.progress.stage_total, 0);
+            assert_eq!(
+                rt.progress.detail.as_deref(),
+                Some("BILGEM-AI/Bilge-gemma3-27b-translate")
+            );
+        }
+
+        // Calling stop_service while checking_access is pending cancels preflight cleanly
+        // without issuing `colab stop` (never touches any unrelated VM) or requesting a new VM.
+        let stop_res = timeout(
+            Duration::from_secs(5),
+            stop_service(&state, ServiceId::QwenVl),
+        )
+        .await
+        .expect("stop_service must finish promptly during checking_access");
+        assert!(stop_res.is_ok(), "{stop_res:?}");
+        release.notify_waiters();
+
+        let err = timeout(Duration::from_secs(5), start_task)
+            .await
+            .expect("start_service must abort promptly on cancel")
+            .expect("join")
+            .unwrap_err();
+        assert!(err.contains("cancelled"), "{err}");
+        assert_eq!(
+            state
+                .metrics
+                .provision_attempts_total
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "VM provisioning must never start after cancellation during HF preflight"
+        );
+        {
+            let svcs = state.services.read().await;
+            let rt = svcs.get(&ServiceId::QwenVl).unwrap();
+            assert_eq!(rt.status, ServiceStatus::Sleeping);
+            assert_eq!(rt.progress.stage, crate::state::BootStage::Idle);
+            assert!(rt.error_message.is_none());
+        }
+
+        server.abort();
     }
 }

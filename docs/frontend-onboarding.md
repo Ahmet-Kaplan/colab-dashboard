@@ -9,7 +9,7 @@ How first-run guidance works in the UI, and the rules to follow when changing it
 | Setup checklist | `ui/src/components/OnboardingSetupCard.tsx` | First-run card on the dashboard covering Colab CLI, Colab account and the recommended Drive cache. It shows `{done}/{total} ready`, a copy button for the CLI install command, and a "what to do next" line once everything is ready. |
 | Page tours | `ui/src/tour/SpotlightTour.tsx`, `ui/src/tour/tourSteps.ts` | Short spotlight tour per page (2–4 steps), TR + EN. |
 | Decision logic | `ui/src/tour/guidance.ts` (+ `guidance.test.ts`) | Pure state machine: when a tour may auto-open, what an exit persists, and step anchoring. |
-| Replay entry points | Top bar `?` menu (`TopBar.tsx`), Settings → CU Limits card (`SettingsPage.tsx`) | The `?` menu offers per-page replay, Setup Checklist, Reset All Tours and Turn Off All Tips. Settings shows "N of 7 page tours seen" next to Setup Check and Reset All Tours. |
+| Replay entry points | Top bar `?` menu (`TopBar.tsx`), Settings → General (`SettingsPage.tsx`) | The `?` menu offers per-page replay, Setup Checklist, Reset All Tours and Turn Off All Tips. Settings shows "N of 7 page tours seen" next to Setup Check and Reset All Tours. |
 | Empty states | Chat, Image, TTS, MCP audit, Logs | Each explains what will appear and the next step. Where a filter hides everything, the empty state offers a Clear filters action. |
 
 ## Lifecycle of a page tour

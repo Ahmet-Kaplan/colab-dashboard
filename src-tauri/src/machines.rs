@@ -59,6 +59,9 @@ pub struct MachinesSnapshot {
     pub error: Option<String>,
     pub usage: UsageSnapshot,
     pub account_id: Option<String>,
+    /// The current "request a machine" search, if any (see `machine_request`).
+    #[serde(default)]
+    pub request: Option<crate::colab::machine_request::MachineRequestInfo>,
 }
 
 #[derive(Default)]
@@ -73,6 +76,9 @@ pub struct MachinesCache {
     account_id: Option<String>,
 }
 
+/// Session-name prefix of machines requested without a service ("request a machine").
+pub const SPARE_SESSION_PREFIX: &str = "colabdash-machine-";
+
 fn service_for_session_name(name: &str) -> Option<ServiceId> {
     ServiceId::all()
         .into_iter()
@@ -86,6 +92,9 @@ pub(crate) fn classify(session: &LiveSessionInfo) -> (Option<String>, MachineOri
     }
     if let Some(svc) = service_for_session_name(name) {
         return (Some(name.to_string()), MachineOrigin::Dashboard, Some(svc));
+    }
+    if name.starts_with(SPARE_SESSION_PREFIX) {
+        return (Some(name.to_string()), MachineOrigin::Dashboard, None);
     }
     (Some(name.to_string()), MachineOrigin::Cli, None)
 }
@@ -181,6 +190,11 @@ pub async fn ingest_sessions(state: &Arc<AppState>, sessions: &[LiveSessionInfo]
         cache.last.clone()
     };
     state.emit_machines(&snapshot).await;
+    let named: Vec<(String, DateTime<Utc>)> = snapshot
+        .iter()
+        .filter_map(|m| m.name.clone().map(|n| (n, m.first_seen_at)))
+        .collect();
+    colab::machine_request::on_sessions_listed(state, &named).await;
 }
 
 async fn record_list_error(state: &Arc<AppState>, err: &str) {
@@ -199,6 +213,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> MachinesSnapshot {
         error: if same_account { cache.error.clone() } else { None },
         usage,
         account_id,
+        request: crate::colab::machine_request::current(state),
     }
 }
 
@@ -281,6 +296,10 @@ pub async fn stop_machine(state: &Arc<AppState>, machine_id: &str) -> Result<Mac
 /// CLI's Typer app so global flags (`--auth`, `--config`) are parsed exactly like `colab` does.
 ///
 /// * `dash-unassign ENDPOINT`: re-checks the endpoint is still assigned, then unassigns it.
+/// * `dash-adopt ENDPOINT NAME`: records the live assignment `ENDPOINT` in the CLI's session store
+///   under `NAME` (renaming its existing local entry, or creating one for an assignment opened
+///   elsewhere), so the app can run a service on a machine that is already up. Refuses when
+///   `NAME` already points at another assignment. Never prints the runtime token.
 /// * `dash-probe ENDPOINT...`: for each named assignment, queries the runtime proxy's read-only
 ///   HTTP endpoints (`/api/colab/resources` and `/api/status`) in parallel without opening,
 ///   connecting to, or shutting down a Jupyter kernel. Endpoints must be named explicitly; with
@@ -331,6 +350,45 @@ def _dash_unassign(endpoint: str):
     except Exception:
         pass
     typer.echo("DASH_RESULT unassigned")
+
+
+@app.command(name="dash-adopt", hidden=True)
+def _dash_adopt(endpoint: str, name: str):
+    from colab_cli.state import SessionState
+
+    target = None
+    for a in state.client.list_assignments():
+        if a.endpoint == endpoint:
+            target = a
+            break
+    if target is None:
+        typer.echo("DASH_RESULT not_found")
+        raise typer.Exit(3)
+    local = state.store.list()
+    holder = local.get(name)
+    if holder is not None and getattr(holder, "endpoint", None) != endpoint:
+        typer.echo("DASH_RESULT name_taken")
+        raise typer.Exit(4)
+    previous = [n for n, sess in local.items() if getattr(sess, "endpoint", None) == endpoint]
+    if previous:
+        adopted = local[previous[0]].model_copy(update={"name": name})
+    else:
+        info = target.runtime_proxy_info
+        adopted = SessionState(
+            name=name,
+            token=info.token,
+            url=info.url,
+            endpoint=endpoint,
+            token_expires_at=info.expires_at(),
+            variant=target.variant.name,
+            accelerator=target.accelerator.value,
+            machine_shape=target.machine_shape.name,
+        )
+    state.store.add(adopted)
+    for old in previous:
+        if old != name:
+            state.store.remove(old)
+    typer.echo("DASH_RESULT adopted")
 
 
 def _probe_one(a):
@@ -648,6 +706,146 @@ async fn unassign_endpoint(state: &Arc<AppState>, endpoint: &str) -> Result<(), 
     let (ok, stdout, stderr) =
         run_helper(state, &["dash-unassign", endpoint], UNASSIGN_TIMEOUT_SECS).await?;
     interpret_unassign_output(ok, &stdout, &stderr)
+}
+
+/// Hands the live machine `machine_id` to `service`: records it in the CLI session store under
+/// the service's session name, so the normal start path finds and reuses it instead of
+/// requesting a new VM. Returns the machine's GPU. Must be called with the service's start
+/// lock held (the watchdog would otherwise report the renamed session as an orphan).
+pub async fn adopt_machine_for_service(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    machine_id: &str,
+    model_vram_gb: f64,
+) -> Result<crate::config::GpuType, String> {
+    let sessions = colab::list_sessions_for_state(state).await?;
+    let own_name = service.session_name();
+    let target = check_adoptable(&sessions, service, machine_id, model_vram_gb)?;
+    let label = target.label;
+    let Some(endpoint) = target.endpoint else {
+        // Already recorded under the service's own name.
+        return Ok(target.gpu);
+    };
+
+    // The GPU tier alone does not say the machine is free: a notebook or another job may hold
+    // its VRAM. One read-only sample (no kernel is created); an unreadable sample does not block.
+    if let Ok((_, stdout, _)) = run_helper(state, &["dash-probe", &endpoint], PROBE_TIMEOUT_SECS).await
+    {
+        let free = parse_probe_output(&stdout, Utc::now())
+            .into_iter()
+            .find(|(ep, _)| *ep == endpoint)
+            .and_then(|(_, load)| free_vram_gb(&load));
+        if let Some(free) = free.filter(|f| *f < model_vram_gb) {
+            return Err(format!(
+                "Machine `{label}` has only {free:.1} GB of VRAM free right now, but this model needs ~{model_vram_gb:.0} GB. Something else is using its GPU."
+            ));
+        }
+    }
+
+    let (ok, stdout, stderr) = run_helper(state, &["dash-adopt", &endpoint, &own_name], 30).await?;
+    match parse_helper_result(&stdout).as_deref() {
+        Some("adopted") if ok => {}
+        Some("not_found") => {
+            return Err(format!(
+                "Machine `{label}` is no longer active (it may have already stopped)."
+            ))
+        }
+        Some("name_taken") => return Err(own_vm_exists_message(service)),
+        _ => {
+            let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
+            let tail = detail.lines().last().unwrap_or("unknown error");
+            return Err(format!("Could not attach to machine `{label}`: {tail}"));
+        }
+    }
+    state
+        .push_log(
+            Some(service),
+            LogLevel::Info,
+            format!(
+                "Deploying to the already running machine `{label}` ({}) instead of requesting a new VM.",
+                target.gpu
+            ),
+        )
+        .await;
+    Ok(target.gpu)
+}
+
+/// Free VRAM of the machine's (first) GPU in GB, when the sample carries both figures.
+pub(crate) fn free_vram_gb(load: &MachineLoad) -> Option<f64> {
+    let gpu = load.gpus.first()?;
+    let (used, total) = (gpu.mem_used_mb?, gpu.mem_total_mb?);
+    Some(((total - used) / 1024.0).max(0.0))
+}
+
+fn own_vm_exists_message(service: ServiceId) -> String {
+    format!(
+        "The {service} service already has its own VM (`{}`); stop it before deploying to another machine.",
+        service.session_name()
+    )
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct AdoptTarget {
+    pub label: String,
+    pub gpu: crate::config::GpuType,
+    /// Endpoint to record under the service's session name; `None` when it already is.
+    pub endpoint: Option<String>,
+}
+
+/// Whether `service` may take over the live machine `machine_id` for a model that needs
+/// `model_vram_gb`: it must exist, not belong to another service, carry a known GPU with
+/// enough VRAM, and the service must not already have a different VM of its own.
+pub(crate) fn check_adoptable(
+    sessions: &[LiveSessionInfo],
+    service: ServiceId,
+    machine_id: &str,
+    model_vram_gb: f64,
+) -> Result<AdoptTarget, String> {
+    let target = sessions
+        .iter()
+        .find(|s| self::machine_id(s) == machine_id)
+        .ok_or_else(|| {
+            format!("Machine `{machine_id}` is no longer active (it may have already stopped).")
+        })?;
+    let own_name = service.session_name();
+    let (name, _origin, owner) = classify(target);
+    let label = name.clone().unwrap_or_else(|| machine_id.to_string());
+    if let Some(other) = owner.filter(|o| *o != service) {
+        return Err(format!(
+            "Machine `{label}` belongs to the {other} service; stop that service first."
+        ));
+    }
+    let hardware = target.hardware.as_deref().unwrap_or("unknown");
+    let gpu = crate::config::GpuType::from_str_loose(hardware).ok_or_else(|| {
+        format!("Machine `{label}` has no supported GPU (hardware: {hardware}).")
+    })?;
+    if f64::from(gpu.vram_gb()) < model_vram_gb {
+        return Err(format!(
+            "Machine `{label}` ({gpu}, {} GB VRAM) is too small for this model (~{model_vram_gb:.0} GB VRAM).",
+            gpu.vram_gb()
+        ));
+    }
+    if name.as_deref() == Some(own_name.as_str()) {
+        return Ok(AdoptTarget { label, gpu, endpoint: None });
+    }
+    if sessions.iter().any(|s| s.name == own_name) {
+        return Err(own_vm_exists_message(service));
+    }
+    let endpoint = target
+        .endpoint
+        .clone()
+        .filter(|e| is_valid_endpoint(e))
+        .ok_or_else(|| format!("Machine `{label}` has no usable endpoint to attach to."))?;
+    Ok(AdoptTarget { label, gpu, endpoint: Some(endpoint) })
+}
+
+/// The `DASH_RESULT <word>` a helper subcommand printed, if any.
+pub(crate) fn parse_helper_result(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix("DASH_RESULT "))
+        .map(|w| w.trim().to_string())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1004,6 +1202,81 @@ mod tests {
             hardware: Some(hw.to_string()),
             shape: Some("Standard".into()),
             variant: Some("GPU".into()),
+        }
+    }
+
+    #[test]
+    fn requested_machines_are_dashboard_machines_without_a_service() {
+        let (n, o, s) = classify(&sess("colabdash-machine-ab12cd", Some("ep9"), "L4"));
+        assert_eq!(
+            (n.as_deref(), o, s),
+            (Some("colabdash-machine-ab12cd"), MachineOrigin::Dashboard, None)
+        );
+    }
+
+    #[test]
+    fn adoption_accepts_idle_machines_that_fit_the_model() {
+        use crate::config::GpuType;
+        let live = vec![
+            sess("colabdash-machine-ab12cd", Some("ep-spare"), "A100"),
+            sess("ball2", Some("ep-cli"), "L4"),
+            sess("?", Some("ep-browser"), "T4"),
+            sess("colabdash-flux", Some("ep-flux"), "H100"),
+        ];
+        // A requested machine, a CLI session and a browser runtime can all be taken over.
+        let t = check_adoptable(&live, ServiceId::QwenVl, "ep-spare", 20.0).unwrap();
+        assert_eq!((t.gpu, t.endpoint.as_deref()), (GpuType::A100, Some("ep-spare")));
+        let t = check_adoptable(&live, ServiceId::QwenVl, "ep-cli", 18.0).unwrap();
+        assert_eq!((t.gpu, t.endpoint.as_deref()), (GpuType::L4, Some("ep-cli")));
+        let t = check_adoptable(&live, ServiceId::TtsTr, "ep-browser", 4.0).unwrap();
+        assert_eq!(t.gpu, GpuType::T4);
+        // The service's own session needs no renaming.
+        let t = check_adoptable(&live, ServiceId::Flux, "ep-flux", 34.0).unwrap();
+        assert_eq!((t.gpu, t.endpoint), (GpuType::H100, None));
+    }
+
+    #[test]
+    fn adoption_refuses_small_foreign_missing_and_duplicate_machines() {
+        let live = vec![
+            sess("ball2", Some("ep-cli"), "L4"),
+            sess("colabdash-flux", Some("ep-flux"), "H100"),
+            sess("cpu-box", Some("ep-cpu"), "CPU"),
+        ];
+        let err = |svc, id: &str, vram| check_adoptable(&live, svc, id, vram).unwrap_err();
+        assert!(err(ServiceId::QwenVl, "ep-cli", 34.0).contains("too small"));
+        assert!(err(ServiceId::QwenVl, "ep-flux", 20.0).contains("belongs to the flux service"));
+        assert!(err(ServiceId::QwenVl, "ep-gone", 20.0).contains("no longer active"));
+        assert!(err(ServiceId::QwenVl, "ep-cpu", 1.0).contains("no supported GPU"));
+        // Flux already has its own VM: it cannot take a second machine.
+        assert!(err(ServiceId::Flux, "ep-cli", 12.0).contains("already has its own VM"));
+    }
+
+    #[test]
+    fn free_vram_comes_from_the_first_gpu_sample() {
+        let load = |used: Option<f64>, total: Option<f64>| MachineLoad {
+            gpus: vec![GpuLoad { mem_used_mb: used, mem_total_mb: total, ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(free_vram_gb(&load(Some(1024.0), Some(23552.0))), Some(22.0));
+        assert_eq!(free_vram_gb(&load(Some(30000.0), Some(23552.0))), Some(0.0));
+        assert_eq!(free_vram_gb(&load(None, Some(23552.0))), None);
+        assert_eq!(free_vram_gb(&MachineLoad::default()), None);
+    }
+
+    #[test]
+    fn helper_result_is_the_last_dash_result_word() {
+        assert_eq!(parse_helper_result("noise\nDASH_RESULT adopted\n").as_deref(), Some("adopted"));
+        assert_eq!(parse_helper_result("DASH_RESULT name_taken").as_deref(), Some("name_taken"));
+        assert_eq!(parse_helper_result("Traceback ..."), None);
+    }
+
+    #[test]
+    fn adopt_helper_never_prints_the_runtime_token() {
+        let start = HELPER_PY.find("def _dash_adopt").unwrap();
+        let end = HELPER_PY[start..].find("def _probe_one").unwrap() + start;
+        let body = &HELPER_PY[start..end];
+        for line in body.lines().filter(|l| l.contains("typer.echo")) {
+            assert!(!line.contains("token"), "{line}");
         }
     }
 

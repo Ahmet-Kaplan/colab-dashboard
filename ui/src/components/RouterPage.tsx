@@ -42,8 +42,9 @@ export const RouterPage: React.FC<RouterPageProps> = ({
 
   const defaultChatModel =
     config.services.qwen_vl.selected_model_id ||
+    catalog.find((m) => m.service === 'qwen_vl' && !m.uncensored)?.id ||
     catalog.find((m) => m.service === 'qwen_vl')?.id ||
-    'huihui-qwen38-27b-abliterated';
+    'qwen38-27b';
 
   const copyText = (id: string, value: string) => copy(value, id);
 

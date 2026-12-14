@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelEntry } from '../../types/api';
+import type { GpuType, MachineInfo, ModelEntry } from '../../types/api';
 import {
   buildGpuOptions,
+  fallbackGpusToOffer,
   getFallbackGpuButtons,
+  gpuChoicePatch,
+  idleMachinesForModel,
+  isWaitingForCapacity,
+  modelSelectionPatch,
   parseEligibleGpus,
   pickGpuForModel,
 } from '../gpu';
@@ -100,5 +105,134 @@ describe('GPU select options fit the service card', () => {
   it('takes the busy suffix from the caller so it can be translated', () => {
     const opts = buildGpuOptions('L4', undefined, null, ['A100'], 'meşgul');
     expect(opts.find((o) => o.value === 'A100')?.badge).toBe('40 GB · meşgul');
+  });
+});
+
+describe('fallback GPUs need the user\'s approval', () => {
+  it('recognises a start that is waiting for capacity from its progress line', () => {
+    expect(isWaitingForCapacity('Round 1/∞: provisioning A100 (40 GB VRAM)...')).toBe(false);
+    expect(isWaitingForCapacity('GPU: A100')).toBe(false);
+    expect(isWaitingForCapacity(null)).toBe(false);
+    expect(
+      isWaitingForCapacity('Round 1/∞: busy (A100); cooldown 30s before round 2/∞...')
+    ).toBe(true);
+    expect(isWaitingForCapacity('Round 2/∞: trying A100 (40 GB VRAM)...')).toBe(true);
+  });
+
+  it('offers only GPUs that fit the model and are not allowed yet', () => {
+    const all = ['T4', 'L4', 'A100', 'H100', 'G4'] as const;
+    expect(fallbackGpusToOffer('A100', [], sampleKrea, [...all]).map((g) => g.id)).toEqual([
+      'H100',
+      'G4',
+    ]);
+    expect(fallbackGpusToOffer('A100', ['H100'], sampleKrea, [...all]).map((g) => g.id)).toEqual([
+      'G4',
+    ]);
+    expect(fallbackGpusToOffer('A100', ['H100', 'G4'], sampleKrea, [...all])).toEqual([]);
+  });
+});
+
+describe('model selection patch', () => {
+  it('keeps the GPU when it fits and moves to the recommended one when it does not', () => {
+    expect(modelSelectionPatch({ gpu: 'H100', high_mem: false }, sampleKrea, null)).toEqual({
+      selected_model_id: sampleKrea.id,
+    });
+    expect(modelSelectionPatch({ gpu: 'T4', high_mem: true }, sampleKrea, null)).toEqual({
+      selected_model_id: sampleKrea.id,
+      gpu: 'A100',
+      high_mem: true,
+    });
+  });
+});
+
+describe('idle machines a model can be deployed to', () => {
+  const machine = (over: Partial<MachineInfo>): MachineInfo => ({
+    id: 'ep',
+    name: 'colabdash-machine-ab12cd',
+    endpoint: 'ep',
+    hardware: 'A100',
+    shape: 'Standard',
+    variant: 'GPU',
+    origin: 'dashboard',
+    service: null,
+    first_seen_at: new Date(0).toISOString(),
+    can_stop: true,
+    load: null,
+    ...over,
+  });
+  const load = (usedMb: number, totalMb: number): MachineInfo['load'] => ({
+    gpus: [{ name: 'GPU', util_pct: 0, mem_used_mb: usedMb, mem_total_mb: totalMb, temp_c: null, power_w: null }],
+    cpu_pct: null,
+    cpu_cores: null,
+    load_avg_1m: null,
+    ram_used_gb: null,
+    ram_total_gb: null,
+    disk_used_gb: null,
+    disk_total_gb: null,
+    uptime_secs: null,
+    sampled_at: null,
+    error: null,
+  });
+
+  it('lists machines without a service whose GPU fits the model', () => {
+    const list = [
+      machine({ id: 'spare' }),
+      machine({ id: 'cli', name: 'ball2', origin: 'cli', hardware: 'L4' }),
+      machine({ id: 'browser', name: null, origin: 'external', hardware: 'H100' }),
+      machine({ id: 'flux', name: 'colabdash-flux', service: 'flux', hardware: 'H100' }),
+      machine({ id: 'cpu', hardware: 'CPU' }),
+    ];
+    expect(idleMachinesForModel(list, sampleKrea).map((m) => m.machine.id)).toEqual([
+      'spare',
+      'browser',
+    ]);
+    expect(idleMachinesForModel(list, sampleQwen27B).map((m) => m.machine.id)).toEqual([
+      'spare',
+      'cli',
+      'browser',
+    ]);
+  });
+
+  it('drops a machine whose sampled free VRAM is too small', () => {
+    const busy = machine({ id: 'busy', load: load(30_000, 40_960) });
+    const free = machine({ id: 'free', load: load(1_024, 40_960) });
+    const result = idleMachinesForModel([busy, free], sampleKrea);
+    expect(result.map((m) => m.machine.id)).toEqual(['free']);
+    expect(result[0].freeVramGb).toBeCloseTo(39, 0);
+  });
+});
+
+describe('per-model GPU memory', () => {
+  const model = (id: string, vram: number, rec: GpuType): ModelEntry =>
+    ({ id, name: id, vram_gb: vram, recommended_gpu: rec }) as ModelEntry;
+
+  it('remembers a hand-picked GPU under the selected model', () => {
+    const cfg = { selected_model_id: 'm27', gpu: 'A100' as GpuType, high_mem: true, model_gpus: { other: { gpu: 'T4' as GpuType, high_mem: false } } };
+    expect(gpuChoicePatch(cfg, { gpu: 'H100' })).toEqual({
+      gpu: 'H100',
+      // H100 has no High-RAM shape.
+      high_mem: false,
+      model_gpus: { other: { gpu: 'T4', high_mem: false }, m27: { gpu: 'H100', high_mem: false } },
+    });
+    expect(gpuChoicePatch(cfg, { high_mem: false }).model_gpus?.m27).toEqual({ gpu: 'A100', high_mem: false });
+  });
+
+  it('brings the remembered GPU back when that model is selected again', () => {
+    const cfg = { gpu: 'A100' as GpuType, high_mem: false, model_gpus: { m8: { gpu: 'L4' as GpuType, high_mem: false } } };
+    // Without the memory A100 would be kept, since it is large enough.
+    expect(modelSelectionPatch(cfg, model('m8', 10, 'L4'), null)).toEqual({
+      selected_model_id: 'm8',
+      gpu: 'L4',
+      high_mem: false,
+    });
+    expect(modelSelectionPatch({ ...cfg, model_gpus: {} }, model('m8', 10, 'L4'), null)).toEqual({
+      selected_model_id: 'm8',
+    });
+  });
+
+  it('ignores a remembered GPU that no longer fits or is not offered', () => {
+    const cfg = { gpu: 'A100' as GpuType, high_mem: false, model_gpus: { m: { gpu: 'T4' as GpuType, high_mem: false } } };
+    expect(modelSelectionPatch(cfg, model('m', 20, 'L4'), null)).toEqual({ selected_model_id: 'm' });
+    expect(modelSelectionPatch(cfg, model('m', 10, 'L4'), ['L4', 'A100'])).toEqual({ selected_model_id: 'm' });
   });
 });

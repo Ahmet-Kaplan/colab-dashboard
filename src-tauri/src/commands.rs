@@ -96,9 +96,19 @@ pub(crate) async fn apply_config_change(
         api::reconcile_servers(Arc::clone(state), preview.api_port, preview.mcp_port).await?;
     }
 
-    let ((prev_use_drive_cache, prev_drive_cache_path), config) = state
+    let ((prev_use_drive_cache, prev_drive_cache_path, prev_hf_token, prev_models), config) = state
         .mutate_config(save_path, |cfg| {
-            let prev = (cfg.use_drive_cache, cfg.drive_cache_path.clone());
+            let prev_models: std::collections::HashMap<ServiceId, String> = cfg
+                .services
+                .iter()
+                .map(|(&id, s)| (id, s.selected_model_id.clone()))
+                .collect();
+            let prev = (
+                cfg.use_drive_cache,
+                cfg.drive_cache_path.clone(),
+                cfg.hf_token.clone(),
+                prev_models,
+            );
             change(cfg)?;
             cfg.normalize();
             Ok(prev)
@@ -108,14 +118,61 @@ pub(crate) async fn apply_config_change(
     apply_drive_config_transition(state, prev_use_drive_cache, &prev_drive_cache_path, &config)
         .await;
 
-    // Sync configured local ports into runtime state for sleeping services
+    let hf_token_updated = config
+        .hf_token
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|t| !t.is_empty())
+        && config.hf_token != prev_hf_token;
+
+    // Sync configured local ports into runtime state and clear stale recoverable errors
+    // when the user switches model or saves a Hugging Face token.
+    let mut cleared_services: Vec<ServiceId> = Vec::new();
     {
         let mut services = state.services.write().await;
         for svc in ServiceId::all() {
             if let (Some(svc_cfg), Some(rt)) = (config.services.get(&svc), services.get_mut(&svc)) {
                 rt.local_port = svc_cfg.local_port;
+                if rt.status == crate::state::ServiceStatus::Error {
+                    let err_code = rt
+                        .error_message
+                        .as_deref()
+                        .map(crate::errors::ErrorCode::classify);
+                    let warns_running_vm = matches!(
+                        err_code,
+                        Some(
+                            crate::errors::ErrorCode::VmStopFailed
+                                | crate::errors::ErrorCode::KillAllPartial
+                                | crate::errors::ErrorCode::DuplicateStopFailed
+                        )
+                    );
+                    if !warns_running_vm {
+                        let model_changed = prev_models
+                            .get(&svc)
+                            .is_some_and(|prev_id| prev_id != &svc_cfg.selected_model_id);
+                        let is_hf_error = matches!(
+                            err_code,
+                            Some(
+                                crate::errors::ErrorCode::HfTokenRequired
+                                    | crate::errors::ErrorCode::HfTokenInvalid
+                                    | crate::errors::ErrorCode::HfAccessDenied
+                                    | crate::errors::ErrorCode::HfPreflightFailed
+                            )
+                        );
+                        if model_changed || (hf_token_updated && is_hf_error) {
+                            rt.status = crate::state::ServiceStatus::Sleeping;
+                            rt.error_message = None;
+                            rt.progress = crate::state::ServiceBootProgress::default();
+                            cleared_services.push(svc);
+                        }
+                    }
+                }
             }
         }
+    }
+    for svc in cleared_services {
+        state.emit_service_state(svc).await;
+        state.notify_service_status_changed(svc);
     }
 
     state
@@ -253,7 +310,7 @@ pub async fn start_service(
     state: State<'_, Arc<AppState>>,
     service: ServiceId,
 ) -> Result<DashboardState, CommandError> {
-    colab::start_service(state.inner(), service).await?;
+    colab::start_service_interactive(state.inner(), service, None, None, None).await?;
     Ok(state.ui_dashboard_snapshot().await)
 }
 
@@ -265,7 +322,7 @@ pub async fn start_service_with_options(
     gpu: Option<GpuType>,
     high_mem: Option<bool>,
 ) -> Result<ServiceRuntimeState, CommandError> {
-    colab::start_service_with_options(state.inner(), service, model_id, gpu, high_mem).await?;
+    colab::start_service_interactive(state.inner(), service, model_id, gpu, high_mem).await?;
     state
         .services
         .read()
@@ -299,6 +356,58 @@ pub async fn stop_services(
 pub async fn kill_all_vms(state: State<'_, Arc<AppState>>) -> Result<DashboardState, CommandError> {
     colab::kill_all_vms(state.inner()).await?;
     Ok(state.ui_dashboard_snapshot().await)
+}
+
+/// Starts `service` on an already running machine instead of requesting a new VM.
+#[tauri::command]
+pub async fn start_service_on_machine(
+    state: State<'_, Arc<AppState>>,
+    service: ServiceId,
+    machine_id: String,
+    model_id: Option<String>,
+) -> Result<DashboardState, CommandError> {
+    colab::start_service_on_machine(state.inner(), service, &machine_id, model_id).await?;
+    Ok(state.ui_dashboard_snapshot().await)
+}
+
+/// Approves `gpu` as a fallback for the start in progress only (not saved).
+#[tauri::command]
+pub async fn approve_fallback_gpu(
+    state: State<'_, Arc<AppState>>,
+    service: ServiceId,
+    gpu: crate::config::GpuType,
+) -> Result<Vec<crate::config::GpuType>, CommandError> {
+    colab::approve_fallback_gpu_once(state.inner(), service, gpu)
+        .await
+        .map_err(CommandError::from)
+}
+
+/// Starts requesting a machine without a model; the search runs in the background.
+#[tauri::command]
+pub async fn request_machine(
+    state: State<'_, Arc<AppState>>,
+    gpu: crate::config::GpuType,
+    high_mem: Option<bool>,
+    retry_gpus: Option<Vec<crate::config::GpuType>>,
+) -> Result<crate::machines::MachinesSnapshot, CommandError> {
+    colab::machine_request::start(
+        state.inner(),
+        gpu,
+        high_mem.unwrap_or(false),
+        retry_gpus.unwrap_or_default(),
+    )
+    .await
+    .map_err(CommandError::from)?;
+    Ok(crate::machines::snapshot(state.inner()).await)
+}
+
+/// Cancels the running machine request, or dismisses a finished one.
+#[tauri::command]
+pub async fn cancel_machine_request(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::machines::MachinesSnapshot, CommandError> {
+    colab::machine_request::cancel(state.inner()).await;
+    Ok(crate::machines::snapshot(state.inner()).await)
 }
 
 #[tauri::command]
@@ -807,6 +916,28 @@ pub async fn install_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_patch_stores_the_gpu_remembered_per_model() {
+        let mut cfg = AppConfig::default();
+        let patch = serde_json::json!({
+            "services": { "qwen_vl": { "model_gpus": {
+                "qwen38-27b": { "gpu": "H100", "high_mem": false },
+                "small": { "gpu": "T4", "high_mem": true }
+            } } }
+        });
+        apply_config_patch(&mut cfg, patch.as_object().unwrap()).unwrap();
+        let svc = &cfg.services[&ServiceId::QwenVl];
+        assert_eq!(svc.model_gpus["qwen38-27b"].gpu, crate::config::GpuType::H100);
+        assert!(svc.model_gpus["small"].high_mem);
+        // Memory only: the GPU a start uses is untouched.
+        assert_eq!(svc.gpu, ServiceConfig::default_for(ServiceId::QwenVl).gpu);
+        // A config written before this field existed still loads.
+        let mut old = serde_json::to_value(&cfg).unwrap();
+        old["services"]["qwen_vl"].as_object_mut().unwrap().remove("model_gpus");
+        let loaded: AppConfig = serde_json::from_value(old).unwrap();
+        assert!(loaded.services[&ServiceId::QwenVl].model_gpus.is_empty());
+    }
 
     #[tokio::test]
     async fn save_config_drive_toggle_updates_and_cancels_pending_auth() {

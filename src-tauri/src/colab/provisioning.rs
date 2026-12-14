@@ -3,7 +3,8 @@ use super::cli::{
     refresh_usage_best_effort, resolve_colab_invoker, run_colab_capture_with_auth_and_pgids,
     run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming, wait_for_service_cancel,
 };
-use super::drive::mount_and_verify_drive_with_cancel;
+use super::drive::{mount_and_verify_drive_with_cancel, DriveMountRequest};
+use super::hf_preflight::{normalize_remote_worker_hf_error, preflight_hf_model_access};
 use super::progress::{
     build_drive_cache_env_and_flag, evaluate_worker_health, extract_vm_resources_from_health,
     parse_progress_line, WorkerHealthEval, WorkerHealthResponse,
@@ -32,7 +33,7 @@ use tokio::time::Instant;
 const PROVISION_INTER_GPU_COOLDOWN_SECS: u64 = 3;
 const PROVISION_ATTEMPT_TIMEOUT_SECS: u64 = 300;
 
-fn parse_eligible_gpus_from_usage_raw(raw: &str) -> Option<Vec<GpuType>> {
+pub(super) fn parse_eligible_gpus_from_usage_raw(raw: &str) -> Option<Vec<GpuType>> {
     let parsed: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
     let arr = parsed.get("eligibleGpus")?.as_array()?;
     let gpus: Vec<GpuType> = arr
@@ -49,11 +50,13 @@ fn parse_eligible_gpus_from_usage_raw(raw: &str) -> Option<Vec<GpuType>> {
 /// Builds the ordered list of `(GpuType, high_mem)` provisioning attempts.
 /// Skips GPUs already held by another active session on the same account (Google Colab
 /// returns HTTP 412 on duplicate GPU types, while allowing different GPU types in parallel).
-/// When `retry_gpus` is non-empty, ONLY GPUs selected in `retry_gpus` are added as fallbacks.
+/// Only the GPUs the user selected in `retry_gpus` are added as fallbacks. An empty list means
+/// "this GPU only": a start never moves to another (possibly far more expensive) accelerator
+/// on its own. The provisioning loop re-reads `retry_gpus` every round, so the user can approve
+/// a fallback while the request is still waiting for capacity.
 pub(super) fn build_gpu_provision_plan(
     requested: GpuType,
     high_mem: bool,
-    min_vram_gb: u32,
     eligible_gpus: Option<&[GpuType]>,
     occupied_gpus: &[GpuType],
     retry_gpus: &[GpuType],
@@ -69,29 +72,17 @@ pub(super) fn build_gpu_provision_plan(
         }
     }
 
-    if !retry_gpus.is_empty() {
-        for alt in retry_gpus {
-            if *alt == requested || occupied_gpus.contains(alt) {
+    for alt in retry_gpus {
+        if *alt == requested || occupied_gpus.contains(alt) {
+            continue;
+        }
+        if let Some(elig) = eligible_gpus {
+            if !elig.is_empty() && !elig.contains(alt) {
                 continue;
-            }
-            if let Some(elig) = eligible_gpus {
-                if !elig.is_empty() && !elig.contains(alt) {
-                    continue;
-                }
-            }
-            if !plan.iter().any(|(g, _)| g == alt) {
-                plan.push((*alt, false));
             }
         }
-    } else {
-        for alt in GpuType::fallback_candidates(requested, min_vram_gb, eligible_gpus) {
-            if occupied_gpus.contains(&alt) {
-                continue;
-            }
-            plan.push((alt, false));
-            if plan.len() >= 4 {
-                break;
-            }
+        if !plan.iter().any(|(g, _)| g == alt) {
+            plan.push((*alt, false));
         }
     }
 
@@ -99,6 +90,72 @@ pub(super) fn build_gpu_provision_plan(
         plan.push((requested, false));
     }
     plan
+}
+
+/// The fallback GPUs currently allowed for `service`: the configured ones plus those approved
+/// for this start only (the user can change both mid-start).
+pub(super) async fn configured_retry_gpus(state: &Arc<AppState>, service: ServiceId) -> Vec<GpuType> {
+    let mut gpus = {
+        let cfg = state.config.read().await;
+        cfg.services
+            .get(&service)
+            .map(|s| s.retry_gpus.clone())
+            .unwrap_or_default()
+    };
+    for gpu in once_retry_gpus(state, service) {
+        if !gpus.contains(&gpu) {
+            gpus.push(gpu);
+        }
+    }
+    gpus
+}
+
+fn once_retry_gpus(state: &AppState, service: ServiceId) -> Vec<GpuType> {
+    state
+        .once_retry_gpus
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&service)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn clear_once_retry_gpus(state: &AppState, service: ServiceId) {
+    state
+        .once_retry_gpus
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&service);
+}
+
+/// Allows `gpu` as a fallback for the start of `service` that is in progress, without saving
+/// it: the next start asks again. Returns the GPUs approved this way so far.
+///
+/// Blender is refused: its live VM is only reused when its GPU is the configured one or a
+/// *saved* fallback, so a VM obtained on a one-time GPU could not be reattached later.
+pub async fn approve_fallback_gpu_once(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    gpu: GpuType,
+) -> Result<Vec<GpuType>, String> {
+    if service == ServiceId::Blender {
+        return Err("Blender keeps its VM across starts; save the fallback GPU instead.".to_string());
+    }
+    let starting = state
+        .services
+        .read()
+        .await
+        .get(&service)
+        .is_some_and(|s| s.status == ServiceStatus::Starting);
+    if !starting {
+        return Err(format!("{service} is not starting; there is nothing to approve."));
+    }
+    let mut guard = state.once_retry_gpus.lock().unwrap_or_else(|e| e.into_inner());
+    let list = guard.entry(service).or_default();
+    if !list.contains(&gpu) {
+        list.push(gpu);
+    }
+    Ok(list.clone())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -816,12 +873,60 @@ pub async fn start_service_with_options(
     gpu_override: Option<GpuType>,
     high_mem_override: Option<bool>,
 ) -> Result<(), String> {
+    start_service_impl(state, service, model_id_override, gpu_override, high_mem_override, None, false)
+        .await
+}
+
+/// Only desktop actions can wait for the Drive confirmation banner.
+pub async fn start_service_interactive(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    model: Option<String>,
+    gpu: Option<GpuType>,
+    high_mem: Option<bool>,
+) -> Result<(), String> {
+    start_service_impl(state, service, model, gpu, high_mem, None, true).await
+}
+
+/// Starts `service` on a machine that is already running (`machine_id` from the machine list)
+/// instead of requesting a new VM: an idle machine requested without a model, a `colab` CLI
+/// session, or a runtime opened elsewhere. The machine becomes the service's VM, so stopping
+/// the service releases it.
+pub async fn start_service_on_machine(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    machine_id: &str,
+    model_id_override: Option<String>,
+) -> Result<(), String> {
+    start_service_impl(
+        state,
+        service,
+        model_id_override,
+        None,
+        Some(false),
+        Some(machine_id.to_string()),
+        true,
+    )
+    .await
+}
+
+async fn start_service_impl(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    model_id_override: Option<String>,
+    gpu_override: Option<GpuType>,
+    high_mem_override: Option<bool>,
+    machine_id: Option<String>,
+    interactive: bool,
+) -> Result<(), String> {
     let lock = state
         .start_locks
         .get(&service)
         .cloned()
         .ok_or_else(|| format!("Unknown service {service}"))?;
     let _guard = lock.lock().await;
+    // One-time fallback approvals belong to a single start.
+    clear_once_retry_gpus(state, service);
 
     let cfg = state.config.read().await.clone();
     let svc_cfg = cfg
@@ -836,8 +941,23 @@ pub async fn start_service_with_options(
         .filter(|s| !s.is_empty())
         .unwrap_or(&svc_cfg.selected_model_id)
         .to_string();
-    let desired_gpu = gpu_override.unwrap_or(svc_cfg.gpu);
+    let mut gpu_override = gpu_override;
+    let mut desired_gpu = gpu_override.unwrap_or(svc_cfg.gpu);
     let desired_high_mem = high_mem_override.unwrap_or(svc_cfg.high_mem);
+
+    if machine_id.is_some() {
+        let busy = state.services.read().await.get(&service).is_some_and(|s| {
+            matches!(
+                s.status,
+                ServiceStatus::Running | ServiceStatus::Starting | ServiceStatus::Stopping
+            )
+        });
+        if busy {
+            return Err(format!(
+                "The {service} service already has a VM; stop it before deploying to another machine."
+            ));
+        }
+    }
 
     // Fast path if already running with the same model (or a valid fast-tier fallback) and healthy
     {
@@ -886,11 +1006,209 @@ pub async fn start_service_with_options(
         .iter()
         .find(|m| m.id == desired_model_id && m.service == service)
         .or_else(|| catalog.iter().find(|m| m.hf_repo == desired_model_id && m.service == service))
+        // Unknown id: never land on an uncensored model the user did not pick.
+        .or_else(|| catalog.iter().find(|m| m.service == service && !m.uncensored))
         .or_else(|| catalog.iter().find(|m| m.service == service))
         .cloned()
         .ok_or_else(|| format!("No model found in catalog for service {service}"))?;
     check_blender_model_allowed(service, &model)?;
     refuse_gpu_change_of_running_blender(state, service, gpu_override).await?;
+
+    // Subscribe to service cancellation and snapshot active account BEFORE HF preflight so a
+    // stop or account switch while preflight is pending aborts cleanly before any VM allocation.
+    let mut preflight_cancel_rx = state.subscribe_service_cancel(service);
+    let initial_account_id = state.active_account_context().await.map(|a| a.account_id);
+    if state
+        .services
+        .read()
+        .await
+        .get(&service)
+        .is_some_and(|s| s.status == ServiceStatus::Stopping)
+    {
+        return Err("Startup cancelled by user".to_string());
+    }
+
+    // Gated Hugging Face models: validate token & repo access BEFORE adopting an existing
+    // machine, mutating config, or allocating/billing a Colab VM.
+    let mut entered_checking_state = false;
+    if service != ServiceId::Blender && model.requires_hf_token {
+        let was_running = state
+            .services
+            .read()
+            .await
+            .get(&service)
+            .is_some_and(|s| s.status == ServiceStatus::Running);
+        let has_token = cfg
+            .hf_token
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|t| !t.is_empty());
+
+        // Show checking-access status while the bounded HF network check runs, without touching
+        // an already running service.
+        if !was_running && has_token {
+            {
+                let mut services = state.services.write().await;
+                if let Some(rt) = services.get_mut(&service) {
+                    if rt.status != ServiceStatus::Stopping {
+                        rt.status = ServiceStatus::Starting;
+                        rt.active_model_id = Some(model.id.clone());
+                        rt.fallback_from_model_id = None;
+                        rt.error_message = None;
+                        rt.tunnel_connected = false;
+                        rt.clear_telemetry();
+                        rt.progress = crate::state::ServiceBootProgress {
+                            stage: BootStage::CheckingAccess,
+                            stage_index: 0,
+                            stage_total: 0,
+                            percent: None,
+                            detail: Some(model.hf_repo.clone()),
+                            last_log_line: None,
+                            updated_at: Some(Utc::now().to_rfc3339()),
+                        };
+                        entered_checking_state = true;
+                    }
+                }
+            }
+            if entered_checking_state {
+                state.emit_service_state(service).await;
+                state.notify_service_status_changed(service);
+            }
+        }
+
+        let preflight_outcome = tokio::select! {
+            res = preflight_hf_model_access(service, &model, cfg.hf_token.as_deref()) => Some(res),
+            _ = preflight_cancel_rx.changed() => None,
+        };
+
+        let account_changed =
+            state.active_account_context().await.map(|a| a.account_id) != initial_account_id;
+        let cancelled = preflight_outcome.is_none()
+            || (entered_checking_state && is_service_cancelled(state, service).await)
+            || state
+                .services
+                .read()
+                .await
+                .get(&service)
+                .is_some_and(|s| s.status == ServiceStatus::Stopping);
+
+        if cancelled || account_changed {
+            if entered_checking_state && !was_running {
+                let mut services = state.services.write().await;
+                if let Some(rt) = services.get_mut(&service) {
+                    if rt.status == ServiceStatus::Starting {
+                        rt.status = ServiceStatus::Sleeping;
+                    }
+                    rt.error_message = None;
+                    rt.progress = crate::state::ServiceBootProgress::default();
+                }
+            }
+            if entered_checking_state && !was_running {
+                state.emit_service_state(service).await;
+                state.notify_service_status_changed(service);
+            }
+            return Err(if account_changed {
+                "Startup cancelled because the active account changed".to_string()
+            } else {
+                "Startup cancelled by user".to_string()
+            });
+        }
+
+        if let Some(Err(err)) = preflight_outcome {
+            let redacted = state.redact_for_structured_log(&err);
+            state
+                .push_log(Some(service), LogLevel::Error, redacted.clone())
+                .await;
+            tracing::warn!(
+                service = service.as_str(),
+                model_id = %model.id,
+                hf_repo = %model.hf_repo,
+                error = %redacted,
+                "provision.hf_preflight_failed"
+            );
+            let should_emit = {
+                let mut services = state.services.write().await;
+                if let Some(rt) = services.get_mut(&service) {
+                    // Preserve an already running service and its VM/tunnel untouched.
+                    if rt.status != ServiceStatus::Running && rt.status != ServiceStatus::Stopping {
+                        rt.status = ServiceStatus::Error;
+                        rt.active_model_id = Some(model.id.clone());
+                        rt.fallback_from_model_id = None;
+                        rt.error_message = Some(err.clone());
+                        rt.tunnel_connected = false;
+                        rt.clear_telemetry();
+                        rt.progress = crate::state::ServiceBootProgress {
+                            stage: BootStage::Error,
+                            stage_index: 0,
+                            stage_total: crate::state::BOOT_STAGE_TOTAL,
+                            percent: None,
+                            detail: Some(err.clone()),
+                            last_log_line: None,
+                            updated_at: Some(Utc::now().to_rfc3339()),
+                        };
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if should_emit {
+                state.emit_service_state(service).await;
+                state.notify_service_status_changed(service);
+            }
+            return Err(err);
+        }
+    }
+
+    // Deploying to a running machine: it becomes this service's session, and the start below
+    // must ask for exactly its GPU (a different one would stop the machine and reprovision).
+    if let Some(machine_id) = machine_id.as_deref() {
+        let adopt_res = async {
+            let machine_gpu = crate::machines::adopt_machine_for_service(
+                state,
+                service,
+                machine_id,
+                model.vram_gb,
+            )
+            .await?;
+            crate::commands::apply_config_change(
+                state,
+                &|cfg| {
+                    if let Some(svc) = cfg.services.get_mut(&service) {
+                        svc.gpu = machine_gpu;
+                    }
+                    Ok(())
+                },
+                None,
+            )
+            .await?;
+            Ok::<GpuType, String>(machine_gpu)
+        }
+        .await;
+        match adopt_res {
+            Ok(machine_gpu) => {
+                gpu_override = Some(machine_gpu);
+                desired_gpu = machine_gpu;
+            }
+            Err(err) => {
+                if entered_checking_state {
+                    let mut services = state.services.write().await;
+                    if let Some(rt) = services.get_mut(&service) {
+                        if rt.status == ServiceStatus::Starting {
+                            rt.status = ServiceStatus::Sleeping;
+                            rt.progress = crate::state::ServiceBootProgress::default();
+                        }
+                    }
+                    drop(services);
+                    state.emit_service_state(service).await;
+                    state.notify_service_status_changed(service);
+                }
+                return Err(err);
+            }
+        }
+    }
 
     let session_name = service.session_name();
     let local_port = svc_cfg.local_port;
@@ -905,6 +1223,7 @@ pub async fn start_service_with_options(
             rt.fallback_from_model_id = None;
             rt.error_message = None;
             rt.tunnel_connected = false;
+            rt.progress = crate::state::ServiceBootProgress::default();
             rt.clear_telemetry();
         }
     }
@@ -935,13 +1254,15 @@ pub async fn start_service_with_options(
     let allow_model_fallback =
         cfg.fast_gpu_fallback && model_id_override.is_none() && gpu_override.is_none();
     let mut vm_allocated = false;
-    let result = start_service_inner(
+    let mut vanished_restarts = 0u8;
+    let result = loop {
+        let mut vm_ready = false;
+        let attempt = start_service_inner(
         ServiceStartParams {
             state,
             service,
             session_name: &session_name,
             desired_gpu,
-            min_vram_gb: model.vram_gb.max(0.0).ceil() as u32,
             high_mem: desired_high_mem,
             retry_gpus: &svc_cfg.retry_gpus,
             local_port,
@@ -951,15 +1272,58 @@ pub async fn start_service_with_options(
             default_lora: model.default_lora.as_deref(),
             hf_token: cfg.hf_token.as_deref(),
             use_drive_cache: cfg.use_drive_cache,
+            interactive,
             drive_cache_path: &cfg.drive_cache_path,
             allow_model_fallback,
             catalog: &catalog,
             explicit_gpu: gpu_override.is_some(),
+            require_existing: machine_id.is_some(),
             mount_drive: svc_cfg.mount_drive,
         },
         &mut vm_allocated,
+        &mut vm_ready,
     )
     .await;
+        let Err(err) = attempt else { break attempt };
+        let eligible = vanished_vm_restart_eligible(
+            service,
+            vm_ready,
+            machine_id.is_some(),
+            vanished_restarts,
+        );
+        if !eligible
+            || is_service_cancelled(state, service).await
+            || !session_vanished(state, &session_name).await
+        {
+            break Err(if vanished_restarts > 0 {
+                format!("{err} (the Colab VM also disappeared during startup {vanished_restarts} time(s) before this attempt)")
+            } else {
+                err
+            });
+        }
+        vanished_restarts += 1;
+        kill_tunnel(state, service).await;
+        state
+            .push_log(
+                Some(service),
+                LogLevel::Warn,
+                format!(
+                    "Colab VM `{session_name}` disappeared from Colab's list during startup ({err}). \
+                     Requesting a new machine (retry {vanished_restarts}/{MAX_VANISHED_VM_RESTARTS})..."
+                ),
+            )
+            .await;
+        state
+            .set_boot_stage(
+                service,
+                BootStage::ProvisioningVm,
+                None,
+                Some(format!("GPU: {}", desired_gpu.as_cli_arg())),
+                None,
+            )
+            .await;
+    };
+    clear_once_retry_gpus(state, service);
 
     match result {
         Ok((captured_resources, effective_model_id, fallback_from)) => {
@@ -1120,12 +1484,39 @@ pub async fn start_service_with_options(
     }
 }
 
+/// How long after its last log output a worker still counts as making progress.
+const WORKER_LOG_ACTIVITY_SECS: u64 = 120;
+
+pub(super) fn worker_log_recently_active(since_last_log: Option<Duration>) -> bool {
+    since_last_log.is_some_and(|d| d < Duration::from_secs(WORKER_LOG_ACTIVITY_SECS))
+}
+
+/// Error for a worker whose `/health` never answered, with what the log check over
+/// `colab exec` saw, so the cause is not lost with the VM.
+pub(super) fn health_timeout_message(
+    service: ServiceId,
+    local_port: u16,
+    elapsed_secs: u64,
+    saw_worker_log: bool,
+    log_check_err: Option<&str>,
+) -> String {
+    let detail = match (log_check_err, saw_worker_log) {
+        (Some(e), _) => format!("the worker log on the VM could not be read: {e}"),
+        (None, true) => format!(
+            "the worker stopped writing to its log more than {WORKER_LOG_ACTIVITY_SECS}s ago; see the lines above"
+        ),
+        (None, false) => "the worker wrote nothing to its log".to_string(),
+    };
+    format!(
+        "Timed out after {elapsed_secs}s waiting for {service} worker /health on 127.0.0.1:{local_port} ({detail})"
+    )
+}
+
 struct ServiceStartParams<'a> {
     state: &'a Arc<AppState>,
     service: ServiceId,
     session_name: &'a str,
     desired_gpu: GpuType,
-    min_vram_gb: u32,
     high_mem: bool,
     retry_gpus: &'a [GpuType],
     local_port: u16,
@@ -1135,25 +1526,56 @@ struct ServiceStartParams<'a> {
     default_lora: Option<&'a str>,
     hf_token: Option<&'a str>,
     use_drive_cache: bool,
+    interactive: bool,
     drive_cache_path: &'a str,
     allow_model_fallback: bool,
     catalog: &'a [crate::config::ModelEntry],
     /// The caller asked for this GPU explicitly (`--gpu`), not just the configured one.
     explicit_gpu: bool,
+    /// Deploying to a machine that is already up: the session must exist and be reused. Never
+    /// request a new VM, never stop the existing one, and leave its kernels alone.
+    require_existing: bool,
     /// Blender's Drive mount policy (D1); ignored by the other services.
     mount_drive: Option<bool>,
+}
+
+/// How often one start asks for a new machine after its VM left Colab's list mid-start.
+pub(super) const MAX_VANISHED_VM_RESTARTS: u8 = 2;
+
+/// Whether a failed start may go back to requesting a machine, given that its VM is gone.
+/// Only a VM this start obtained itself (`vm_ready`), never a machine the user picked and never
+/// Blender, whose VM carries a scene the user has to decide about.
+pub(super) fn vanished_vm_restart_eligible(
+    service: ServiceId,
+    vm_ready: bool,
+    user_picked_machine: bool,
+    restarts_so_far: u8,
+) -> bool {
+    vm_ready
+        && !user_picked_machine
+        && service != ServiceId::Blender
+        && restarts_so_far < MAX_VANISHED_VM_RESTARTS
+}
+
+/// True when Colab's session list was read and no longer holds `session_name`. A listing that
+/// failed proves nothing, so it counts as "still there".
+async fn session_vanished(state: &Arc<AppState>, session_name: &str) -> bool {
+    match super::cli::list_sessions_for_state(state).await {
+        Ok(live) => !live.iter().any(|s| s.name == session_name),
+        Err(_) => false,
+    }
 }
 
 async fn start_service_inner(
     params: ServiceStartParams<'_>,
     vm_allocated: &mut bool,
+    vm_ready: &mut bool,
 ) -> Result<(Option<VmResources>, Option<String>, Option<String>), String> {
     let ServiceStartParams {
         state,
         service,
         session_name,
         desired_gpu,
-        min_vram_gb,
         high_mem,
         retry_gpus,
         local_port,
@@ -1163,10 +1585,12 @@ async fn start_service_inner(
         default_lora,
         hf_token,
         use_drive_cache,
+        interactive,
         drive_cache_path,
         allow_model_fallback,
         catalog,
         explicit_gpu,
+        require_existing,
         mount_drive,
     } = params;
     let mut active_desired_gpu = desired_gpu;
@@ -1237,6 +1661,11 @@ async fn start_service_inner(
                     .push_log(Some(service), LogLevel::Warn, msg.clone())
                     .await;
                 return Err(msg);
+            } else if require_existing {
+                return Err(format!(
+                    "Machine `{session_name}` reports hardware {:?}, not the expected {gpu}; it was left running.",
+                    existing.hardware
+                ));
             } else {
                 state
                     .push_log(
@@ -1286,6 +1715,12 @@ async fn start_service_inner(
         return Err("Startup cancelled by user".to_string());
     }
 
+    if require_existing && !reuse_existing {
+        return Err(format!(
+            "The machine to deploy to could not be found as `{session_name}` (it may have stopped, or the session list could not be read). No new VM was requested."
+        ));
+    }
+
     if !reuse_existing {
         if active_high_mem && !active_desired_gpu.supports_high_mem() {
             state
@@ -1307,13 +1742,14 @@ async fn start_service_inner(
                 usage.balance_cu,
             )
         };
+        // The fallback GPUs the user currently allows. Re-read from the config every round.
+        let mut allowed_retry_gpus: Vec<GpuType> = retry_gpus.to_vec();
         let mut provision_plan = build_gpu_provision_plan(
             active_desired_gpu,
             active_high_mem,
-            min_vram_gb,
             eligible.as_deref(),
             &occupied_gpus,
-            retry_gpus,
+            &allowed_retry_gpus,
         );
 
         if occupied_gpus.contains(&active_desired_gpu)
@@ -1369,6 +1805,37 @@ async fn start_service_inner(
             std::collections::HashSet::new();
 
         'poll_rounds: for round in 1..=poll_rounds {
+            // Fallback GPUs approved (or withdrawn) while waiting take effect from this round.
+            if round > 1 {
+                let latest = configured_retry_gpus(state, service).await;
+                if latest != allowed_retry_gpus {
+                    allowed_retry_gpus = latest;
+                    provision_plan = build_gpu_provision_plan(
+                        active_desired_gpu,
+                        active_high_mem,
+                        eligible.as_deref(),
+                        &occupied_gpus,
+                        &allowed_retry_gpus,
+                    );
+                    skipped_attempts.clear();
+                    let pool: Vec<&str> = provision_plan.iter().map(|(g, _)| g.as_cli_arg()).fold(
+                        Vec::new(),
+                        |mut acc, name| {
+                            if !acc.contains(&name) {
+                                acc.push(name);
+                            }
+                            acc
+                        },
+                    );
+                    state
+                        .push_log(
+                            Some(service),
+                            LogLevel::Info,
+                            format!("Fallback GPUs changed; now trying: {}.", pool.join(" / ")),
+                        )
+                        .await;
+                }
+            }
             let plan_len = provision_plan.len();
             let mut attempted_this_round = false;
             for attempt_idx in 0..plan_len {
@@ -1611,14 +2078,13 @@ async fn start_service_inner(
                         active_default_lora = fb_entry.default_lora.clone();
                         active_desired_gpu = fb_entry.recommended_gpu;
                         active_high_mem = false;
-                        let fb_vram = fb_entry.vram_gb.max(0.0).ceil() as u32;
+                        // The fast model runs on its own (cheaper) GPU plus whatever the user allowed.
                         provision_plan = build_gpu_provision_plan(
                             active_desired_gpu,
                             false,
-                            fb_vram,
                             eligible.as_deref(),
                             &occupied_gpus,
-                            &[],
+                            &allowed_retry_gpus,
                         );
                         skipped_attempts.clear();
                         tried_labels.clear();
@@ -1685,12 +2151,24 @@ async fn start_service_inner(
                         None,
                     )
                     .await;
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(round_cooldown_secs)) => {}
-                    _ = cancel_rx.changed() => {
-                        if is_service_cancelled(state, service).await {
-                            return Err("Startup cancelled by user".to_string());
+                // Wake early when the user approves another GPU instead of sitting out the cooldown.
+                let cooldown_end = Instant::now() + Duration::from_secs(round_cooldown_secs);
+                loop {
+                    let now = Instant::now();
+                    if now >= cooldown_end {
+                        break;
+                    }
+                    let step = (cooldown_end - now).min(Duration::from_secs(1));
+                    tokio::select! {
+                        _ = tokio::time::sleep(step) => {}
+                        _ = cancel_rx.changed() => {
+                            if is_service_cancelled(state, service).await {
+                                return Err("Startup cancelled by user".to_string());
+                            }
                         }
+                    }
+                    if configured_retry_gpus(state, service).await != allowed_retry_gpus {
+                        break;
                     }
                 }
             }
@@ -1711,11 +2189,18 @@ async fn start_service_inner(
         }
     }
 
+    *vm_ready = true;
+
     if is_service_cancelled(state, service).await {
         return Err("Startup cancelled by user".to_string());
     }
 
-    crate::machines::heal_session_kernel(state, Some(service), session_name).await;
+    // The kernel pre-check pins the most recently active kernel and deletes unconnected ones.
+    // On a machine the app did not create those are the user's own notebook kernels. Without a
+    // recorded kernel id the CLI starts a kernel of its own on the first exec.
+    if !require_existing {
+        crate::machines::heal_session_kernel(state, Some(service), session_name).await;
+    }
 
     let workers_dir = locate_workers_dir()
         .ok_or_else(|| "Could not locate `colab-workers/` directory".to_string())?;
@@ -1754,6 +2239,12 @@ async fn start_service_inner(
     } else if service == ServiceId::Blender && mount_drive == Some(false) {
         // D1: `mount_drive: false` means no Drive for Blender, even with the Drive cache on.
         log_blender_drive_outcome(state, &BlenderDriveOutcome::Disabled).await;
+    } else if use_drive_cache && !interactive && !super::drive::vm_rclone_enabled(state).await {
+        state.push_log(
+            Some(service),
+            LogLevel::Info,
+            "Unattended start: skipping Drive cache because it needs browser authorization.",
+        ).await;
     } else if use_drive_cache {
         state
             .set_boot_stage(
@@ -1769,7 +2260,11 @@ async fn start_service_inner(
             Some(service),
             session_name,
             drive_cache_path,
-            None,
+            if interactive {
+                DriveMountRequest::Interactive(None)
+            } else {
+                DriveMountRequest::Unattended
+            },
             Some(cancel_rx.clone()),
             true,
         )
@@ -1995,6 +2490,9 @@ async fn start_service_inner(
     let mut last_exec_check = Instant::now() - Duration::from_secs(10);
     let mut last_log_notice = Instant::now();
     let mut last_health_state: Option<(BootStage, Option<i32>, Option<String>)> = None;
+    // What the worker-log check over `colab exec` last told us, for the startup timeout below.
+    let mut last_worker_log_at: Option<Instant> = None;
+    let mut last_log_check_err: Option<String> = None;
 
     loop {
         // Abort early if user stopped the service while starting
@@ -2121,6 +2619,28 @@ async fn start_service_inner(
                             ));
                         }
                         WorkerHealthEval::Error(err_msg) => {
+                            let redacted = state.redact_for_structured_log(&err_msg);
+                            state
+                                .push_log(
+                                    Some(service),
+                                    LogLevel::Error,
+                                    format!("Remote worker `{service}` reported error: {redacted}"),
+                                )
+                                .await;
+                            let has_token = hf_token.map(str::trim).is_some_and(|t| !t.is_empty());
+                            let model_name = catalog
+                                .iter()
+                                .find(|m| m.id == active_model_id && m.service == service)
+                                .map(|m| m.name.as_str())
+                                .unwrap_or(active_model_id.as_str());
+                            if let Some(normalized) = normalize_remote_worker_hf_error(
+                                &err_msg,
+                                model_name,
+                                &active_hf_repo,
+                                has_token,
+                            ) {
+                                return Err(normalized);
+                            }
                             return Err(format!("Remote worker `{service}` failed: {err_msg}"));
                         }
                         WorkerHealthEval::Loading {
@@ -2158,23 +2678,50 @@ async fn start_service_inner(
                 }
             }
             _ => {
-                if !seen_health_endpoint && Instant::now() > startup_deadline {
-                    return Err(format!(
-                        "Timed out after 300s waiting for {service} worker /health on 127.0.0.1:{local_port}"
+                // A worker that is still writing its log (dependency install on a slow VM) is
+                // making progress: keep waiting, `overall_deadline` bounds it. Only a silent
+                // worker times out here, and the error says what the log check saw.
+                if !seen_health_endpoint
+                    && Instant::now() > startup_deadline
+                    && !worker_log_recently_active(last_worker_log_at.map(|t| t.elapsed()))
+                {
+                    return Err(health_timeout_message(
+                        service,
+                        local_port,
+                        started_at.elapsed().as_secs(),
+                        last_worker_log_at.is_some(),
+                        last_log_check_err.as_deref(),
                     ));
                 }
 
                 if last_exec_check.elapsed() >= Duration::from_secs(7) {
                     last_exec_check = Instant::now();
-                    if let Ok(check) = check_remote_worker_via_exec(
+                    let check_res = check_remote_worker_via_exec(
                         session_name,
                         service.as_str(),
                         log_offset,
                         auth.as_ref(),
                         Some(Arc::clone(&state.child_pgids)),
                     )
-                    .await
-                    {
+                    .await;
+                    if let Err(e) = &check_res {
+                        // Logged once per distinct failure, not every 7 seconds.
+                        if last_log_check_err.as_deref() != Some(e.as_str()) {
+                            state
+                                .push_log(
+                                    Some(service),
+                                    LogLevel::Warn,
+                                    format!("Could not read the {service} worker log on the VM: {e}"),
+                                )
+                                .await;
+                            last_log_check_err = Some(e.clone());
+                        }
+                    }
+                    if let Ok(check) = check_res {
+                        last_log_check_err = None;
+                        if check.lines.iter().any(|l| !l.trim().is_empty()) {
+                            last_worker_log_at = Some(Instant::now());
+                        }
                         log_offset = check.offset;
                         for line in &check.lines {
                             let trimmed = line.trim();
@@ -2200,6 +2747,20 @@ async fn start_service_inner(
                         }
                         if !check.alive {
                             let snippet = check.lines.join("\n").trim().to_string();
+                            let has_token = hf_token.map(str::trim).is_some_and(|t| !t.is_empty());
+                            let model_name = catalog
+                                .iter()
+                                .find(|m| m.id == active_model_id && m.service == service)
+                                .map(|m| m.name.as_str())
+                                .unwrap_or(active_model_id.as_str());
+                            if let Some(normalized) = normalize_remote_worker_hf_error(
+                                &snippet,
+                                model_name,
+                                &active_hf_repo,
+                                has_token,
+                            ) {
+                                return Err(normalized);
+                            }
                             let msg = if snippet.is_empty() {
                                 format!(
                                     "Remote worker `{service}` exited prematurely before /health became ready."

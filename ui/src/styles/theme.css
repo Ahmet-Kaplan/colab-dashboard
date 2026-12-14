@@ -786,6 +786,25 @@ body,
   width: 100%;
 }
 
+.dark-select-option:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.dark-select-option:disabled:hover {
+  background: transparent;
+}
+
+.dark-select-group {
+  padding: 6px 9px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
 .dark-select-option.active,
 .dark-select-option:hover {
   background: var(--bg-surface-hover);
@@ -862,13 +881,16 @@ body,
 
 .card.service-running {
   border-color: rgba(16, 185, 129, 0.45);
+  box-shadow: inset 0 2px 0 rgba(16, 185, 129, 0.55), var(--shadow-sm);
 }
 .card.service-starting,
 .card.service-stopping {
   border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: inset 0 2px 0 rgba(245, 158, 11, 0.55), var(--shadow-sm);
 }
 .card.service-error {
-  border-color: rgba(239, 68, 68, 0.45);
+  border-color: rgba(239, 68, 68, 0.5);
+  box-shadow: inset 0 2px 0 rgba(239, 68, 68, 0.65), var(--shadow-sm);
 }
 
 .service-card-top {
@@ -987,11 +1009,8 @@ body,
 }
 
 /* Boot & Model Load Progress */
+/* No frame of its own: the card around it already carries the "starting" border. */
 .boot-progress-box {
-  padding: 9px 10px;
-  border-radius: var(--radius-sm);
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.25);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1033,6 +1052,20 @@ body,
   border-radius: 99px;
   background: linear-gradient(90deg, #f59e0b, #fbbf24);
   transition: width 0.25s ease;
+}
+
+.progress-fill.indeterminate {
+  width: 38%;
+  animation: progress-indeterminate 1.3s ease-in-out infinite;
+}
+
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
 }
 
 .boot-progress-log {
@@ -1161,6 +1194,93 @@ body,
   border: 1px solid var(--border-subtle);
 }
 
+/* On a service card the switch sits beside a select; it needs no frame of its own. */
+.services-grid .toggle-row {
+  padding: 0 2px;
+  background: none;
+  border: 0;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* "The GPU is busy, also try ...?" prompt under the provisioning progress. */
+.retry-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.retry-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.retry-ask-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* New-machine settings: one quiet disclosure row, its body a plain continuation of the card. */
+.new-machine {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.new-machine-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.new-machine-toggle:hover {
+  color: var(--text-primary);
+}
+
+.new-machine-toggle svg {
+  transition: transform 0.12s ease;
+  flex-shrink: 0;
+}
+
+.new-machine-toggle svg.open {
+  transform: rotate(90deg);
+}
+
+.new-machine-toggle .compact-tags {
+  margin-left: auto;
+}
+
+.new-machine-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.new-machine-body .field {
+  margin-bottom: 0;
+}
+
 .toggle-label {
   font-size: 12.5px;
   color: var(--text-primary);
@@ -1207,10 +1327,9 @@ body,
   gap: 4px 10px;
   font-size: 12px;
   color: var(--text-secondary);
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  background: rgba(11, 14, 20, 0.55);
-  border: 1px solid var(--border-subtle);
+  /* A divider instead of a box inside the card. */
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .service-meta > span {
@@ -1219,12 +1338,37 @@ body,
 
 .service-error-box {
   font-size: 12px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: var(--radius-sm);
   background: var(--rose-soft);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fecaca;
+  border: 1px solid rgba(239, 68, 68, 0.35);
   word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.service-error-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.service-error-icon {
+  color: #f87171;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.service-error-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.service-error-message {
+  color: #fecaca;
+  line-height: 1.45;
 }
 
 /* Title + next step around a sanitized error message. */
@@ -1238,6 +1382,13 @@ body,
 .service-error-hint {
   margin-top: 4px;
   color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.service-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .service-actions {
@@ -2033,20 +2184,190 @@ body,
   color: var(--text-primary);
 }
 
-/* Settings grid */
-/* Masonry-style columns: cards differ a lot in height, so a strict grid left large dead gaps. */
+.settings-page {
+  container-type: inline-size;
+  width: min(100%, 1100px);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-page [hidden] { display: none !important; }
+
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.settings-tabs button,
+.access-steps button,
+.access-advanced > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border: 0;
+}
+
+.settings-tabs button {
+  padding: 12px 16px;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+}
+
+.settings-tabs button:hover, .access-steps button:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.settings-tabs [aria-selected="true"] {
+  color: var(--text-primary);
+  border-color: var(--accent-hover);
+  background: linear-gradient(transparent, var(--accent-soft));
+}
+.settings-tabs [aria-selected="true"] svg, .settings-card-title svg { color: var(--accent-hover); }
+.settings-page button:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+
 .settings-grid {
-  columns: 3 340px;
-  column-gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.settings-grid-item { min-width: 0; }
+.settings-grid .card { height: 100%; }
+.settings-page .card { padding: 20px; gap: 16px; }
+.settings-card-title, .settings-preferences, .settings-preferences > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-card-title h3 { font-size: 15px; }
+.settings-preferences { justify-content: space-between; gap: 16px; }
+.settings-preferences > div:last-child { width: 100%; }
+.settings-preferences .settings-guidance-progress { margin-right: auto; }
+#settings-panel-api, #settings-panel-updates, #settings-panel-models {
+  width: min(100%, 840px);
+  align-self: center;
 }
 
-/* The gap is padding on a wrapper, not a card margin: WebKitGTK adds the previous item's bottom
-   margin to the top of a card pushed into the next column, so columns 2 and 3 started 14px low. */
-.settings-grid-item {
-  break-inside: avoid;
-  padding-bottom: 14px;
+#settings-drive-card {
+  padding: 0;
+  gap: 0;
+  width: min(100%, 800px);
+  margin-inline: auto;
+  overflow: clip;
 }
 
+.access-steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 28px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.access-steps button {
+  position: relative;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+}
+.access-steps button span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+}
+.access-steps [aria-selected="true"] { color: var(--text-primary); font-weight: 600; }
+.access-steps [aria-selected="true"] span {
+  background: var(--accent-fill);
+  color: white;
+  border-color: var(--accent-hover);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.access-steps i { height: 1px; background: var(--border); flex: 1; }
+.access-content, .access-content [role="tabpanel"], #drive-client-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.access-content { padding: 28px 36px; }
+.access-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 6px;
+}
+.access-heading > svg {
+  flex-shrink: 0;
+  box-sizing: content-box;
+  padding: 11px;
+  border-radius: 12px;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+#drive-panel-drive .access-heading > svg { color: var(--emerald); background: var(--emerald-soft); }
+.access-heading h3 { font-size: 17px; font-weight: 600; }
+.access-heading p, .access-summary p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.access-content .field { gap: 7px; }
+.access-content .input { min-height: 40px; }
+.access-heading .switch { margin-left: auto; align-self: center; flex-shrink: 0; }
+.access-content .drive-status-row { padding: 12px 14px; border-radius: var(--radius-md); }
+.access-content .drive-inline-hint { font-size: 13px; }
+.access-content .drive-account-meta { font-size: 13px; }
+.access-token-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; font-size: 13px; color: #a5b4fc; }
+.access-token-link:hover { text-decoration: underline; }
+.access-advanced { border-top: 1px solid var(--border); padding-top: 15px; }
+.access-advanced > button { width: 100%; text-align: left; padding: 2px 0; }
+.access-advanced > button:hover { color: var(--text-primary); }
+.access-advanced > button > span { color: var(--amber); }
+.access-advanced > button svg { margin-left: auto; }
+.access-advanced > button[aria-expanded="true"] svg { transform: rotate(180deg); }
+#drive-client-fields { margin-top: 16px; }
+.access-summary { border-radius: 10px; border: 1px solid var(--border); }
+.access-summary > div, .access-footer { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.access-summary > div { padding: 16px; }
+.access-summary > div + div { border-top: 1px solid var(--border); }
+.access-footer {
+  padding: 16px 36px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+.access-footer .btn-primary { margin-left: auto; min-width: 108px; }
+@container (max-width: 850px) {
+  .settings-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .settings-tabs button { justify-content: center; padding: 10px 4px; }
+  .settings-grid { grid-template-columns: 1fr; }
+}
+@container (max-width: 560px) {
+  .access-content, .access-footer, .access-steps { padding: 16px; }
+  .access-steps { gap: 2px; }
+  .access-steps button { flex-direction: column; font-size: 12px; padding: 4px; }
+  .settings-tabs button { flex-direction: column; font-size: 12px; gap: 4px; }
+  .settings-page .row-2 { grid-template-columns: 1fr; }
+}
 
 .custom-model-row {
   display: flex;
@@ -2524,10 +2845,702 @@ body,
   border: 1px solid var(--border-subtle);
 }
 
-.drive-status-meta {
-  display: inline-flex;
+.drive-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(100, 116, 139, 0.16);
+  color: #94a3b8;
+}
+
+.drive-status-badge.mounted {
+  background: var(--emerald-soft);
+  color: #34d399;
+}
+
+.drive-status-badge.configured {
+  background: rgba(99, 102, 241, 0.16);
+  color: #a5b4fc;
+}
+
+.drive-status-badge.mounting {
+  background: var(--amber-soft);
+  color: #fbbf24;
+}
+
+.drive-status-badge.auth_required {
+  background: var(--sky-soft);
+  color: #7dd3fc;
+}
+
+.drive-status-badge.error {
+  background: var(--rose-soft);
+  color: #f87171;
+}
+
+.drive-auth-box,
+.oauth-pending-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.drive-auth-prompt {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.drive-auth-url {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #7dd3fc;
+  word-break: break-all;
+  text-decoration: underline;
+}
+
+.drive-auth-actions {
+  display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- R4: Settings Accounts Manager ---------- */
+.accounts-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.accounts-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.account-vm-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 12px;
+}
+
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.account-row.active {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.06);
+}
+
+.account-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.account-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.account-row-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.account-row-metrics {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ---------- M1: Global Drive Auth Banner & Onboarding ---------- */
+.global-drive-banner {
+  margin: 10px 20px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.global-drive-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.drive-inline-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.drive-inline-hint.warn {
+  color: #fbbf24;
+}
+
+.drive-inline-hint.ok {
+  color: #34d399;
+}
+
+.drive-account-meta { font-size: 13px; }
+.access-token-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; font-size: 13px; color: #a5b4fc; }
+.access-token-link:hover { text-decoration: underline; }
+.access-advanced { border-top: 1px solid var(--border); padding-top: 15px; }
+.access-advanced > button { width: 100%; text-align: left; padding: 2px 0; }
+.access-advanced > button:hover { color: var(--text-primary); }
+.access-advanced > button > span { color: var(--amber); }
+.access-advanced > button svg { margin-left: auto; }
+.access-advanced > button[aria-expanded="true"] svg { transform: rotate(180deg); }
+#drive-client-fields { margin-top: 16px; }
+.access-summary { border-radius: 10px; border: 1px solid var(--border); }
+.access-summary > div, .access-footer { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.access-summary > div { padding: 16px; }
+.access-summary > div + div { border-top: 1px solid var(--border); }
+.access-footer {
+  padding: 16px 36px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+.access-footer .btn-primary { margin-left: auto; min-width: 108px; }
+@container (max-width: 850px) {
+  .settings-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .settings-tabs button { justify-content: center; padding: 10px 4px; }
+  .settings-grid { grid-template-columns: 1fr; }
+}
+@container (max-width: 560px) {
+  .access-content, .access-footer, .access-steps { padding: 16px; }
+  .access-steps { gap: 2px; }
+  .access-steps button { flex-direction: column; font-size: 12px; padding: 4px; }
+  .settings-tabs button { flex-direction: column; font-size: 12px; gap: 4px; }
+  .settings-page .row-2 { grid-template-columns: 1fr; }
+}
+
+.custom-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Sidebar live badge (MCP active/pending count) */
+.nav-badge {
+  margin-left: auto;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--amber);
+  color: #1c1300;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Multi-Chat Workspace */
+.chat-workspace {
+  display: flex;
+  gap: 12px;
+  height: calc(100vh - 96px);
+  min-height: 0;
+}
+
+.chat-threads-rail {
+  width: 240px;
+  min-width: 240px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 0.16s ease, min-width 0.16s ease;
+}
+
+.chat-threads-rail.collapsed {
+  width: 46px;
+  min-width: 46px;
+}
+
+.chat-threads-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.chat-threads-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chat-thread-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.chat-thread-item:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.chat-thread-item.active {
+  background: var(--accent-soft);
+  border-color: rgba(99, 102, 241, 0.3);
+  color: #e0e7ff;
+}
+
+.chat-thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-thread-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.chat-thread-item:hover .chat-thread-actions,
+.chat-thread-item.active .chat-thread-actions {
+  opacity: 1;
+}
+
+.thread-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-streaming-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 8px var(--emerald);
+  animation: pulse 1.1s infinite;
+  flex-shrink: 0;
+}
+
+/* MCP Page */
+.mcp-pending-card {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.mcp-pending-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.mcp-audit-list {
+  flex: 1;
+  overflow-y: auto;
+  background: #080a0f;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-audit-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.mcp-audit-summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mcp-audit-summary:hover {
+  background: var(--bg-surface-hover);
+}
+
+.mcp-audit-details {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(8, 10, 15, 0.65);
+}
+
+.mcp-status-pill {
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.mcp-status-pill.pending_approval {
+  background: var(--amber-soft);
+  color: #fbbf24;
+}
+
+.mcp-status-pill.running {
+  background: var(--sky-soft);
+  color: #7dd3fc;
+}
+
+.mcp-status-pill.completed {
+  background: var(--emerald-soft);
+  color: #34d399;
+}
+
+.mcp-status-pill.rejected,
+.mcp-status-pill.error {
+  background: var(--rose-soft);
+  color: #f87171;
+}
+
+
+/* ---------- R2: TopBar CU Sub-Meta & Guardrail Warning ---------- */
+.cu-sub-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  border-left: 1px solid var(--border);
+  padding-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-pill.guardrail-warn {
+  background: var(--rose-soft);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  font-weight: 600;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- R4: TopBar Account Switcher ---------- */
+.account-menu-wrap {
+  position: relative;
+}
+
+.account-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 260px;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.account-pill-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+
+.account-pill-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.account-pill-cu {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5b4fc;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.account-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 310px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.account-dropdown-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.account-dropdown-error {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--rose-soft);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 11.5px;
+}
+
+.account-dropdown-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.account-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.account-dropdown-item:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+}
+
+.account-dropdown-item.active {
+  background: var(--accent-soft);
+  border-color: rgba(99, 102, 241, 0.35);
+}
+
+.account-dropdown-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.account-dropdown-email {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-dropdown-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-dropdown-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.account-dropdown-cu {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-active-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--emerald-soft);
+  color: #34d399;
+}
+
+/* ---------- R3: ServiceCard & Settings Drive Status ---------- */
+.drive-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-muted);
+}
+
+.drive-chip.mounted {
+  background: var(--emerald-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.drive-chip.configured {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: #a5b4fc;
+}
+
+.drive-chip.mounting {
+  background: var(--amber-soft);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+.drive-chip.auth_required {
+  background: var(--sky-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.drive-chip.error {
+  background: var(--rose-soft);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+.drive-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
 }
 
 .drive-status-badge {
@@ -2719,65 +3732,32 @@ body,
   color: #34d399;
 }
 
-.drive-client {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md, 8px);
-  padding: 8px 12px;
+.drive-tabs .tab-btn {
+  flex: 1 1 auto;
+  padding-inline: 5px;
 }
 
-.drive-client > summary {
-  cursor: pointer;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  user-select: none;
-  /* Own chevron instead of the native triangle, so it matches the other disclosures. */
-  list-style: none;
+#settings-drive-card [role="tabpanel"]:not([hidden]) {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  border-radius: 4px;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.drive-client > summary::-webkit-details-marker {
-  display: none;
+.drive-account-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
-.drive-client > summary::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  margin-left: 2px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 0.15s ease;
-  flex-shrink: 0;
-}
-
-.drive-client[open] > summary::before {
-  transform: rotate(45deg);
-}
-
-.drive-client > summary:focus-visible {
-  outline: 2px solid var(--accent-hover);
-  outline-offset: 2px;
-}
-
-
-.drive-client > summary:hover,
-.drive-client[open] > summary {
+.drive-account-meta dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
-}
-
-/* Margins, not a flex gap: the content of an open <details> sits in its own box in Chromium,
-   where a gap on the element itself does nothing. */
-.drive-client[open] {
-  padding-bottom: 12px;
-}
-
-.drive-client > :not(summary) {
-  margin-top: 10px;
 }
 
 .onboarding-card {
@@ -2854,15 +3834,14 @@ body,
   gap: 10px;
 }
 
+/* Steps are rows of the card, separated by dividers: no box inside the box. */
 .onboarding-step-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
 
@@ -2955,10 +3934,8 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 9px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .vm-resource-header {
@@ -3221,10 +4198,16 @@ body,
   grid-template-columns: minmax(180px, 240px) 1fr auto;
   align-items: center;
   gap: 14px;
-  padding: 10px 12px;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(148, 163, 184, 0.12);
-  border-radius: 10px;
+}
+
+/* Rows sit directly in the panel, separated by a divider: no box inside the box. */
+.active-vm-row + .active-vm-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.active-vm-identity .status-badge {
+  align-self: flex-start;
 }
 
 @media (max-width: 1020px) {
@@ -4228,3 +5211,42 @@ select:focus-visible,
   color: #34d399;
   word-break: break-all;
 }
+
+/* ---------- Machine request ("request a machine without a model") ---------- */
+.machine-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.machine-request.ready > svg { color: #34d399; }
+.machine-request-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.machine-request-text strong { color: var(--text-primary); font-size: 13px; }
+.machine-request-detail { font-size: 11.5px; color: var(--text-muted); }
+.machine-request-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+.machine-request-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.machine-request-gpu { width: 130px; }
+.machine-request-retry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.machine-request-label { font-size: 11.5px; color: var(--text-muted); }

@@ -12,6 +12,7 @@ import type {
 import { SERVICE_IDS } from '../types/api';
 import { invoke, isTauriEnv } from './client';
 import { applyConfigPatch, type ConfigPatch } from './configPatch';
+import { mockAttachMachine } from './machines';
 import {
   activeMockServices,
   buildMockDashboard,
@@ -249,6 +250,36 @@ export async function startService(service: ServiceId): Promise<DashboardState> 
   }
   return invoke<DashboardState>('start_service', { service });
 }
+
+/** Starts `service` on a machine that is already running instead of requesting a new VM. */
+export async function startServiceOnMachine(
+  service: ServiceId,
+  machineId: string,
+  modelId?: string | null
+): Promise<DashboardState> {
+  if (!isTauriEnv()) {
+    const next = await startService(service);
+    mockAttachMachine(machineId, service);
+    return next;
+  }
+  return invoke<DashboardState>('start_service_on_machine', {
+    service,
+    machineId,
+    modelId: modelId ?? null,
+  });
+}
+
+/** Allows `gpu` as a fallback for the start in progress only; returns the GPUs approved so. */
+export async function approveFallbackGpu(service: ServiceId, gpu: GpuType): Promise<GpuType[]> {
+  if (!isTauriEnv()) {
+    const list = (mockOnceRetryGpus[service] ??= []);
+    if (!list.includes(gpu)) list.push(gpu);
+    return [...list];
+  }
+  return invoke<GpuType[]>('approve_fallback_gpu', { service, gpu });
+}
+
+const mockOnceRetryGpus: Partial<Record<ServiceId, GpuType[]>> = {};
 
 export async function startServiceWithOptions(
   service: ServiceId,

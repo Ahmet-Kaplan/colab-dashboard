@@ -161,6 +161,10 @@ holds a saved rclone login for Drive (set `services.blender.mount_drive` to `fal
 mounting, `true` to require it). Without that login Blender still works, but `drive:` commands
 return exit 7.
 
+Since 2026-12-12 this mount is off by default: Colab removes a runtime within seconds after
+rclone connects to Google Drive from it. Until `drive_rclone_on_vm` is set to `true` in
+`config.json` (`docs/backend-config.md`), Blender boots without Drive and `drive:` paths exit 7.
+
 - The whole Drive is mounted read-write. A script run with `exec` (root on the VM) can read and
   write any file there. Do not run untrusted code.
 - `save drive:` is not durable until upload is verified. `flush` (also run by `stop`) compares
@@ -185,12 +189,10 @@ independent of it, give the app your own client:
    and only listed test users can sign in. You do not need Google's verification for your own
    use; the sign-in page shows an "unverified app" warning that you can continue past.
 3. Create credentials > OAuth client ID > application type **Desktop app**.
-4. In the app: Settings > Hugging Face and Drive Cache > "Your own Google OAuth client", enter
-   the client ID and client secret, and **Save**.
-5. If a Drive login is already saved, click "Remove permanent authorization", then "Connect
-   Drive". The card tells you when the saved login belongs to another client than the one
-   configured. A saved login keeps working with the client it was made with for as long as that
-   client exists.
+4. Open **Settings → Model access → Google Drive** and expand **Advanced OAuth settings**. Enter the client ID and client secret, then select **Save**.
+5. If replacing an existing login, select **Remove permanent authorization** in the same section.
+   Then select **Connect Permanent Drive** on the dashboard. The **Google Drive** step handles
+   the model cache and browser authorization.
 
 Leaving both fields empty keeps the default (shared client). The same values can be set as
 `drive_client_id` and `drive_client_secret` in the config file.
@@ -231,7 +233,7 @@ the rescue notification says so instead of announcing a stop.
 | Exit 3 | Set `COLAB_BLENDER_API_KEY`, or run the app once so `blender_api_key` exists. |
 | Exit 6 right after `start` | Boot is still running (first boot downloads Blender); wait and check `status`. |
 | "Blender GPU mismatch" (exit 6) | A session with another GPU is still running and was left untouched. Keep it (`start` without `--gpu`), or switch: `stop` (takes a rescue copy of unsaved work), `start --gpu X`, `restore latest`. The CLI prints these steps. |
-| "Google Drive is not mounted" (exit 7) | In the app: Settings > Hugging Face and Drive Cache > Connect Drive (saved rclone login). Then `stop` and `start`. |
+| "Google Drive is not mounted" (exit 7) | Check the [Drive mount policy](#google-drive) and the saved login in **Advanced OAuth settings** under **Settings → Model access → Google Drive**. Use `push` and `pull` for local files when Drive is unavailable. |
 | Connect Drive fails with `invalid_client`, `deleted_client` or "access blocked" | The OAuth client is wrong or no longer exists. Set up [your own Google OAuth client](#using-your-own-google-oauth-client), then remove the permanent authorization and connect again. |
 | Exit 8 | VM was lost or replaced: `start`, then `restore latest`. |
 

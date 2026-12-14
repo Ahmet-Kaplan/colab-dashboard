@@ -744,17 +744,32 @@ def test_t1_r3_03_drive_cache_toggle_persistence_in_ui_settings(
 
     # Open Settings view
     _click_settings_nav(ui.page)
-    # Enable Google Drive cache switch
-    drive_card = ui.page.locator("div.card").filter(has_text="Google Drive")
-    drive_card.locator("button.switch").click()
+    ui.page.locator("#settings-tab-access").click()
+    drive_card = ui.page.locator("#settings-drive-card")
+    tabs = drive_card.get_by_role("tab")
+    assert tabs.count() == 3
+    assert tabs.first.get_attribute("aria-selected") == "true"
+    drive_card.get_by_role("switch").click()
 
-    path_input = drive_card.locator("input.input").last
+    path_input = drive_card.get_by_label("Drive cache path")
     assert path_input.is_enabled()
     path_input.fill("/content/drive/MyDrive/custom-cache")
 
-    # Click Save button
-    save_btn = ui.page.locator("button.btn-primary").filter(has_text=re.compile(r"Save|Kaydet", re.I))
-    (save_btn.first if save_btn.count() >= 1 else ui.page.locator("button.btn-primary").first).click()
+    drive_card.get_by_role("button", name="Advanced OAuth settings").click()
+    drive_card.get_by_label("Client ID", exact=True).fill("synthetic-client")
+    drive_card.locator("#drive-client-secret").fill("synthetic-secret")
+    drive_card.get_by_role("button", name="Next", exact=True).click()
+    token = drive_card.get_by_label("Hugging Face Token")
+    assert token.get_attribute("type") == "password"
+    token.fill("synthetic-test-token")
+    drive_card.get_by_role("button", name="Review settings").click()
+    assert "synthetic-test-token" not in drive_card.inner_text()
+    assert "synthetic-secret" not in drive_card.inner_text()
+    drive_card.get_by_role("button", name="Edit Google Drive").click()
+    assert path_input.input_value() == "/content/drive/MyDrive/custom-cache"
+    assert not any(c["cmd"] == "update_config" for c in ui.ipc_calls)
+    tabs.last.click()
+    drive_card.get_by_role("button", name="Save settings").click()
     time.sleep(0.2)
 
     save_calls = [c for c in ui.ipc_calls if c["cmd"] == "update_config"]
@@ -762,6 +777,8 @@ def test_t1_r3_03_drive_cache_toggle_persistence_in_ui_settings(
     saved_cfg = save_calls[-1]["args"]["patch"]
     assert saved_cfg["use_drive_cache"] is True
     assert saved_cfg["drive_cache_path"] == "/content/drive/MyDrive/custom-cache"
+    assert saved_cfg["hf_token"] == "synthetic-test-token"
+    assert saved_cfg["drive_client_id"] == "synthetic-client"
     assert ui.state["config"]["drive_cache_path"] == "/content/drive/MyDrive/custom-cache"
 
 
@@ -808,16 +825,15 @@ def test_t1_r3_05_ui_settings_drive_status_badge_and_auth_action(
     ui = start_ui(initial_state=state, invoke_handler=_handler)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-access").click()
 
-    drive_card = ui.page.locator("div.card").filter(has_text="Google Drive")
-    drive_card.get_by_text("https://accounts.google.com/o/oauth2/auth?mock=drive").wait_for(timeout=2000)
-
-    confirm_btn = drive_card.locator("button").filter(has_text=re.compile(r"confirm|connect|auth|bagla|onayla", re.I))
-    assert confirm_btn.count() >= 1
-    confirm_btn.first.click()
-    time.sleep(0.2)
-
-    assert any(c["cmd"] in ("confirm_drive_auth", "connect_drive") for c in ui.ipc_calls)
+    drive_card = ui.page.locator("#settings-drive-card")
+    auth = drive_card.get_by_test_id("drive-auth-box")
+    assert auth.get_by_role("link").get_attribute("href") == state["drive_auth_url"]
+    assert state["drive_auth_url"] not in auth.inner_text()
+    auth.get_by_role("button", name=re.compile(r"confirm|onayla", re.I)).click()
+    auth.wait_for(state="hidden")
+    assert any(c["cmd"] == "confirm_drive_auth" for c in ui.ipc_calls)
 
 
 # ===========================================================================
@@ -856,6 +872,7 @@ def test_t1_r4_01_oauth2_add_account_flow(
     ui = start_ui(initial_state=st)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-accounts").click()
     add_btn = ui.page.locator("button").filter(has_text=re.compile(r"add account|hesap ekle", re.I))
     assert add_btn.count() >= 1, "SettingsPage missing Add Account control (M4)"
 
@@ -888,6 +905,7 @@ def test_t1_r4_02_import_existing_cli_keyring_account(
     ui = start_ui(initial_state=st)
     assert ui.page is not None
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-accounts").click()
     import_btn = ui.page.locator("button").filter(has_text=re.compile(r"import|cli|ice aktar", re.I))
     assert import_btn.count() >= 1, "SettingsPage missing Import CLI Account control (M4)"
 
@@ -1143,6 +1161,7 @@ def test_t1_r4_06_ui_topbar_switcher_and_settings_accounts_management(
     assert any(c["cmd"] == "switch_account" for c in ui.ipc_calls)
 
     _click_settings_nav(ui.page)
+    ui.page.locator("#settings-tab-accounts").click()
     ui.page.get_by_text("accb@example.com").wait_for(timeout=2000)
     refresh_btn = ui.page.locator("button").filter(has_text=re.compile(r"refresh cu|t[uü]m[uü]n[uü] yenile|refresh all", re.I))
     assert refresh_btn.count() >= 1

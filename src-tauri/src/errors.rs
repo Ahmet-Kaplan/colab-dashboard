@@ -102,6 +102,16 @@ pub enum ErrorCode {
     CliShimInstallFailed,
     /// The worker's access token could not be delivered to the Colab VM.
     WorkerTokenDeliveryFailed,
+    /// A gated Hugging Face model was started without a configured Hugging Face token.
+    HfTokenRequired,
+    /// Hugging Face rejected the configured token (invalid, expired, or missing read scope).
+    HfTokenInvalid,
+    /// The Hugging Face account does not have access to the gated model (license not accepted).
+    HfAccessDenied,
+    /// The Hugging Face model repository was not found (or is private without access).
+    HfRepoNotFound,
+    /// Checking Hugging Face access failed due to a transient network, timeout, or server error.
+    HfPreflightFailed,
     /// No specific code applies; the UI shows the (sanitized) message.
     Unknown,
 }
@@ -150,6 +160,11 @@ impl ErrorCode {
             Self::SkillLocallyModified => "SKILL_LOCALLY_MODIFIED",
             Self::CliShimInstallFailed => "CLI_SHIM_INSTALL_FAILED",
             Self::WorkerTokenDeliveryFailed => "WORKER_TOKEN_DELIVERY_FAILED",
+            Self::HfTokenRequired => "HF_TOKEN_REQUIRED",
+            Self::HfTokenInvalid => "HF_TOKEN_INVALID",
+            Self::HfAccessDenied => "HF_ACCESS_DENIED",
+            Self::HfRepoNotFound => "HF_REPO_NOT_FOUND",
+            Self::HfPreflightFailed => "HF_PREFLIGHT_FAILED",
             Self::Unknown => "UNKNOWN",
         }
     }
@@ -208,10 +223,18 @@ impl ErrorCode {
                 WORKER_TOKEN_DELIVERY_FAILED_PREFIX,
                 Self::WorkerTokenDeliveryFailed,
             ),
+            (HF_TOKEN_REQUIRED_PREFIX, Self::HfTokenRequired),
+            (HF_TOKEN_INVALID_PREFIX, Self::HfTokenInvalid),
+            (HF_ACCESS_DENIED_PREFIX, Self::HfAccessDenied),
+            (HF_REPO_NOT_FOUND_PREFIX, Self::HfRepoNotFound),
+            (HF_PREFLIGHT_FAILED_PREFIX, Self::HfPreflightFailed),
         ] {
             if starts(prefix) {
                 return code;
             }
+        }
+        if let Some(hf_code) = classify_raw_hf_error(&lower) {
+            return hf_code;
         }
         if starts(OAUTH_CONFIG_MISSING_PREFIX) {
             return Self::OauthConfigMissing;
@@ -425,6 +448,64 @@ pub(crate) const SKILL_LOCALLY_MODIFIED_PREFIX: &str = "Skill was modified local
 pub(crate) const CLI_SHIM_INSTALL_FAILED_PREFIX: &str = "CLI shortcut install failed";
 /// Prefix of the error returned when the worker token could not be uploaded to the VM.
 pub(crate) const WORKER_TOKEN_DELIVERY_FAILED_PREFIX: &str = "Worker token delivery failed";
+/// Prefix of the error returned when a gated Hugging Face model has no configured token.
+pub(crate) const HF_TOKEN_REQUIRED_PREFIX: &str = "Hugging Face token required";
+/// Prefix of the error returned when Hugging Face rejects the configured token.
+pub(crate) const HF_TOKEN_INVALID_PREFIX: &str = "Hugging Face token is invalid";
+/// Prefix of the error returned when the Hugging Face account lacks gated repo access.
+pub(crate) const HF_ACCESS_DENIED_PREFIX: &str = "Hugging Face access denied";
+/// Prefix of the error returned when the Hugging Face model repository cannot be found.
+pub(crate) const HF_REPO_NOT_FOUND_PREFIX: &str = "Hugging Face model repository not found";
+/// Prefix of the error returned when Hugging Face preflight hits a transient failure.
+pub(crate) const HF_PREFLIGHT_FAILED_PREFIX: &str = "Hugging Face access check failed";
+
+/// Classifies raw Hugging Face Hub errors (for example from a remote worker traceback) so a
+/// Hugging Face 401 is never misclassified as Google Colab `AUTH_REQUIRED`.
+fn classify_raw_hf_error(lower: &str) -> Option<ErrorCode> {
+    let mentions_hf = lower.contains("huggingface.co")
+        || lower.contains("gated repo")
+        || lower.contains("gatedrepo")
+        || lower.contains("repositorynotfound")
+        || lower.contains("hf_hub");
+    if !mentions_hf {
+        return None;
+    }
+    if lower.contains("invalid username or password")
+        || lower.contains("invalid credentials")
+        || lower.contains("invalid user token")
+    {
+        return Some(ErrorCode::HfTokenInvalid);
+    }
+    if lower.contains("not in the authorized list")
+        || (lower.contains("gated") && contains_word(lower, "403"))
+        || (lower.contains("restricted") && contains_word(lower, "403"))
+    {
+        return Some(ErrorCode::HfAccessDenied);
+    }
+    if lower.contains("gated repo")
+        || lower.contains("gatedrepo")
+        || lower.contains("cannot access gated")
+        || (lower.contains("access to model") && lower.contains("restricted"))
+    {
+        if lower.contains("please log in") || lower.contains("must be authenticated") {
+            return Some(ErrorCode::HfTokenRequired);
+        }
+        return Some(ErrorCode::HfAccessDenied);
+    }
+    if lower.contains("repository not found")
+        || lower.contains("repositorynotfound")
+        || contains_word(lower, "404")
+    {
+        return Some(ErrorCode::HfRepoNotFound);
+    }
+    if contains_word(lower, "401") {
+        return Some(ErrorCode::HfTokenInvalid);
+    }
+    if contains_word(lower, "403") {
+        return Some(ErrorCode::HfAccessDenied);
+    }
+    None
+}
 
 /// Default reason stored on an MCP call the user rejected without typing one.
 pub(crate) const MCP_REJECTED_BY_USER: &str = "Rejected by user";
@@ -539,6 +620,11 @@ mod tests {
             ErrorCode::SkillLocallyModified,
             ErrorCode::CliShimInstallFailed,
             ErrorCode::WorkerTokenDeliveryFailed,
+            ErrorCode::HfTokenRequired,
+            ErrorCode::HfTokenInvalid,
+            ErrorCode::HfAccessDenied,
+            ErrorCode::HfRepoNotFound,
+            ErrorCode::HfPreflightFailed,
             ErrorCode::Unknown,
         ];
         for c in all {
@@ -945,6 +1031,35 @@ mod tests {
             // The MCP `colab://status` resource and diagnostics keep their previous shape.
             let raw = serde_json::to_value(state.dashboard_snapshot().await).unwrap();
             assert!(raw["services"]["qwen_vl"].get("error_code").is_none());
+        }
+
+        #[test]
+        fn raw_hf_401_is_never_misclassified_as_google_auth_required() {
+            let observed = "Remote worker `qwen_vl` failed: 401 Client Error: Unauthorized for url: https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate/resolve/revision/BILGE_ADDITIONAL_TERMS.txt. Cannot access gated repo. Access to model BILGEM-AI/Bilge-gemma3-27b-translate is restricted. You must have access to it and be authenticated to access it. Please log in.";
+            assert_eq!(ErrorCode::classify(observed), ErrorCode::HfTokenRequired);
+            assert_ne!(ErrorCode::classify(observed), ErrorCode::AuthRequired);
+
+            assert_eq!(
+                ErrorCode::classify("401 Client Error: Invalid username or password for url: https://huggingface.co/api/whoami-v2"),
+                ErrorCode::HfTokenInvalid
+            );
+            assert_eq!(
+                ErrorCode::classify("403 Client Error: Access to model BILGEM-AI/Bilge-9B-base is restricted and you are not in the authorized list. https://huggingface.co/BILGEM-AI/Bilge-9B-base"),
+                ErrorCode::HfAccessDenied
+            );
+            assert_eq!(
+                ErrorCode::classify("404 Client Error: Repository Not Found for url: https://huggingface.co/org/missing"),
+                ErrorCode::HfRepoNotFound
+            );
+            assert_eq!(
+                ErrorCode::classify("Hugging Face access check failed for `BILGEM-AI/Bilge-9B-base`: timed out"),
+                ErrorCode::HfPreflightFailed
+            );
+            // Google Colab 401 still maps to AuthRequired.
+            assert_eq!(
+                ErrorCode::classify("Google Colab authentication expired (HTTP 401). Reconnect your account in Settings."),
+                ErrorCode::AuthRequired
+            );
         }
     }
 }

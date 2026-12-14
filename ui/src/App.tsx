@@ -9,9 +9,11 @@ import {
   type TourSectionId,
   type UpdateCheckResult,
 } from './types/api';
-import { parseEligibleGpus } from './lib/gpu';
+import { modelSelectionPatch, parseEligibleGpus } from './lib/gpu';
+import { useMachinesList } from './app/useMachinesList';
 import { formatUserError } from './i18n/errorMessages';
 import {
+  approveFallbackGpu,
   completeTourSection,
   dismissOnboarding,
   getCachedUpdateStatus,
@@ -23,6 +25,7 @@ import { QuickLaunchBar } from './components/QuickLaunchBar';
 import { DriveAuthBanner } from './components/DriveAuthBanner';
 import { OnboardingSetupCard } from './components/OnboardingSetupCard';
 import { ServiceCard } from './components/ServiceCard';
+import type { SettingsRequest } from './components/SettingsPage';
 import { ActiveVmsPanel } from './components/ActiveVmsPanel';
 import type { LogFilter } from './components/ConsolePanel';
 import { SnippetsDrawer } from './components/SnippetsDrawer';
@@ -71,6 +74,17 @@ export { TOAST_DURATION_MS } from './app/useToast';
 
 export const App: React.FC = () => {
   const [view, setView] = useState<ViewId>('dashboard');
+  const viewRef = useRef<ViewId>(view);
+  viewRef.current = view;
+  const [settingsRequest, setSettingsRequest] = useState<SettingsRequest | null>(null);
+  const openSettings = (section: SettingsRequest['section'], focusToken = false) => {
+    setSettingsRequest({ section, focusToken });
+    setView('settings');
+  };
+  const navigate = (next: ViewId) => {
+    if (next === 'settings') setSettingsRequest(null);
+    setView(next);
+  };
   const { toast, showToast, dismissToast } = useToast();
   const toastRegionRef = useRef<HTMLDivElement>(null);
   useToastAvoidance(toastRegionRef, toast);
@@ -95,11 +109,13 @@ export const App: React.FC = () => {
   const { feeds, syncLogs, syncMcp, clearLogs: handleClearLogs } = useLiveFeeds();
   const {
     busyService,
+    stoppingService,
     handleServiceConfigPatch,
     handleStartService,
+    handleStartServiceOnMachine,
     handleStopService,
     handleStopSelectedVms,
-  } = useServiceActions(dashboard, showToast, syncLogs);
+  } = useServiceActions(dashboard, showToast, syncLogs, () => viewRef.current === 'dashboard');
   const {
     handleRefreshUsage,
     handleSwitchAccount,
@@ -171,7 +187,7 @@ export const App: React.FC = () => {
         tab === 'logs' ||
         tab === 'settings'
       ) {
-        setView(tab);
+        navigate(tab);
       }
     },
     onServiceStateChanged: (runtime) => {
@@ -250,6 +266,8 @@ export const App: React.FC = () => {
   const completedToursKey = (state?.config.completed_tour_sections ?? []).join(',');
   const tourOpen = activeTour != null;
   useEffect(() => {
+    // A direct shortcut needs its own panel, while the settings tour starts on General.
+    if (view === 'settings' && settingsRequest) return;
     const completed = completedToursKey ? completedToursKey.split(',') : [];
     const decide = () =>
       shouldAutoStartTour({
@@ -267,7 +285,7 @@ export const App: React.FC = () => {
       setActiveTour(view as TourSectionId);
     }, 280);
     return () => clearTimeout(timer);
-  }, [view, stateLoaded, completedToursKey, setupGateActive, tourOpen, shaSyncedRef]);
+  }, [view, stateLoaded, completedToursKey, setupGateActive, tourOpen, shaSyncedRef, settingsRequest]);
 
   const completedSections = state?.config.completed_tour_sections ?? [];
 
@@ -284,6 +302,30 @@ export const App: React.FC = () => {
     }
     return map;
   }, [state]);
+
+  // A model picked in a playground becomes the service's selected model, so it is still
+  // selected after a restart. While the VM is up only the id is saved: its GPU is fixed.
+  const rememberModel = (sid: ServiceId, modelId: string) => {
+    if (!state) return;
+    const cfg = state.config.services[sid];
+    if (!cfg || cfg.selected_model_id === modelId) return;
+    const model = state.catalog.find((m) => m.id === modelId && m.service === sid);
+    if (!model) return;
+    const status = state.services[sid]?.status;
+    const vmUp = status === 'running' || status === 'starting' || status === 'stopping';
+    void handleServiceConfigPatch(
+      sid,
+      vmUp
+        ? { selected_model_id: modelId }
+        : modelSelectionPatch(cfg, model, parseEligibleGpus(state.usage.raw_output))
+    );
+  };
+
+  // Running machines a card can deploy to; re-read whenever a service changes state.
+  const serviceStatusKey = state
+    ? SERVICE_IDS.map((sid) => state.services[sid]?.status ?? '').join('|')
+    : '';
+  const machines = useMachinesList(stateLoaded && view === 'dashboard', serviceStatusKey);
 
   const activeVmCount = useMemo(() => {
     if (!state) return 0;
@@ -361,7 +403,8 @@ export const App: React.FC = () => {
   };
 
   const handleStartTourSection = (section: TourSectionId) => {
-    setView(section);
+    if (section === 'settings') openSettings('general');
+    else setView(section);
     setTimeout(() => {
       setActiveTour(section);
     }, 120);
@@ -471,7 +514,7 @@ export const App: React.FC = () => {
         activeAssignments={state.usage.active_assignments}
         mcpRecords={feeds.mcpRecords}
         t={t}
-        onNavigate={setView}
+        onNavigate={navigate}
         onOpenSnippets={() => setSnippetsOpen(true)}
       />
 
@@ -493,10 +536,10 @@ export const App: React.FC = () => {
           onRefreshUsage={handleRefreshUsage}
           onSwitchAccount={handleSwitchAccount}
           onSwitchAccountWithStop={handleSwitchAccountWithStop}
-          onAddAccountShortcut={() => setView('settings')}
+          onAddAccountShortcut={() => openSettings('accounts')}
           onRefreshAllAccountsUsage={handleRefreshAllAccountsUsage}
-          onOpenAccountSettings={() => setView('settings')}
-          onOpenUpdateSettings={() => setView('settings')}
+          onOpenAccountSettings={() => openSettings('accounts')}
+          onOpenUpdateSettings={() => openSettings('updates')}
           onOpenSnippets={() => setSnippetsOpen(true)}
           onStartTourSection={handleStartTourSection}
           onResetAllTours={handleResetAllTours}
@@ -537,7 +580,7 @@ export const App: React.FC = () => {
                   checking={setupChecking}
                   t={t}
                   onRecheckSetup={syncSetup}
-                  onOpenAccountsSettings={() => setView('settings')}
+                  onOpenAccountsSettings={() => openSettings('accounts')}
                   onEnableDriveCache={handleEnableDriveFromOnboarding}
                   onSkip={handleDismissOnboarding}
                   onStartTour={
@@ -576,15 +619,21 @@ export const App: React.FC = () => {
                     models={modelsByService[sid]}
                     eligibleGpus={parseEligibleGpus(state.usage.raw_output)}
                     occupiedGpus={occupiedGpus}
+                    machines={machines}
                     t={t}
                     busy={busyService[sid]}
+                    stopping={stoppingService[sid]}
                     useDriveCache={state.config.use_drive_cache}
                     driveStatus={driveState.drive_status}
                     driveAuthUrl={driveState.drive_auth_url}
                     onConfirmDriveAuth={handleConfirmDriveAuth}
                     onConfigChange={(patch) => handleServiceConfigPatch(sid, patch)}
                     onStart={() => handleStartService(sid)}
+                    onStartOnMachine={(machineId) => handleStartServiceOnMachine(sid, machineId)}
+                    onApproveFallbackOnce={(gpu) => approveFallbackGpu(sid, gpu)}
                     onStop={() => handleStopService(sid)}
+                    onOpenHfSettings={() => openSettings('access', true)}
+                    onOpenAccountSettings={() => openSettings('accounts')}
                     onOpenPlayground={() => {
                       const target = viewForService(sid);
                       if (target) setView(target);
@@ -624,6 +673,7 @@ export const App: React.FC = () => {
                 }
                 t={t}
                 onStartService={() => void handleStartService('qwen_vl')}
+                onSelectModel={(id) => rememberModel('qwen_vl', id)}
               />
             )}
 
@@ -643,6 +693,7 @@ export const App: React.FC = () => {
                 }
                 t={t}
                 onStartService={() => void handleStartService('flux')}
+                onSelectModel={(id) => rememberModel('flux', id)}
               />
             )}
 
@@ -662,6 +713,7 @@ export const App: React.FC = () => {
                 }
                 t={t}
                 onStartService={() => void handleStartService('tts_tr')}
+                onSelectModel={(id) => rememberModel('tts_tr', id)}
               />
             )}
 
@@ -732,6 +784,7 @@ export const App: React.FC = () => {
                 onRefreshAllAccountsUsage={handleRefreshAllAccountsUsage}
                 updateInfo={updateInfo}
                 onUpdateInfoChange={setUpdateInfo}
+                request={settingsRequest}
               />
             )}
           </Suspense>
