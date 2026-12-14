@@ -4,10 +4,75 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
-## Unreleased
+## v0.4.0 (2026-12-14)
 
 ### English
 
+- **Gated Hugging Face models are checked before renting a GPU.** Starting a gated model (such as
+  BİLGE) without a Hugging Face token now fails locally before allocating or adopting any Colab VM,
+  and when a token is configured a bounded, redirect-free preflight verifies token validity and
+  repository license access. Invalid tokens, missing license acceptance, missing repos, and
+  transient Hugging Face errors are reported distinctly and are no longer misclassified as expired
+  Google Colab logins. Service cards show concise Turkish/English guidance with direct links to
+  **Settings → Model access → Hugging Face** and the canonical Hugging Face model page instead of
+  raw tracebacks or irrelevant GPU switch hints, and saving a token or switching models clears
+  stale recoverable error states automatically.
+
+- **Settings** now groups controls into six tabs. The **Model access** wizard guides you through Google Drive and Hugging Face setup, then lets you review your choices without exposing secrets. Advanced OAuth options are under Google Drive. Edits stay in one draft across tabs and steps.
+
+- **Starts no longer lose their machine to the Drive mount.** Since 2026-12-12 Colab removes a
+  runtime within seconds after rclone connects to Google Drive from it, so every start with a
+  permanent Drive login failed ("session not found", or a 300 s `/health` timeout). Reproduced
+  with the plain `colab` CLI on a T4; the app's logs show the same on A100 and G4. The permanent
+  login stays local by default. Manual model starts use `colab drivemount` with browser consent
+  when caching is enabled. Unattended starts skip consent and continue without the cache.
+  `drive_rclone_on_vm: true` in `config.json` tries the old way again.
+- **A machine that disappears during startup is requested again.** When Colab no longer lists the
+  VM a start obtained, the start goes back to requesting a machine (twice at most) instead of
+  failing. Not for a machine you picked yourself, and not for Blender.
+- **Defaults are official models.** New installs start on Qwen3.8 27B (official) and Krea 2 Turbo
+  (standard) instead of the abliterated / refusal-reduction variants, which stay in the list as
+  an opt-in. A model you already selected is kept as it is.
+- **No more silent GPU switch.** With no fallback GPU selected, a start used to walk on to other
+  accelerators by itself (A100 → H100 → G4), which could land on a far more expensive machine.
+  It now waits for the GPU you chose. While it waits, the card asks whether another GPU may be
+  tried as well; a GPU you approve (or tick under "Fallback GPUs") is used from the next round,
+  without restarting. The fast L4/T4 fallback model follows the same rule.
+- **Deploy to a running machine.** Under "Where to run", pick an idle machine with enough VRAM
+  to skip the wait for a new VM. This works for machines requested without a model, `colab` CLI
+  sessions and browser runtimes. Stopping the service also stops the machine.
+- **Request a machine without a model.** Machines → "Request a machine without a model" runs
+  the same capacity search for a GPU (plus the fallbacks you tick) with no model attached. An
+  idle machine still uses compute units. Keep the dashboard running so it can release the machine
+  after 30 minutes if you haven't deployed a service. Switching accounts cancels a pending request.
+- **Launching from source.** If you open `run.sh` twice, the second launch waits for the first
+  build to finish. Desktop launches show notifications for rebuilds and failures when
+  `notify-send` is available.
+- **Model picked in a playground is remembered.** Choosing a model in the chat, image or TTS
+  playground now saves it as the service's model, so it is still selected after a restart (the
+  service card selection was already saved).
+- **Fewer boxes inside boxes.** The active VM panel, the boot progress, the High-RAM switch, the
+  VM resources and the footer of a service card no longer draw their own frame inside the card; the onboarding steps are plain rows.
+- **One "Where to run" field on the service card.** The GPU and Machine selects are merged:
+  machines that are already up and fit the model come first ("starts right away"), then the GPU
+  types for a new machine; a GPU too small for the model is listed but cannot be picked.
+  Fallback GPUs and High-RAM moved into a folded "New machine options" row and are hidden when
+  a running machine is picked.
+- **A fallback GPU can be approved for one start only.** The "also try H100" prompt no longer
+  saves the GPU unless "Use for future starts too" is ticked. Blender always saves it, because
+  its VM is reattached only on the configured GPU or a saved fallback.
+- **The GPU is remembered per model.** A GPU (and High-RAM) picked by hand is stored for the
+  selected model and comes back when that model is selected again, as long as it still fits
+  and is offered to the account.
+- **A reclaimed VM is no longer replaced by a CPU-only one.** When a VM's session disappeared
+  from Colab's list during a start, reconnecting the SSH tunnel made `colab ssh` create a new runtime without a GPU under
+  the same name: the start timed out after 300 seconds and that machine stayed up, billing. The
+  tunnel is now opened only while the session is still assigned; otherwise the start stops with
+  a clear error.
+- **A start that times out says why.** While waiting for the worker, a failed read of its log
+  on the VM was ignored, so "Timed out after 300s waiting for … /health" gave no clue. The
+  failure is now logged and added to the error. A worker that is still writing its log (a slow
+  dependency install) is no longer cut off at 300 seconds.
 - **Official (censored) models.** The chat catalog now also lists the vendors' original releases
   next to the abliterated ones: Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct, Qwen3.6 35B-A3B,
   Gemma 4 12B IT and Gemma 4 E4B IT. Image generation gains Krea 2 Turbo without the
@@ -46,6 +111,70 @@ Turkish (Türkçe). Older releases are described on the
 
 ### Türkçe
 
+- **Kısıtlı erişimli Hugging Face modelleri GPU kiralamadan önce doğrulanır.** Kısıtlı erişimli bir
+  model (ör. BİLGE) Hugging Face erişim anahtarı olmadan başlatıldığında artık herhangi bir Colab VM
+  atanmadan veya mevcut makine sahiplenilmeden yerelde reddedilir; token giriliyse yönlendirme
+  izlemeyen sınırlı bir ön kontrol token geçerliliğini ve lisans erişimini doğrular. Geçersiz
+  token, onaylanmamış lisans, bulunamayan depo ve geçici Hugging Face hataları ayrı ayrı bildirilir
+  ve artık Google Colab oturum süresi doldu hatasıyla karıştırılmaz. Servis kartları ham hata
+  dökümü veya alakasız GPU değiştirme önerisi yerine doğrudan **Ayarlar → Model erişimi →
+  Hugging Face** adımına ve modelin Hugging Face sayfasına giden eylemler sunar; token
+  kaydedildiğinde veya model değiştirildiğinde eski hata durumu kendiliğinden temizlenir.
+
+- **Ayarlar** artık altı sekmeden oluşuyor. **Model erişimi** sihirbazıyla Google Drive ve Hugging Face ayarlarını yapabilir, ardından gizli bilgiler gösterilmeden seçimlerinizi gözden geçirebilirsiniz. Gelişmiş OAuth seçenekleri Google Drive adımında yer alıyor. Sekmeler ve adımlar arasında geçiş yaptığınızda değişiklikleriniz aynı taslakta korunuyor.
+
+- **Başlatmalar artık Drive bağlama adımında makinesini kaybetmiyor.** 2026-12-12'den beri Colab,
+  üzerinde rclone Google Drive'a bağlanan makineyi saniyeler içinde geri alıyor; bu yüzden kalıcı
+  Drive girişi olan her başlatma başarısız oluyordu ("session not found" ya da 300 sn `/health`
+  zaman aşımı). Düz `colab` CLI ile T4'te yeniden üretildi; uygulama logları A100 ve G4'te
+  aynısını gösteriyor. Kalıcı giriş varsayılan olarak bilgisayarda kalır. Önbellek açıksa elle
+  başlatılan modeller `colab drivemount` ile tarayıcı onayı ister. Otomatik başlatmalar onay
+  beklemeden önbelleksiz devam eder.
+  `config.json` içinde `drive_rclone_on_vm: true` eski yolu yeniden dener.
+- **Başlatma sırasında kaybolan makine yeniden istenir.** Başlatmanın aldığı makine Colab
+  listesinden düşerse başlatma hata vermek yerine makine istemeye geri döner (en fazla iki kez).
+  Elle seçtiğiniz makine ve Blender için geçerli değildir.
+- **Varsayılanlar resmî modeller.** Yeni kurulumlar abliterated / ret-azaltma sürümleri yerine
+  Qwen3.8 27B (resmî) ve Krea 2 Turbo (standart) ile başlar; sansürsüz sürümler listede isteğe
+  bağlı olarak durur. Daha önce seçtiğiniz model olduğu gibi kalır.
+- **Sessiz GPU değişimi yok.** Yedek GPU seçilmemişken başlatma kendiliğinden başka
+  hızlandırıcılara geçiyordu (A100 → H100 → G4) ve çok daha pahalı bir makineye düşebiliyordu.
+  Artık seçtiğiniz GPU'yu bekler. Beklerken kart, başka bir GPU'nun da denenip denenmeyeceğini
+  sorar; onayladığınız (ya da "Yedek GPU'lar"da işaretlediğiniz) GPU yeniden başlatmadan, bir
+  sonraki turdan itibaren kullanılır. Hızlı L4/T4 yedek modeli de aynı kurala uyar.
+- **Zaten açık olan makineye kurulum.** Yeni makine beklemeden başlamak için "Nerede çalışsın"
+  alanından yeterli VRAM'i olan boşta bir makine seçin. Modelsiz istenen, `colab` CLI ile ya da
+  tarayıcıda açılan makineleri kullanabilirsiniz. Servisi durdurmak makineyi de kapatır.
+- **Modelsiz makine isteme.** Makineler → "Modelsiz makine iste", aynı kapasite aramasını model
+  seçmeden bir GPU (ve işaretlediğiniz yedekler) için yürütür. Boştaki makine de CU harcar.
+  Servis kurmadığınız makinenin 30 dakika sonra kapatılabilmesi için uygulamayı açık tutun.
+  Hesap değiştirdiğinizde bekleyen makine isteği iptal edilir.
+- **Kaynak koddan başlatma.** `run.sh` dosyasını iki kez çalıştırırsanız ikinci başlatma ilk
+  derlemenin bitmesini bekler. Masaüstünden başlattığınızda `notify-send` varsa yeniden derleme
+  ve derleme hataları için bildirim alırsınız.
+- **Playground'da seçilen model hatırlanır.** Sohbet, görsel ve TTS ekranlarında seçilen model
+  artık servisin modeli olarak kaydedilir; uygulama yeniden açıldığında seçili gelir (servis
+  kartındaki seçim zaten kaydediliyordu).
+- **İç içe kutular azaldı.** Aktif VM paneli, açılış ilerlemesi, Yüksek RAM anahtarı, VM
+  kaynakları ve servis kartının alt satırı artık kartın içinde ayrı bir çerçeve çizmiyor; kurulum adımları düz satırlar.
+- **Servis kartında tek "Nerede çalışsın" alanı.** GPU ve Makine seçimleri birleşti: modele
+  yeten açık makineler en üstte ("hemen başlar"), altında yeni makine için GPU türleri; modele
+  yetmeyen GPU listede görünür ama seçilemez. Yedek GPU'lar ve Yüksek RAM, katlanmış "Yeni
+  makine seçenekleri" satırına taşındı ve açık bir makine seçildiğinde gizlenir.
+- **Yedek GPU yalnızca tek başlatma için onaylanabilir.** "H100 de dene" istemi, "Sonraki
+  başlatmalarda da kullan" işaretlenmedikçe GPU'yu artık kaydetmez. Blender'da her zaman
+  kaydedilir, çünkü VM'sine yalnızca ayarlı GPU'da veya kayıtlı bir yedekte yeniden bağlanılır.
+- **GPU model başına hatırlanır.** Elle seçilen GPU (ve Yüksek RAM) seçili model için saklanır
+  ve o model yeniden seçildiğinde geri gelir; modele hâlâ yetiyorsa ve hesaba sunuluyorsa.
+- **Geri alınan VM'nin yerine sessizce CPU'lu makine açılmaz.** Bir VM'nin oturumu
+  başlatma sırasında Colab'in listesinden düştüğünde SSH tüneli yeniden bağlanırken `colab ssh` aynı adla GPU'suz yeni bir
+  makine oluşturuyordu: başlatma 300 saniye sonra zaman aşımına uğruyor, o makine de açık kalıp
+  kredi harcıyordu. Tünel artık oturum hâlâ atanmışsa kurulur; değilse başlatma açık bir hatayla
+  durur.
+- **Zaman aşımına uğrayan başlatma nedenini söyler.** Worker beklenirken VM'deki logunun
+  okunamaması yok sayılıyordu; "Timed out after 300s waiting for … /health" hiçbir ipucu
+  vermiyordu. Hata artık günlüğe yazılır ve mesaja eklenir. Loguna hâlâ yazan bir worker
+  (yavaş bağımlılık kurulumu) 300 saniyede kesilmez.
 - **Resmî (sansürlü) modeller.** Sohbet kataloğu artık sansürsüz sürümlerin yanında üreticilerin
   orijinal sürümlerini de listeliyor: Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct, Qwen3.6
   35B-A3B, Gemma 4 12B IT ve Gemma 4 E4B IT. Görsel üretime ret azaltma LoRA'sı olmayan Krea 2

@@ -1,6 +1,6 @@
 [package]
 name = "colab-dashboard"
-version = "0.3.0"
+version = "0.4.0"
 description = "Open-source desktop orchestrator for GPU AI services on Google Colab with an embedded OpenAI-compatible API server"
 authors = ["Colab Dashboard Contributors"]
 license = "MIT"
