@@ -2628,9 +2628,15 @@ async fn start_service_inner(
                     .push_log(
                         Some(service),
                         LogLevel::Warn,
-                        format!(
-                            "SSH tunnel exited prematurely ({exit_status}: {tail}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
-                        ),
+                        if tail.is_empty() {
+                            format!(
+                                "SSH tunnel exited prematurely ({exit_status}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
+                            )
+                        } else {
+                            format!(
+                                "SSH tunnel exited prematurely ({exit_status}: {tail}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
+                            )
+                        },
                     )
                     .await;
                 tokio::select! {
