@@ -111,7 +111,7 @@ Connection: the CLI uses `--url` or `COLAB_DASHBOARD_URL`; otherwise `http://127
 | `ls [prefix] [--root workspace\|outputs\|drive] [--json]` | List files (default root: workspace). |
 | `batch --blend drive:.. --out drive:.. --frames 1-60,70 [--samples] [--res] [--trust-blend-scripts]` | Render frames straight to Drive. |
 | `job <id> [-o out] [--wait N]`, `cancel <id>` | Follow a job to its end (and save its output), or cancel it. |
-| `flush` | Force and verify the Drive upload. |
+| `flush` | Check pending Drive writes and report the sync state. |
 
 Global options, valid with every command:
 
@@ -156,20 +156,22 @@ the next step to take.
 
 ## Google Drive
 
-`drive:` paths refer to `MyDrive` on the VM. Drive is mounted silently only when the app already
-holds a saved rclone login for Drive (set `services.blender.mount_drive` to `false` to disable
-mounting, `true` to require it). Without that login Blender still works, but `drive:` commands
-return exit 7.
+`drive:` paths refer to `MyDrive` on the VM. Check `drive_mounted` in `status --json`.
+Blender uses [Colab runtime authorization](backend-config.md#google-drive-access).
+The desktop Drive login only covers browsing and cache management.
 
-Since 2026-12-12 this mount is off by default: Colab removes a runtime within seconds after
-rclone connects to Google Drive from it. Until `drive_rclone_on_vm` is set to `true` in
-`config.json` (`docs/backend-config.md`), Blender boots without Drive and `drive:` paths exit 7.
+| `services.blender.mount_drive` | Runtime behavior |
+| --- | --- |
+| `null` (automatic) | With Drive caching enabled, use the native mount flow. With caching off, reuse an existing verified mount if available. |
+| `true` | Attempt the native mount even with caching off. Blender can still start if mounting fails. |
+| `false` | Skip mounting Drive for Blender. |
+
+Without a mount, `drive:` commands return exit 7. Use `push` and `pull` for local files.
 
 - The whole Drive is mounted read-write. A script run with `exec` (root on the VM) can read and
   write any file there. Do not run untrusted code.
-- `save drive:` is not durable until upload is verified. `flush` (also run by `stop`) compares
-  checksums with rclone. When the notebook Drive client is used, sync is reported as
-  `unverified` and the scene stays dirty, so `stop` always takes a rescue copy.
+- After `save drive:`, the notebook client cannot confirm that Google has received the file.
+  A `flush` reporting `unverified` leaves the scene dirty so that `stop` takes a rescue copy.
 - `push` writes into the VM workspace, which is lost when the VM stops. To put a local `.blend`
   on Drive: `push scene.blend`, `open scene.blend` (this replaces the current scene), then
   `save drive:<path>.blend`.
@@ -178,29 +180,8 @@ rclone connects to Google Drive from it. Until `drive_rclone_on_vm` is set to `t
 
 ### Using your own Google OAuth client
 
-By default the saved Drive login is made with rclone's shared Google OAuth client. rclone is
-retiring that client during 2026, and it shares one request quota among all rclone users. To be
-independent of it, give the app your own client:
-
-1. In [Google Cloud Console](https://console.cloud.google.com/) create (or pick) a project and
-   enable the **Google Drive API**.
-2. Configure the OAuth consent screen (user type "External" for a personal account). Publish
-   the app ("In production"): while it is in "Testing", Google expires the login after 7 days,
-   and only listed test users can sign in. You do not need Google's verification for your own
-   use; the sign-in page shows an "unverified app" warning that you can continue past.
-3. Create credentials > OAuth client ID > application type **Desktop app**.
-4. Open **Settings → Model access → Google Drive** and expand **Advanced OAuth settings**. Enter the client ID and client secret, then select **Save**.
-5. If replacing an existing login, select **Remove permanent authorization** in the same section.
-   Then select **Connect Permanent Drive** on the dashboard. The **Google Drive** step handles
-   the model cache and browser authorization.
-
-Leaving both fields empty keeps the default (shared client). The same values can be set as
-`drive_client_id` and `drive_client_secret` in the config file.
-
-The secret is stored in the app's `config.json` and in the saved rclone login (both readable
-only by your user), and, like the Drive token itself, it is copied to the Colab VM that mounts
-your Drive. It is passed to rclone through the environment, not the command line, and it is
-redacted from logs, diagnostics exports and the MCP `colab://status` resource.
+See [desktop Drive OAuth settings](backend-config.md#desktop-drive-oauth-client).
+Changing this client leaves the runtime mount unchanged.
 
 ## Stopping safely and rescue copies
 
@@ -233,8 +214,8 @@ the rescue notification says so instead of announcing a stop.
 | Exit 3 | Set `COLAB_BLENDER_API_KEY`, or run the app once so `blender_api_key` exists. |
 | Exit 6 right after `start` | Boot is still running (first boot downloads Blender); wait and check `status`. |
 | "Blender GPU mismatch" (exit 6) | A session with another GPU is still running and was left untouched. Keep it (`start` without `--gpu`), or switch: `stop` (takes a rescue copy of unsaved work), `start --gpu X`, `restore latest`. The CLI prints these steps. |
-| "Google Drive is not mounted" (exit 7) | Check the [Drive mount policy](#google-drive) and the saved login in **Advanced OAuth settings** under **Settings → Model access → Google Drive**. Use `push` and `pull` for local files when Drive is unavailable. |
-| Connect Drive fails with `invalid_client`, `deleted_client` or "access blocked" | The OAuth client is wrong or no longer exists. Set up [your own Google OAuth client](#using-your-own-google-oauth-client), then remove the permanent authorization and connect again. |
+| "Google Drive is not mounted" (exit 7) | Check the [Drive mount policy](#google-drive) and approve the Colab runtime prompt if requested. Use `push` and `pull` for local files when Drive is unavailable. |
+| Desktop Drive sign-in fails with `invalid_client` or `deleted_client` | Check the [desktop OAuth client](#using-your-own-google-oauth-client), save the corrected settings and reconnect. |
 | Exit 8 | VM was lost or replaced: `start`, then `restore latest`. |
 
 See also: [backend-config.md](backend-config.md) for configuration and error codes, and

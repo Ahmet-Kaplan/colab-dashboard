@@ -219,10 +219,6 @@ class Settings:
         "force_cpu": False,
         "skip_warmup": False,
         "drive_mounted_override": None,
-        "rclone_bin": "rclone",
-        "findmnt_bin": "findmnt",
-        "rclone_conf": "/root/.config/rclone/colabdash.conf",
-        "rclone_remote": "gdrive:",
         # Timings (seconds); overridable in test mode through BLENDER_TEST_TIMINGS.
         "sigint_grace_secs": 15.0,
         "crash_window_secs": 120.0,
@@ -236,7 +232,6 @@ class Settings:
         "daemon_start_timeout_secs": 600.0,
         "warmup_timeout_secs": 0.0,  # 0 = pick from the GPU (300 s, 900 s on A100/H100)
         "scene_timeout_secs": 20.0,
-        "flush_poll_secs": 2.0,
         "disk_min_free_bytes": 2 * GiB,
         "disk_high_water": 0.90,
         "queue_max": 16,
@@ -2051,67 +2046,10 @@ class Runtime:
 
     # ---------------------------------------------------------------- flush (§2.7)
     def _flush_blocking(self, items: Dict[str, Dict[str, Any]], timeout: float) -> Tuple[str, List[str]]:
-        """Returns (state, verified_paths). state: synced | unverified | timeout."""
-        s = self.settings
+        """Returns (state, verified_paths). Native Colab Drive mounts have no remote hash verification."""
+        _ = (items, timeout)
         os.sync()
-        try:
-            proc = subprocess.run([s.findmnt_bin, "-no", "FSTYPE", s.drive_root], capture_output=True, text=True, timeout=2.0, check=False)
-            fstype = proc.stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            fstype = ""
-        if fstype != "fuse.rclone":
-            return "unverified", []
-        local_md5: Dict[str, str] = {}
-        for path in items:
-            h = hashlib.md5()  # noqa: S324 - Drive exposes md5 only
-            try:
-                with open(path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(4 * MiB), b""):
-                        h.update(chunk)
-                local_md5[path] = h.hexdigest()
-            except OSError:
-                local_md5[path] = ""
-        verified: List[str] = [p for p, digest in local_md5.items() if not digest]
-        # One `rclone lsjson` per directory (a 1000-frame batch is one listing, not 1000 calls).
-        groups: Dict[str, List[str]] = {}
-        for path, info in items.items():
-            groups.setdefault(os.path.dirname(info["rel"]), []).append(path)
-        deadline = time.monotonic() + timeout
-        while True:
-            for parent, paths in groups.items():
-                remaining = [p for p in paths if p not in verified]
-                if not remaining:
-                    continue
-                target = items[remaining[0]]["rel"] if len(remaining) == 1 else parent
-                cmd = [s.rclone_bin, "lsjson", "--hash", "--hash-type", "md5", "--config", s.rclone_conf]
-                if len(remaining) > 1:
-                    cmd.append("--files-only")
-                cmd.append(s.rclone_remote + target)
-                try:
-                    proc = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        timeout=max(2.0, min(60.0, deadline - time.monotonic())),
-                        check=False,
-                    )
-                    entries = json.loads(proc.stdout or "[]") if proc.returncode == 0 else []
-                except (OSError, subprocess.SubprocessError, ValueError):
-                    entries = []
-                remote: Dict[str, str] = {}
-                if isinstance(entries, list):
-                    for entry in entries:
-                        if isinstance(entry, dict) and isinstance(entry.get("Path"), str):
-                            remote[os.path.basename(entry["Path"])] = str((entry.get("Hashes") or {}).get("md5") or "").lower()
-                for path in remaining:
-                    name = os.path.basename(items[path]["rel"])
-                    if remote.get(name) and remote[name] == local_md5[path]:
-                        verified.append(path)
-            if len(verified) == len(items):
-                return "synced", verified
-            if time.monotonic() >= deadline:
-                return "timeout", verified
-            time.sleep(min(self.settings.flush_poll_secs, max(0.0, deadline - time.monotonic())))
+        return "unverified", []
 
     async def flush(self, timeout: float) -> Dict[str, Any]:
         async with self.flush_lock:

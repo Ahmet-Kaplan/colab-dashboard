@@ -106,6 +106,8 @@ pub enum ErrorCode {
     HfTokenRequired,
     /// Hugging Face rejected the configured token (invalid, expired, or missing read scope).
     HfTokenInvalid,
+    /// The configured fine-grained Hugging Face token lacks permission to read gated repositories.
+    HfTokenScopeInsufficient,
     /// The Hugging Face account does not have access to the gated model (license not accepted).
     HfAccessDenied,
     /// The Hugging Face model repository was not found (or is private without access).
@@ -162,6 +164,7 @@ impl ErrorCode {
             Self::WorkerTokenDeliveryFailed => "WORKER_TOKEN_DELIVERY_FAILED",
             Self::HfTokenRequired => "HF_TOKEN_REQUIRED",
             Self::HfTokenInvalid => "HF_TOKEN_INVALID",
+            Self::HfTokenScopeInsufficient => "HF_TOKEN_SCOPE_INSUFFICIENT",
             Self::HfAccessDenied => "HF_ACCESS_DENIED",
             Self::HfRepoNotFound => "HF_REPO_NOT_FOUND",
             Self::HfPreflightFailed => "HF_PREFLIGHT_FAILED",
@@ -225,6 +228,7 @@ impl ErrorCode {
             ),
             (HF_TOKEN_REQUIRED_PREFIX, Self::HfTokenRequired),
             (HF_TOKEN_INVALID_PREFIX, Self::HfTokenInvalid),
+            (HF_TOKEN_SCOPE_PREFIX, Self::HfTokenScopeInsufficient),
             (HF_ACCESS_DENIED_PREFIX, Self::HfAccessDenied),
             (HF_REPO_NOT_FOUND_PREFIX, Self::HfRepoNotFound),
             (HF_PREFLIGHT_FAILED_PREFIX, Self::HfPreflightFailed),
@@ -452,6 +456,8 @@ pub(crate) const WORKER_TOKEN_DELIVERY_FAILED_PREFIX: &str = "Worker token deliv
 pub(crate) const HF_TOKEN_REQUIRED_PREFIX: &str = "Hugging Face token required";
 /// Prefix of the error returned when Hugging Face rejects the configured token.
 pub(crate) const HF_TOKEN_INVALID_PREFIX: &str = "Hugging Face token is invalid";
+/// Prefix of the error returned when a fine-grained Hugging Face token lacks gated repo read scope.
+pub(crate) const HF_TOKEN_SCOPE_PREFIX: &str = "Hugging Face token lacks gated repository access";
 /// Prefix of the error returned when the Hugging Face account lacks gated repo access.
 pub(crate) const HF_ACCESS_DENIED_PREFIX: &str = "Hugging Face access denied";
 /// Prefix of the error returned when the Hugging Face model repository cannot be found.
@@ -475,6 +481,15 @@ fn classify_raw_hf_error(lower: &str) -> Option<ErrorCode> {
         || lower.contains("invalid user token")
     {
         return Some(ErrorCode::HfTokenInvalid);
+    }
+    if lower.contains("fine-grained")
+        || lower.contains("finegrained")
+        || lower.contains("public gated repositories")
+        || lower.contains("public gated repos")
+        || (lower.contains("token settings")
+            && (lower.contains("gated") || lower.contains("repository") || lower.contains("permission")))
+    {
+        return Some(ErrorCode::HfTokenScopeInsufficient);
     }
     if lower.contains("not in the authorized list")
         || (lower.contains("gated") && contains_word(lower, "403"))
@@ -622,6 +637,7 @@ mod tests {
             ErrorCode::WorkerTokenDeliveryFailed,
             ErrorCode::HfTokenRequired,
             ErrorCode::HfTokenInvalid,
+            ErrorCode::HfTokenScopeInsufficient,
             ErrorCode::HfAccessDenied,
             ErrorCode::HfRepoNotFound,
             ErrorCode::HfPreflightFailed,
@@ -1046,6 +1062,14 @@ mod tests {
             assert_eq!(
                 ErrorCode::classify("403 Client Error: Access to model BILGEM-AI/Bilge-9B-base is restricted and you are not in the authorized list. https://huggingface.co/BILGEM-AI/Bilge-9B-base"),
                 ErrorCode::HfAccessDenied
+            );
+            assert_eq!(
+                ErrorCode::classify("403 Client Error: Forbidden for url: https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate/resolve/main/config.json. Please enable access to public gated repositories in your fine-grained token settings to view this repository."),
+                ErrorCode::HfTokenScopeInsufficient
+            );
+            assert_eq!(
+                ErrorCode::classify("Hugging Face token lacks gated repository access for `BILGEM-AI/Bilge-gemma3-27b-translate`."),
+                ErrorCode::HfTokenScopeInsufficient
             );
             assert_eq!(
                 ErrorCode::classify("404 Client Error: Repository Not Found for url: https://huggingface.co/org/missing"),

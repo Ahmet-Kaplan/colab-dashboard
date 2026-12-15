@@ -861,13 +861,13 @@ mod tests {
         let ready_tr = format_notification(
             &NotificationEvent::ServiceReady {
                 service: ServiceId::Flux,
-                model_id: "krea-2-turbo-uncensored".to_string(),
+                model_id: "krea-2-turbo-standard".to_string(),
             },
             "tr",
         );
         assert_eq!(ready_tr.title, "Görsel Stüdyosu Hazır");
         assert_eq!(ready_tr.urgency, NotificationUrgency::Normal);
-        assert!(ready_tr.body.contains("krea-2-turbo-uncensored"));
+        assert!(ready_tr.body.contains("krea-2-turbo-standard"));
 
         let fail_en = format_notification(
             &NotificationEvent::ServiceFailed {

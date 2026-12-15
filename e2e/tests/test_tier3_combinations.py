@@ -802,7 +802,7 @@ def test_t3_13_f6_f7_single_port_live_rebind_dual_routers_dual_auth(
     dash = start_dashboard(config_overrides={"api_port": p1, "api_key": api_key, "auto_wake": True})
     assert httpx.get(f"{dash.api_base}/health", timeout=3.0).status_code == 200
     assert httpx.post(f"{dash.openai_base}/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]}, timeout=3.0).status_code in (401, 403)
-    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     assert httpx.post(
         f"{dash.anthropic_base}/v1/messages",
         json={"model": qwen_model, "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]},
@@ -858,7 +858,7 @@ def test_t3_14_f5_f6_f7_codex_openai_tool_call_and_claude_anthropic_stream_tools
             },
         }
     ]
-    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     r_oai = oai.chat.completions.create(
         model=qwen_model,
         tools=oai_tools,
@@ -1086,7 +1086,7 @@ def test_t3_18_f7_f11_api_key_auth_redacted_in_diagnostics_and_logs(
     httpx.post(
         f"{dash.anthropic_base}/v1/messages",
         headers={"x-api-key": "wrong"},
-        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"), "max_tokens": 16, "messages": [{"role": "user", "content": "x"}]},
+        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"), "max_tokens": 16, "messages": [{"role": "user", "content": "x"}]},
         timeout=3.0,
     )
 
@@ -1157,7 +1157,7 @@ def test_t3_19_f13_f14_live_vm_resources_to_selective_shutdown_keeps_remaining_v
     r_oai = httpx.post(
         f"{dash.openai_base}/chat/completions",
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "messages": [{"role": "user", "content": "Confirm A100 still running"}],
         },
         timeout=15.0,

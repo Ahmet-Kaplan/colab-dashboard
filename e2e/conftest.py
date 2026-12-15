@@ -168,7 +168,7 @@ def make_config(ephemeral_ports: Dict[str, int]) -> Callable[..., Dict[str, Any]
             "mcp_require_approval": False,
             "services": {
                 "qwen_vl": {
-                    "selected_model_id": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+                    "selected_model_id": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
                     "gpu": "L4",
                     "high_mem": False,
                     "idle_timeout_minutes": 15,

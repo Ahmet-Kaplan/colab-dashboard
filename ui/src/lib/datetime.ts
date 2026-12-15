@@ -54,3 +54,27 @@ export function formatClockTime(
   if (Number.isNaN(d.getTime())) return iso;
   return clockFormatter(locale, opts.seconds !== false).format(d);
 }
+
+function dateTimeFormatter(locale: string): Intl.DateTimeFormat {
+  refreshTimeZone();
+  const key = `dt|${locale}`;
+  let fmt = formatterCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    formatterCache.set(key, fmt);
+  }
+  return fmt;
+}
+
+export function formatDateTime(iso: string | null | undefined, locale: string): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return dateTimeFormatter(locale).format(d);
+}

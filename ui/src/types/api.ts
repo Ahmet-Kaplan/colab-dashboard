@@ -24,6 +24,8 @@ export type DriveStatus =
   | 'mounted'
   | 'error';
 
+export type DriveAuthAutoDetect = 'checking' | 'manual_only';
+
 export interface DriveConnectionState {
   drive_status: DriveStatus;
   drive_auth_url: string | null;
@@ -36,6 +38,8 @@ export interface DriveConnectionState {
   drive_persistent_configured?: boolean;
   /** The saved Drive login was made with another OAuth client than the configured one. */
   drive_client_reauth_needed?: boolean;
+  /** Present while `drive_status === 'auth_required'`: whether dry-run auto-resume is checking or manual-only. */
+  drive_auth_auto_detect?: DriveAuthAutoDetect | null;
 }
 
 export interface DriveCacheEntry {
@@ -45,10 +49,44 @@ export interface DriveCacheEntry {
   mod_time: string | null;
 }
 
+export interface DriveCacheSummary {
+  drive_cache_path: string;
+  remote_subpath: string;
+  desktop_auth_configured: boolean;
+  exists: boolean;
+  total_bytes: number;
+  file_count: number;
+  drive_used_gb: number | null;
+  drive_total_gb: number | null;
+  entries: DriveCacheEntry[];
+}
+
+export type DriveCacheRepoStatus = 'verified' | 'partial' | 'unverified' | 'mismatch';
+
+export interface DriveCacheRepoFile {
+  path: string;
+  bytes: number;
+  modified: string | null;
+}
+
+export interface DriveCacheRepoEntry {
+  slug: string;
+  repo_id: string;
+  bytes: number;
+  status: DriveCacheRepoStatus;
+  files: DriveCacheRepoFile[];
+  removable: boolean;
+}
+
+export interface DriveCacheInventory {
+  summary: DriveCacheSummary;
+  scope: string;
+  repos: DriveCacheRepoEntry[];
+}
+
 export interface DriveBrowseResult {
   current_subpath: string;
   vm_path: string;
-  rclone_installed: boolean;
   desktop_auth_configured: boolean;
   exists: boolean;
   entries: DriveCacheEntry[];
@@ -81,8 +119,9 @@ export interface ModelInspectionResult {
   normalized_ref: string;
   drive_path: string | null;
   detected_format: ModelFormat | string | null;
+  architecture?: string | null;
   suggested_name: string;
-  recommended_gpu: GpuType;
+  recommended_gpu: GpuType | null;
   estimated_vram_gb: number;
   total_size_bytes: number | null;
   file_count: number;
@@ -132,7 +171,7 @@ export interface ServiceConfig {
   idle_timeout_minutes: number;
   local_port: number;
   retry_gpus?: GpuType[];
-  /** Blender only: `null` = mount Drive when a saved rclone login exists. */
+  /** Blender only: `null` = auto-mount reuses a verified Drive mount only; `true` = mount via colab drivemount (with consent if needed); `false` = skip Drive. */
   mount_drive?: boolean | null;
   /** GPU last picked for each model id; copied into `gpu` / `high_mem` when it is selected. */
   model_gpus?: Record<string, { gpu: GpuType; high_mem: boolean }>;
@@ -159,7 +198,7 @@ export interface ModelEntry {
   supported_languages?: string[];
   default_lora?: string | null;
   requires_hf_token: boolean;
-  /** Abliterated/heretic/uncensored weights or LoRA; official releases are false. */
+  /** Optional variant flag used for display and fallback selection. */
   uncensored?: boolean;
   custom_allowed: boolean;
   is_custom: boolean;
@@ -182,10 +221,9 @@ export interface AppConfig {
   hf_token: string | null;
   use_drive_cache: boolean;
   drive_cache_path: string;
-  /** Own Google OAuth client for the permanent Drive login; null = rclone's shared client. */
+  /** Optional custom Google OAuth desktop client for native Drive access; null = default Colab OAuth client with separate Drive consent. */
   drive_client_id?: string | null;
   drive_client_secret?: string | null;
-  drive_rclone_on_vm?: boolean;
   daily_cu_limit: number | null;
   session_cu_limit: number | null;
   language: LanguageCode;
@@ -482,6 +520,7 @@ export interface DashboardState {
   drive_cache_used_gb?: number | null;
   drive_persistent_configured?: boolean;
   drive_client_reauth_needed?: boolean;
+  drive_auth_auto_detect?: DriveAuthAutoDetect | null;
   accounts: ColabAccountSummary[];
   active_account_id: string | null;
 }

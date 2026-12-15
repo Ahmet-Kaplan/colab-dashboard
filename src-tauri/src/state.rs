@@ -471,6 +471,17 @@ pub enum DriveStatus {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriveAuthAutoDetect {
+    /// Actively polling Colab's session-specific `credentials-propagation` dry-run endpoint
+    /// to detect completed Google approval without requiring a second manual click.
+    Checking,
+    /// Auto-detection is unavailable for the active CLI/account/session; user must click
+    /// Confirm after granting access in the browser.
+    ManualOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveConnectionState {
     pub drive_status: DriveStatus,
@@ -492,6 +503,10 @@ pub struct DriveConnectionState {
     /// is only used after the login is removed and made again.
     #[serde(default)]
     pub drive_client_reauth_needed: bool,
+    /// Present only while `drive_status == DriveStatus::AuthRequired`: indicates whether
+    /// session-specific dry-run auto-resume is polling or has fallen back to manual confirm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_auth_auto_detect: Option<DriveAuthAutoDetect>,
 }
 
 impl DriveConnectionState {
@@ -511,6 +526,7 @@ impl DriveConnectionState {
             drive_cache_used_gb: None,
             drive_persistent_configured: false,
             drive_client_reauth_needed: false,
+            drive_auth_auto_detect: None,
         }
     }
 }
@@ -558,6 +574,8 @@ pub struct DashboardState {
     pub drive_persistent_configured: bool,
     #[serde(default)]
     pub drive_client_reauth_needed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_auth_auto_detect: Option<DriveAuthAutoDetect>,
     #[serde(default)]
     pub accounts: Vec<ColabAccountSummary>,
     #[serde(default)]
@@ -644,6 +662,10 @@ pub struct AppState {
     day_clock: DayClock,
     pub pending_oauth: Mutex<Option<PendingOAuthSession>>,
     pub account_token_cache: Mutex<HashMap<String, CachedAccessToken>>,
+    pub drive_token_cache: Mutex<HashMap<PathBuf, crate::colab::drive_oauth::CachedDriveToken>>,
+    pub desktop_drive_setup: Mutex<()>,
+    pub desktop_drive_cancel: watch::Sender<()>,
+    pub drive_token_refresh_lock: Mutex<()>,
     pub switch_account_lock: Mutex<()>,
     pub usage_history: crate::usage_history::UsageHistoryStore,
     pub machines: Mutex<crate::machines::MachinesCache>,
@@ -871,6 +893,10 @@ impl AppState {
             last_known_balance_by_account: Mutex::new(last_known_balance_by_account),
             pending_oauth: Mutex::new(None),
             account_token_cache: Mutex::new(HashMap::new()),
+            drive_token_cache: Mutex::new(HashMap::new()),
+            desktop_drive_setup: Mutex::new(()),
+            desktop_drive_cancel: watch::channel(()).0,
+            drive_token_refresh_lock: Mutex::new(()),
             switch_account_lock: Mutex::new(()),
             usage_history,
             machines: Mutex::new(crate::machines::MachinesCache::default()),
@@ -1182,7 +1208,7 @@ impl AppState {
         *self.cli_authenticated.write().await = authed;
     }
 
-    async fn active_account_email(&self) -> Option<String> {
+    pub(crate) async fn active_account_email(&self) -> Option<String> {
         let store = self.accounts.read().await;
         let active_id = store.active_account_id.as_deref();
         store
@@ -1193,29 +1219,23 @@ impl AppState {
             .map(|a| a.email.clone())
     }
 
-    pub async fn active_rclone_config_path(&self) -> PathBuf {
+    pub async fn active_drive_credentials_path(&self) -> PathBuf {
         let store = self.accounts.read().await;
         if let Some(active_id) = store.active_account_id.as_deref() {
-            if let Some(dir) = store.account_dir(active_id) {
-                return dir.join("rclone.conf");
+            if let Some(path) = store.drive_oauth_path(active_id) {
+                return path;
             }
         }
         let base_dir = store
             .root_dir()
             .map(PathBuf::from)
             .unwrap_or_else(AppConfig::app_config_dir);
-        base_dir.join("drive-rclone.conf")
+        base_dir.join("drive_oauth.json")
     }
 
     /// `(a saved Drive login exists, it was made with another OAuth client than configured)`.
     async fn persistent_drive_login(&self) -> (bool, bool) {
-        let path = self.active_rclone_config_path().await;
-        if !path.is_file() {
-            return (false, false);
-        }
-        let saved = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|conf| crate::colab::rclone_conf_client_id(&conf));
+        let path = self.active_drive_credentials_path().await;
         let configured = self
             .config
             .read()
@@ -1225,7 +1245,7 @@ impl AppState {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        (true, saved != configured)
+        crate::colab::drive_oauth::persistent_drive_login_status(&path, configured.as_deref())
     }
 
     pub async fn get_drive_state(&self) -> DriveConnectionState {
@@ -1236,6 +1256,24 @@ impl AppState {
         snap.drive_persistent_configured = persistent;
         snap.drive_client_reauth_needed = reauth;
         snap
+    }
+
+    /// Desktop login changes must preserve VM mount state and any pending approval.
+    pub async fn refresh_desktop_drive_login(&self) -> DriveConnectionState {
+        let (connected, reauth) = self.persistent_drive_login().await;
+        let snapshot = {
+            let mut drive = self.drive.write().await;
+            drive.drive_persistent_configured = connected;
+            drive.drive_client_reauth_needed = reauth;
+            drive.drive_used_gb = None;
+            drive.drive_total_gb = None;
+            drive.drive_cache_used_gb = None;
+            drive.clone()
+        };
+        if let Some(handle) = self.app_handle.read().await.as_ref() {
+            let _ = handle.emit("drive-state-changed", &snapshot);
+        }
+        snapshot
     }
 
     pub async fn idle_drive_status(&self) -> DriveStatus {
@@ -1268,8 +1306,30 @@ impl AppState {
             drive.drive_account_email = email;
             drive.drive_persistent_configured = persistent;
             drive.drive_client_reauth_needed = reauth;
+            if status != DriveStatus::AuthRequired {
+                drive.drive_auth_auto_detect = None;
+            }
             if let Some(path) = cache_path {
                 drive.drive_cache_path = path;
+            }
+            drive.clone()
+        };
+        if let Some(handle) = self.app_handle.read().await.as_ref() {
+            let _ = handle.emit("drive-state-changed", &snapshot);
+        }
+        snapshot
+    }
+
+    pub async fn set_drive_auth_auto_detect(
+        &self,
+        mode: Option<DriveAuthAutoDetect>,
+    ) -> DriveConnectionState {
+        let snapshot = {
+            let mut drive = self.drive.write().await;
+            if drive.drive_status == DriveStatus::AuthRequired {
+                drive.drive_auth_auto_detect = mode;
+            } else {
+                drive.drive_auth_auto_detect = None;
             }
             drive.clone()
         };
@@ -2077,6 +2137,12 @@ impl AppState {
                 .await
                 .remove(account_id);
             self.account_token_cache.lock().await.remove(account_id);
+            if let Some(ref dir) = dir_to_remove {
+                self.drive_token_cache
+                    .lock()
+                    .await
+                    .remove(&dir.join("drive_oauth.json"));
+            }
         }
 
         if was_active {
@@ -2267,6 +2333,7 @@ impl AppState {
             drive_cache_used_gb: drive.drive_cache_used_gb,
             drive_persistent_configured: drive.drive_persistent_configured,
             drive_client_reauth_needed: drive.drive_client_reauth_needed,
+            drive_auth_auto_detect: drive.drive_auth_auto_detect,
             accounts,
             active_account_id,
         }
@@ -2342,8 +2409,8 @@ mod tests {
             drive_client_secret: Some("fixture-drive-client-secret-0003".to_string()),
             ..Default::default()
         });
-        let out = state.redact_for_structured_log("rclone said: fixture-drive-client-secret-0003");
-        assert_eq!(out, "rclone said: <REDACTED_CLIENT_SECRET>");
+        let out = state.redact_for_structured_log("drive oauth said: fixture-drive-client-secret-0003");
+        assert_eq!(out, "drive oauth said: <REDACTED_CLIENT_SECRET>");
     }
 
     #[tokio::test]

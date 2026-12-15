@@ -184,7 +184,7 @@ mod tests {
         let created = store
             .create(
                 Some("Vision Test".to_string()),
-                Some("qwen25-vl-7b-abliterated".to_string()),
+                Some("qwen25-vl-7b".to_string()),
                 Some("Be concise.".to_string()),
             )
             .unwrap();
@@ -223,7 +223,7 @@ mod tests {
         let legacy_json = r#"[{
             "id": "legacy-1",
             "title": "Legacy Thread",
-            "model_id": "qwen25-vl-7b-abliterated",
+            "model_id": "qwen25-vl-7b",
             "system_prompt": "Be direct.",
             "created_at": "2026-11-28T00:00:00Z",
             "updated_at": "2026-11-28T00:00:00Z",

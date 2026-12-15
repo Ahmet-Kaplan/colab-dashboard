@@ -246,7 +246,7 @@ mod tests {
             .save(SaveImageRequest {
                 prompt: "cyberpunk skyline".to_string(),
                 negative_prompt: Some("blurry".to_string()),
-                model_id: "krea-2-turbo-uncensored".to_string(),
+                model_id: "krea-2-turbo-standard".to_string(),
                 size: "1024x1024".to_string(),
                 steps: 8,
                 seed: Some(42),

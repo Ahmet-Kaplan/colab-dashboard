@@ -1,3 +1,4 @@
+import { errorText } from '../../api/backendError';
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -7,21 +8,30 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Folder,
   HardDrive,
   KeyRound,
   Link2,
   ListChecks,
   Pencil,
+  RefreshCw,
   Save,
 } from 'lucide-react';
 import type {
   AppConfig,
   ColabAccountSummary,
+  DriveCacheSummary,
   DriveConnectionState,
   DriveStatus,
 } from '../../types/api';
 import type { Translations } from '../../i18n/translations';
-import { clearPersistentDrive, openExternalUrl } from '../../api/tauri';
+import {
+  cancelDesktopDriveAuth,
+  clearPersistentDrive,
+  inspectDriveCache,
+  openExternalUrl,
+  setupPersistentDrive,
+} from '../../api/tauri';
 import { formatStatusMessage, formatUserError } from '../../i18n/errorMessages';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
 import { CopyIcon, copyLabel } from '../CopyIcon';
@@ -47,6 +57,7 @@ interface DriveCacheSectionProps {
   saved: boolean;
   onConnectDrive?: () => Promise<DriveConnectionState | void>;
   onConfirmDriveAuth?: () => Promise<DriveConnectionState | void>;
+  onOpenDriveCachePage?: () => void;
 }
 
 export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
@@ -65,6 +76,7 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
   saved,
   onConnectDrive,
   onConfirmDriveAuth,
+  onOpenDriveCachePage,
 }) => {
   const [showHfToken, setShowHfToken] = useState(false);
   const [showClientSecret, setShowClientSecret] = useState(false);
@@ -121,6 +133,12 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
   };
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveActionError, setDriveActionError] = useState<string | null>(null);
+  const [cacheSummary, setCacheSummary] = useState<DriveCacheSummary | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [authPhase, setAuthPhase] = useState<'waiting' | 'finishing' | null>(null);
+  const [desktopError, setDesktopError] = useState<string | null>(null);
+  const desktopBusy = cacheBusy || authPhase !== null;
+
   const { copy, statusFor } = useCopyFeedback();
   const authUrl = driveState?.drive_status === 'auth_required' ? driveState.drive_auth_url : null;
   const effectiveDriveStatus: DriveStatus = driveState?.drive_status ?? 'disabled';
@@ -142,6 +160,9 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
   useEffect(() => {
     if (!config.use_drive_cache || !draft.use_drive_cache) {
       setDriveActionError(null);
+    }
+    if (!draft.use_drive_cache) {
+      setCacheSummary(null);
     }
   }, [config.use_drive_cache, draft.use_drive_cache]);
 
@@ -171,17 +192,77 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
     }
   };
 
+  const handleInspectDriveCache = async () => {
+    setCacheBusy(true);
+    setDesktopError(null);
+    setCacheSummary(null);
+    try {
+      setCacheSummary(await inspectDriveCache());
+    } catch (err) {
+      setDesktopError(`${t.settings.driveCacheReadFailed} ${formatUserError(err, t)}`);
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+
+  const handleSetupDesktopDrive = async () => {
+    setAuthPhase('waiting');
+    setDesktopError(null);
+    setCacheSummary(null);
+    try {
+      await setupPersistentDrive();
+    } catch (err) {
+      if (errorText(err) !== 'Desktop Drive OAuth cancelled') setDesktopError(formatUserError(err, t));
+      return;
+    } finally {
+      setAuthPhase(null);
+    }
+    if (draft.use_drive_cache) await handleInspectDriveCache();
+  };
+
+  const handleCancelDesktop = async () => {
+    try {
+      if (!(await cancelDesktopDriveAuth())) {
+        setAuthPhase((phase) => phase === 'waiting' ? 'finishing' : phase);
+      }
+    } catch (err) {
+      setDesktopError(formatUserError(err, t));
+    }
+  };
+
+  const handleClearDesktopDrive = async () => {
+    setCacheBusy(true);
+    setDesktopError(null);
+    try {
+      await clearPersistentDrive();
+      setCacheSummary(null);
+    } catch (err) {
+      setDesktopError(formatUserError(err, t));
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+
+  const formatCacheBytes = (bytes: number): string => {
+    if (bytes >= 1024 ** 3) return `${formatNumber(bytes / 1024 ** 3, t.locale, 2)} GB`;
+    if (bytes >= 1024 ** 2) return `${formatNumber(bytes / 1024 ** 2, t.locale, 1)} MB`;
+    if (bytes >= 1024) return `${formatNumber(bytes / 1024, t.locale, 0)} KB`;
+    return `${bytes} B`;
+  };
+
   const clean = (v: string | null | undefined) => v?.trim() || null;
   const draftClientId = clean(draft.drive_client_id);
   const draftClientSecret = clean(draft.drive_client_secret);
   const savedClientId = clean(config.drive_client_id);
   const clientDirty =
     draftClientId !== savedClientId || draftClientSecret !== clean(config.drive_client_secret);
+  const desktopConfigured = driveState?.drive_persistent_configured === true;
   const reauthNeeded = !clientDirty && driveState?.drive_client_reauth_needed === true;
+  const showDesktopConnect = !desktopConfigured || reauthNeeded || clientDirty;
   const clientInUse =
     !clientDirty &&
     savedClientId !== null &&
-    driveState?.drive_persistent_configured === true &&
+    desktopConfigured &&
     driveState?.drive_client_reauth_needed !== true;
 
   const activeAcct = accounts.find((a) => a.id === activeAccountId) ?? accounts[0];
@@ -227,6 +308,16 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
         {authUrl && (
           <div className="drive-auth-box" data-testid="drive-auth-box">
             <p className="drive-auth-prompt">{t.settings.driveAuthPrompt}</p>
+            {driveState?.drive_auth_auto_detect === 'checking' && (
+              <p className="drive-inline-hint" data-testid="settings-drive-auth-auto-checking">
+                {t.drive.authAutoChecking}
+              </p>
+            )}
+            {driveState?.drive_auth_auto_detect === 'manual_only' && (
+              <p className="drive-inline-hint" data-testid="settings-drive-auth-manual-fallback">
+                {t.drive.authManualFallback}
+              </p>
+            )}
             <div className="drive-auth-actions">
               <a
                 href={authUrl}
@@ -373,7 +464,6 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
             </p>
           ) : (
             draft.use_drive_cache &&
-            !draft.drive_rclone_on_vm &&
             !authUrl &&
             effectiveDriveStatus !== 'error' && (
               <p className="drive-inline-hint">{t.settings.driveConsentHint}</p>
@@ -406,6 +496,172 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
               onChange={(e) => setDraft((p) => ({ ...p, drive_cache_path: e.target.value }))}
               style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
             />
+          </div>
+
+          <div
+            className="drive-desktop-cache"
+            data-testid="drive-desktop-cache-manager"
+            style={{
+              marginTop: 12,
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border)',
+              background: 'var(--bg-subtle, rgba(255,255,255,0.02))',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong style={{ fontSize: 13 }}>{t.settings.driveDesktopCacheTitle}</strong>
+                <p role="status" className="drive-inline-hint" style={{ margin: '2px 0 0' }}>
+                  {authPhase === 'waiting' ? t.settings.driveDesktopWaiting
+                    : authPhase === 'finishing' ? t.settings.driveDesktopFinishing
+                    : desktopConfigured ? t.settings.drivePersistentReady : t.settings.driveDesktopOffline}
+                </p>
+              </div>
+              <div className="drive-auth-actions" style={{ marginTop: 0 }}>
+                {authPhase === 'waiting' && (
+                  <button type="button" className="btn btn-sm" onClick={() => void handleCancelDesktop()}>
+                    {t.settings.driveDesktopCancel}
+                  </button>
+                )}
+                {showDesktopConnect && !authPhase && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={desktopBusy || clientDirty}
+                    title={clientDirty ? t.settings.driveClientSaveFirst : undefined}
+                    data-testid="drive-desktop-connect"
+                    onClick={() => void handleSetupDesktopDrive()}
+                  >
+                    <Link2 size={13} />
+                    {desktopConfigured
+                      ? t.settings.driveDesktopCacheReconnect
+                      : t.settings.driveDesktopCacheConnect}
+                  </button>
+                )}
+                {desktopConfigured && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    disabled={desktopBusy}
+                    data-testid="drive-desktop-disconnect"
+                    onClick={() => void handleClearDesktopDrive()}
+                  >
+                    {t.settings.drivePersistentClear}
+                  </button>
+                )}
+                {draft.use_drive_cache && desktopConfigured && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={desktopBusy}
+                    data-testid="drive-desktop-cache-inspect"
+                    onClick={() => void handleInspectDriveCache()}
+                  >
+                    <RefreshCw size={13} className={cacheBusy ? 'spin' : undefined} />
+                    {cacheBusy
+                      ? t.settings.driveDesktopCacheRefreshing
+                      : t.settings.driveDesktopCacheInspect}
+                  </button>
+                )}
+                {draft.use_drive_cache && onOpenDriveCachePage && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="settings-open-drive-cache-btn"
+                    onClick={onOpenDriveCachePage}
+                  >
+                    <span>{t.settings.openDriveCachePage}</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {clientDirty && <p className="drive-inline-hint" data-testid="drive-client-save-first">{t.settings.driveClientSaveFirst}</p>}
+            {desktopError && <div role="alert" className="service-error-box">{desktopError}</div>}
+
+            {draft.use_drive_cache && cacheSummary && (
+              <div style={{ marginTop: 10 }} data-testid="drive-desktop-cache-results">
+                {!cacheSummary.desktop_auth_configured ? (
+                  <p className="drive-inline-hint warn">{t.driveCache.setupRequiredBody}</p>
+                ) : !cacheSummary.exists ? (
+                  <p className="drive-inline-hint">{t.settings.driveDesktopCacheEmpty}</p>
+                ) : (
+                  <>
+                    <div
+                      className="drive-inline-hint"
+                      style={{ margin: '0 0 8px' }}
+                    >
+                      {formatCacheBytes(cacheSummary.total_bytes)} ·{' '}
+                      {t.settings.driveDesktopCacheFiles.replace(
+                        '{count}',
+                        String(cacheSummary.file_count)
+                      )}
+                    </div>
+
+                    {cacheSummary.entries.length > 0 && (
+                      <ul
+                        style={{
+                          listStyle: 'none',
+                          margin: 0,
+                          padding: 0,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        {cacheSummary.entries.map((entry) => (
+                          <li
+                            key={entry.name}
+                            data-testid={`drive-cache-entry-${entry.name}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '5px 8px',
+                              borderRadius: 6,
+                              background: 'rgba(255,255,255,0.03)',
+                              fontSize: 12,
+                            }}
+                          >
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontFamily: 'var(--font-mono)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {entry.is_dir && <Folder size={13} aria-hidden="true" />}
+                              <span>{entry.name}</span>
+                            </span>
+                            <span style={{ opacity: 0.7 }}>
+                              {entry.is_dir
+                                ? t.settings.driveDesktopCacheFolder
+                                : entry.size_bytes != null
+                                  ? formatCacheBytes(entry.size_bytes)
+                                  : ''}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
           <div className="access-advanced">
             <button
@@ -467,48 +723,17 @@ export const DriveCacheSection: React.FC<DriveCacheSectionProps> = ({
                   {t.settings.driveClientSecretMissing}
                 </p>
               )}
-              {clientDirty && (
-                <p className="drive-inline-hint" data-testid="drive-client-save-first">
-                  {t.settings.driveClientSaveFirst}
-                </p>
-              )}
               {reauthNeeded && (
                 <p className="drive-inline-hint warn" data-testid="drive-client-reauth">
                   {savedClientId !== null
                     ? t.settings.driveClientReauth
                     : t.settings.driveClientReauthShared}
-                  {!draft.use_drive_cache && ` ${t.settings.driveClientConnectNeedsCache}`}
                 </p>
               )}
               {clientInUse && (
                 <p className="drive-inline-hint ok" data-testid="drive-client-in-use">
                   {t.settings.driveClientInUse}
                 </p>
-              )}
-              {driveState?.drive_persistent_configured && (
-                <div className="drive-auth-actions">
-                  {!draft.drive_rclone_on_vm && (
-                    <span className="drive-inline-hint">{t.settings.drivePersistentReady}</span>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    disabled={driveBusy}
-                    onClick={async () => {
-                      setDriveBusy(true);
-                      setDriveActionError(null);
-                      try {
-                        await clearPersistentDrive();
-                      } catch (err) {
-                        setDriveActionError(formatUserError(err, t));
-                      } finally {
-                        setDriveBusy(false);
-                      }
-                    }}
-                  >
-                    {t.settings.drivePersistentClear}
-                  </button>
-                </div>
               )}
             </div>
           </div>

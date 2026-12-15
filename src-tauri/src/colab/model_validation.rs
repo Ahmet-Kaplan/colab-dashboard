@@ -31,6 +31,31 @@ const UNSAFE_WEIGHT_EXTENSIONS: &[&str] = &[
     ".bin", ".pt", ".pth", ".ckpt", ".pkl", ".pickle", ".joblib", ".dill", ".mar",
 ];
 
+const SAFE_HF_EXTENSIONS_TRANSFORMERS_DIFFUSERS: &[&str] = &[
+    ".safetensors",
+    ".json",
+    ".jinja",
+    ".txt",
+    ".model",
+    ".spm",
+    ".tiktoken",
+    ".vocab",
+    ".bpe",
+    ".merges",
+];
+
+const SAFE_HF_EXTENSIONS_TTS: &[&str] = &[
+    ".onnx",
+    ".safetensors",
+    ".json",
+    ".txt",
+    ".model",
+    ".spm",
+    ".vocab",
+];
+
+const MAX_SINGLE_GPU_VRAM_GB: f64 = 96.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelInspectionResult {
     pub source: ModelSource,
@@ -39,8 +64,9 @@ pub struct ModelInspectionResult {
     pub normalized_ref: String,
     pub drive_path: Option<String>,
     pub detected_format: Option<String>,
+    pub architecture: Option<String>,
     pub suggested_name: String,
-    pub recommended_gpu: GpuType,
+    pub recommended_gpu: Option<GpuType>,
     pub estimated_vram_gb: f64,
     pub total_size_bytes: Option<u64>,
     pub file_count: u64,
@@ -154,32 +180,59 @@ pub fn suggest_name_from_ref(raw: &str) -> String {
     }
 }
 
-/// Estimates recommended GPU and VRAM GB from total weight bytes (or safe service defaults).
-pub fn recommend_gpu_from_bytes(service: ServiceId, total_bytes: Option<u64>) -> (GpuType, f64) {
+/// Estimates recommended single GPU and VRAM GB from total weight bytes (or safe service defaults).
+///
+/// Returns `None` for the GPU when the estimated VRAM exceeds the largest single Colab GPU (`G4`, 96 GB).
+pub fn recommend_gpu_from_bytes(
+    service: ServiceId,
+    total_bytes: Option<u64>,
+) -> (Option<GpuType>, f64) {
     if let Some(bytes) = total_bytes.filter(|&b| b > 0) {
         let gib = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
         let est = ((gib * 1.25).max(2.0) * 10.0).round() / 10.0;
         let gpu = if est <= 12.0 {
-            GpuType::T4
+            Some(GpuType::T4)
         } else if est <= 20.0 {
-            GpuType::L4
+            Some(GpuType::L4)
         } else if est <= 36.0 {
-            GpuType::A100
+            Some(GpuType::A100)
+        } else if est <= 72.0 {
+            Some(GpuType::H100)
+        } else if est <= MAX_SINGLE_GPU_VRAM_GB {
+            Some(GpuType::G4)
         } else {
-            GpuType::H100
+            None
         };
         return (gpu, est);
     }
     match service {
-        ServiceId::QwenVl => (GpuType::L4, 16.0),
-        ServiceId::Flux => (GpuType::A100, 24.0),
-        ServiceId::TtsTr => (GpuType::T4, 4.0),
-        ServiceId::Blender => (GpuType::L4, 8.0),
+        ServiceId::QwenVl => (Some(GpuType::L4), 16.0),
+        ServiceId::Flux => (Some(GpuType::A100), 24.0),
+        ServiceId::TtsTr => (Some(GpuType::T4), 4.0),
+        ServiceId::Blender => (Some(GpuType::L4), 8.0),
     }
 }
 
 fn has_extension(lower_path: &str, exts: &[&str]) -> bool {
     exts.iter().any(|ext| lower_path.ends_with(ext))
+}
+
+/// Returns whether a Hugging Face repo file path is allowed by the positive download allowlist
+/// for `service`. Never matches executable code or pickle weight extensions.
+pub fn is_allowed_hf_file(service: ServiceId, path: &str) -> bool {
+    let lower = path.trim_start_matches('/').to_ascii_lowercase();
+    if has_extension(&lower, BLOCKED_CODE_EXTENSIONS)
+        || has_extension(&lower, UNSAFE_WEIGHT_EXTENSIONS)
+    {
+        return false;
+    }
+    match service {
+        ServiceId::QwenVl | ServiceId::Flux => {
+            has_extension(&lower, SAFE_HF_EXTENSIONS_TRANSFORMERS_DIFFUSERS)
+        }
+        ServiceId::TtsTr => has_extension(&lower, SAFE_HF_EXTENSIONS_TTS),
+        ServiceId::Blender => false,
+    }
 }
 
 fn file_basename(path: &str) -> &str {
@@ -194,6 +247,7 @@ pub struct ModelFilesValidationInput<'a> {
     pub files: &'a [(String, Option<u64>)],
     pub hf_vision_hint: bool,
     pub requires_hf_token: bool,
+    pub requires_custom_code: bool,
 }
 
 /// Validates inspected files for a Hugging Face repo or Google Drive model path.
@@ -206,16 +260,31 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
         files,
         hf_vision_hint,
         requires_hf_token,
+        requires_custom_code,
     } = input;
 
     let suggested_name = suggest_name_from_ref(&normalized_ref);
-    let known_sizes: Vec<u64> = files.iter().filter_map(|(_, sz)| *sz).collect();
+    let effective_files: Vec<(String, Option<u64>)> = if source == ModelSource::HuggingFace {
+        files
+            .iter()
+            .filter(|(path, _)| is_allowed_hf_file(service, path))
+            .cloned()
+            .collect()
+    } else {
+        files.to_vec()
+    };
+    let size_source = if source == ModelSource::HuggingFace && !effective_files.is_empty() {
+        effective_files.as_slice()
+    } else {
+        files
+    };
+    let known_sizes: Vec<u64> = size_source.iter().filter_map(|(_, sz)| *sz).collect();
     let total_size_bytes = if known_sizes.is_empty() {
         None
     } else {
         Some(known_sizes.iter().copied().sum())
     };
-    let file_count = files.len() as u64;
+    let file_count = size_source.len() as u64;
     let (recommended_gpu, estimated_vram_gb) = recommend_gpu_from_bytes(service, total_size_bytes);
 
     let make_invalid = |code: &str, reason: String, samples: Vec<String>| ModelInspectionResult {
@@ -225,6 +294,7 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
         normalized_ref: normalized_ref.clone(),
         drive_path: drive_path.clone(),
         detected_format: None,
+        architecture: None,
         suggested_name: suggested_name.clone(),
         recommended_gpu,
         estimated_vram_gb,
@@ -253,16 +323,35 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
         );
     }
 
-    // 1. Block arbitrary executable code files everywhere.
-    if let Some((bad_code, _)) = files
-        .iter()
-        .find(|(path, _)| has_extension(&path.to_ascii_lowercase(), BLOCKED_CODE_EXTENSIONS))
-    {
+    // 1. Reject models that require mandatory custom remote code (`auto_map` / `custom_pipeline`).
+    if requires_custom_code {
+        let code_samples: Vec<String> = files
+            .iter()
+            .filter(|(path, _)| has_extension(&path.to_ascii_lowercase(), BLOCKED_CODE_EXTENSIONS))
+            .map(|(path, _)| path.clone())
+            .take(4)
+            .collect();
         return make_invalid(
             "arbitrary_code_blocked",
-            format!("Arbitrary code file `{bad_code}` is not allowed for custom models."),
-            vec![bad_code.clone()],
+            "This model requires custom remote code (auto_map or custom_pipeline), which is blocked for custom models."
+                .to_string(),
+            code_samples,
         );
+    }
+
+    // 2. For Google Drive models, block any executable code file anywhere in the directory because
+    //    Drive folders are mounted directly without a positive-allowlist download filter.
+    if source == ModelSource::GoogleDrive {
+        if let Some((bad_code, _)) = files
+            .iter()
+            .find(|(path, _)| has_extension(&path.to_ascii_lowercase(), BLOCKED_CODE_EXTENSIONS))
+        {
+            return make_invalid(
+                "arbitrary_code_blocked",
+                format!("Arbitrary code file `{bad_code}` is not allowed for custom models."),
+                vec![bad_code.clone()],
+            );
+        }
     }
 
     let unsafe_weights: Vec<String> = files
@@ -283,14 +372,14 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
         );
     }
 
-    let lower_set: HashSet<String> = files
+    let lower_set: HashSet<String> = effective_files
         .iter()
         .map(|(path, _)| path.trim_start_matches('/').to_ascii_lowercase())
         .collect();
 
     let has_top_config = lower_set.contains("config.json");
     let has_model_index = lower_set.contains("model_index.json");
-    let safetensor_files: Vec<String> = files
+    let safetensor_files: Vec<String> = effective_files
         .iter()
         .filter(|(path, _)| path.to_ascii_lowercase().ends_with(".safetensors"))
         .map(|(path, _)| path.clone())
@@ -319,7 +408,7 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
             }
         }
         ServiceId::TtsTr => {
-            let onnx_pairs: Vec<(String, String)> = files
+            let onnx_pairs: Vec<(String, String)> = effective_files
                 .iter()
                 .filter_map(|(path, _)| {
                     let norm = path.trim_start_matches('/');
@@ -359,6 +448,7 @@ pub fn validate_model_files(input: ModelFilesValidationInput<'_>) -> ModelInspec
             normalized_ref,
             drive_path,
             detected_format: Some(fmt.to_string()),
+            architecture: None,
             suggested_name,
             recommended_gpu,
             estimated_vram_gb,
@@ -450,7 +540,8 @@ mod tests {
     }
 
     #[test]
-    fn validate_model_files_blocks_arbitrary_code_and_unsafe_weights() {
+    fn validate_model_files_blocks_mandatory_code_and_retains_drive_protections() {
+        // Mandatory custom code on HF -> blocked
         let with_py = vec![
             ("config.json".to_string(), Some(1024)),
             ("model.safetensors".to_string(), Some(4_000_000_000)),
@@ -464,9 +555,50 @@ mod tests {
             files: &with_py,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: true,
         });
         assert!(!res.valid);
         assert_eq!(res.rejection_code.as_deref(), Some("arbitrary_code_blocked"));
+
+        // Accompanying helper scripts on HF with native safe weights -> allowed, excluded from allowlist
+        let deepseek_files = vec![
+            ("config.json".to_string(), Some(2048)),
+            ("tokenizer.json".to_string(), Some(4_000_000)),
+            ("chat_template.jinja".to_string(), Some(4096)),
+            ("model-00001-of-00100.safetensors".to_string(), Some(510_000_000_000)),
+            ("encoding/encoding.py".to_string(), Some(12_000)),
+            ("inference/run.sh".to_string(), Some(1024)),
+        ];
+        let res_hf = validate_model_files(ModelFilesValidationInput {
+            service: ServiceId::QwenVl,
+            source: ModelSource::HuggingFace,
+            normalized_ref: "example/DeepSeek-V4.1-Flash-1017".to_string(),
+            drive_path: None,
+            files: &deepseek_files,
+            hf_vision_hint: false,
+            requires_hf_token: false,
+            requires_custom_code: false,
+        });
+        assert!(res_hf.valid);
+        assert_eq!(res_hf.detected_format.as_deref(), Some(FORMAT_TRANSFORMERS_SAFETENSORS));
+        assert_eq!(res_hf.rejection_code, None);
+        assert_eq!(res_hf.recommended_gpu, None);
+        assert!(res_hf.estimated_vram_gb > 96.0);
+        assert_eq!(res_hf.file_count, 4);
+
+        // Same accompanying scripts on Google Drive -> STILL blocked (Drive protections retained)
+        let res_drive_code = validate_model_files(ModelFilesValidationInput {
+            service: ServiceId::QwenVl,
+            source: ModelSource::GoogleDrive,
+            normalized_ref: "drive:models/deepseek-with-scripts".to_string(),
+            drive_path: Some("/content/drive/MyDrive/models/deepseek-with-scripts".to_string()),
+            files: &deepseek_files,
+            hf_vision_hint: false,
+            requires_hf_token: false,
+            requires_custom_code: false,
+        });
+        assert!(!res_drive_code.valid);
+        assert_eq!(res_drive_code.rejection_code.as_deref(), Some("arbitrary_code_blocked"));
 
         let drive_pickle = vec![
             ("config.json".to_string(), Some(1024)),
@@ -481,9 +613,30 @@ mod tests {
             files: &drive_pickle,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: false,
         });
         assert!(!res_drive.valid);
         assert_eq!(res_drive.rejection_code.as_deref(), Some("unsafe_weights_blocked"));
+    }
+
+    #[test]
+    fn recommend_gpu_from_bytes_covers_all_tiers_and_returns_none_when_oversized() {
+        let gib = 1024_u64 * 1024 * 1024;
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, Some(5 * gib)).0, Some(GpuType::T4));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, Some(12 * gib)).0, Some(GpuType::L4));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, Some(25 * gib)).0, Some(GpuType::A100));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, Some(50 * gib)).0, Some(GpuType::H100));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, Some(70 * gib)).0, Some(GpuType::G4));
+
+        // ~510 GB model (e.g. example/DeepSeek-V4.1-Flash-FP8) exceeds G4 (96 GB)
+        let (gpu_510, vram_510) = recommend_gpu_from_bytes(ServiceId::QwenVl, Some(510_000_000_000));
+        assert_eq!(gpu_510, None);
+        assert!(vram_510 > 500.0);
+
+        // Unknown size falls back to service default
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::QwenVl, None), (Some(GpuType::L4), 16.0));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::Flux, None), (Some(GpuType::A100), 24.0));
+        assert_eq!(recommend_gpu_from_bytes(ServiceId::TtsTr, None), (Some(GpuType::T4), 4.0));
     }
 
     #[test]
@@ -502,6 +655,7 @@ mod tests {
             files: &chat,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: false,
         });
         assert!(r_chat.valid);
         assert_eq!(r_chat.detected_format.as_deref(), Some(FORMAT_TRANSFORMERS_SAFETENSORS));
@@ -520,6 +674,7 @@ mod tests {
             files: &img,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: false,
         });
         assert!(r_img.valid);
         assert_eq!(r_img.detected_format.as_deref(), Some(FORMAT_DIFFUSERS_SAFETENSORS));
@@ -537,6 +692,7 @@ mod tests {
             files: &piper,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: false,
         });
         assert!(r_piper.valid);
         assert_eq!(r_piper.detected_format.as_deref(), Some(FORMAT_PIPER_ONNX));
@@ -554,6 +710,7 @@ mod tests {
             files: &vits,
             hf_vision_hint: false,
             requires_hf_token: false,
+            requires_custom_code: false,
         });
         assert!(r_vits.valid);
         assert_eq!(r_vits.detected_format.as_deref(), Some(FORMAT_VITS_SAFETENSORS));

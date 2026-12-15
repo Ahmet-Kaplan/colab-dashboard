@@ -230,9 +230,11 @@ pub struct ServiceConfig {
     pub local_port: u16,
     #[serde(default)]
     pub retry_gpus: Vec<GpuType>,
-    /// Blender only: mount Google Drive on the VM even when `use_drive_cache` is off.
-    /// `None` = mount when a persistent rclone login exists, `Some(false)` = never,
-    /// `Some(true)` = always try (boot continues without Drive if no login is saved).
+    /// Blender only: controls whether Google Drive is mounted on the VM.
+    /// `None` = auto (mount natively via `colab drivemount` when `use_drive_cache` is on, or
+    /// reuse an existing verified mount when off), `Some(false)` = never mount,
+    /// `Some(true)` = always attempt native mount via `colab drivemount` (boot continues without
+    /// Drive if mounting fails or is skipped in unattended mode).
     /// Serialized as `null` on purpose (no `skip_serializing_if`): `update_config` only accepts
     /// service fields that appear in the serialized defaults.
     #[serde(default)]
@@ -381,8 +383,7 @@ pub struct ModelEntry {
     pub default_lora: Option<String>,
     #[serde(default)]
     pub requires_hf_token: bool,
-    /// The weights or a default LoRA remove the vendor's refusal/safety tuning (abliterated,
-    /// heretic or uncensored fine-tunes). Official releases are `false`. Capacity fallbacks
+    /// Variant flag used for model labels. Capacity fallbacks
     /// never cross this line.
     #[serde(default)]
     pub uncensored: bool,
@@ -453,13 +454,8 @@ pub struct AppConfig {
     pub use_drive_cache: bool,
     #[serde(default = "default_drive_cache_path")]
     pub drive_cache_path: String,
-    /// Whether the saved permanent Drive login (rclone) may be used on the Colab VM. Off by
-    /// default: since 2026-12-12 Colab removes a runtime within seconds after rclone connects
-    /// to Google Drive from it, which made every start fail. `true` tries it again.
-    #[serde(default)]
-    pub drive_rclone_on_vm: bool,
-    /// Optional user-owned Google OAuth client for the permanent Drive login (rclone). `None`
-    /// keeps rclone's shared client. Used only when a new Drive login is made.
+    /// Optional user-owned Google OAuth client for desktop Google Drive access. Used only when a
+    /// new desktop Drive login is made.
     #[serde(default)]
     pub drive_client_id: Option<String>,
     /// Secret of `drive_client_id`. Never logged; redacted in diagnostics exports.
@@ -515,7 +511,6 @@ impl Default for AppConfig {
             hf_token: None,
             use_drive_cache: false,
             drive_cache_path: default_drive_cache_path(),
-            drive_rclone_on_vm: false,
             drive_client_id: None,
             drive_client_secret: None,
             daily_cu_limit: None,
@@ -538,85 +533,31 @@ impl Default for AppConfig {
 /// Returns the fast L4/T4-compatible fallback model ID when an A100/H100 model hits
 /// repeated HTTP 503 capacity errors under `fast_gpu_fallback`.
 /// Vision capabilities are preserved for `QwenVl` (never falls back to text-only models).
-pub fn fast_tier_fallback_model_id(
+pub fn fast_tier_fallback_model_id<'a>(
     service: ServiceId,
     current_model_id: &str,
-    catalog: &[ModelEntry],
-) -> Option<&'static str> {
-    let current = catalog.iter().find(|m| m.id == current_model_id);
-    let cur_vram = current.map(|m| m.vram_gb).unwrap_or(0.0);
-    // Known built-in ids count as uncensored even when the catalog lacks them (old fallbacks).
-    let cur_uncensored = current.map_or(
-        matches!(
-            current_model_id,
-            "huihui-qwen38-27b-abliterated"
-                | "qwen38-27b-heretic-ara"
-                | "huihui-qwen3-vl-32b-abliterated"
-                | "krea-2-turbo-uncensored"
-                | "chroma1-hd"
-                | "qwen-image-21-uncensored-omni"
-                | "flux-1-dev-uncensored-merged"
-                | "krea-2-raw-uncensored"
-        ),
-        |m| m.uncensored,
-    );
-    match service {
-        ServiceId::Flux => {
-            if matches!(
-                current_model_id,
-                "krea-2-turbo-uncensored"
-                    | "krea-2-turbo-standard"
-                    | "flux-2-dev-bnb-4bit"
-                    | "chroma1-hd"
-                    | "qwen-image-21-uncensored-omni"
-                    | "flux-1-dev-uncensored-merged"
-                    | "krea-2-raw-uncensored"
-            ) || cur_vram > 24.0
-            {
-                // A standard (official) model only falls back to the standard 4-bit build.
-                Some(if cur_uncensored {
-                    "krea-2-turbo-bnb-4bit"
-                } else {
-                    "krea-2-turbo-bnb-4bit-standard"
-                })
-            } else {
-                None
-            }
-        }
-        ServiceId::QwenVl => {
-            let is_text_only = catalog
-                .iter()
-                .find(|m| m.id == current_model_id)
-                .is_some_and(|m| !m.supports_vision);
-            if is_text_only {
-                return None;
-            }
-            // BİLGE models have no same-family small sibling: a translate request must not
-            // silently land on a general chat model.
-            if current.is_some_and(|m| m.hf_repo.starts_with("BILGEM-AI/")) {
-                return None;
-            }
-            if matches!(
-                current_model_id,
-                "huihui-qwen38-27b-abliterated"
-                    | "qwen38-27b-heretic-ara"
-                    | "huihui-qwen3-vl-32b-abliterated"
-                    | "qwen38-27b"
-                    | "qwen3-vl-32b-instruct"
-            ) || cur_vram >= 20.0
-            {
-                // An official model only falls back to an official one, and vice versa.
-                Some(if cur_uncensored {
-                    "gemma-4-12b-it-uncensored"
-                } else {
-                    "gemma-4-12b-it"
-                })
-            } else {
-                None
-            }
-        }
-        ServiceId::TtsTr | ServiceId::Blender => None,
+    catalog: &'a [ModelEntry],
+) -> Option<&'a str> {
+    let current = catalog.iter().find(|m| m.service == service && m.id == current_model_id)?;
+    if current.hf_repo.starts_with("BILGEM-AI/") {
+        return None;
     }
+    let target = match service {
+        ServiceId::Flux if current.vram_gb > 24.0
+            || current.hf_repo == "unsloth/Krea-2-Turbo"
+            || current.id == "flux-2-dev-bnb-4bit" => "krea-2-turbo-bnb-4bit-standard",
+        ServiceId::QwenVl if current.supports_vision && current.vram_gb >= 20.0 => "gemma-4-12b-it",
+        _ => return None,
+    };
+    if !current.uncensored {
+        return Some(target);
+    }
+    // Local variants must never silently switch to a standard model.
+    catalog.iter().find(|m| {
+        m.service == service && m.uncensored && m.id != current.id
+            && m.recommended_gpu == GpuType::L4 && m.vram_gb < current.vram_gb
+            && (!current.supports_vision || m.supports_vision)
+    }).map(|m| m.id.as_str())
 }
 
 impl AppConfig {
@@ -1137,6 +1078,21 @@ pub(crate) fn materialize_embedded_workers(dest: &Path) -> std::io::Result<PathB
 /// falling back to curated defaults, and appends user `custom_models`.
 pub fn load_merged_catalog(custom_models: &[ModelEntry]) -> Vec<ModelEntry> {
     let mut catalog = load_base_catalog();
+    // Read only at runtime. Packaged binaries have no source checkout beside target/.
+    if let Some(path) = std::env::var_os("COLAB_DASHBOARD_LOCAL_CATALOG").map(PathBuf::from)
+        .or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            let target = exe.ancestors().find(|p| p.ends_with("src-tauri/target"))?;
+            Some(target.parent()?.parent()?.join("colab-workers/models_catalog.local.json"))
+        })
+    {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            match parse_catalog_json(&raw) {
+                Ok(entries) => append_local_models(&mut catalog, entries),
+                Err(err) => eprintln!("Invalid local model catalog: {err}"),
+            }
+        }
+    }
     for custom in custom_models {
         let mut entry = custom.clone();
         entry.is_custom = true;
@@ -1147,6 +1103,17 @@ pub fn load_merged_catalog(custom_models: &[ModelEntry]) -> Vec<ModelEntry> {
         }
     }
     catalog
+}
+
+fn append_local_models(catalog: &mut Vec<ModelEntry>, entries: Vec<ModelEntry>) {
+    for mut entry in entries {
+        if entry.id.trim().is_empty() || entry.service == ServiceId::Blender
+            || catalog.iter().any(|m| m.id == entry.id) {
+            continue;
+        }
+        entry.is_default = false;
+        catalog.push(entry);
+    }
 }
 
 pub fn load_base_catalog() -> Vec<ModelEntry> {
@@ -1209,8 +1176,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 34.0,
-            description_en: "8-step Krea 2 Turbo as released, without the refusal-reduction LoRA.".to_string(),
-            description_tr: "Ret azaltma LoRA'sı olmadan, yayımlandığı haliyle 8 adımlı Krea 2 Turbo.".to_string(),
+            description_en: "8-step Krea 2 Turbo as released, without an adapter.".to_string(),
+            description_tr: "LoRA olmadan, yayımlandığı haliyle 8 adımlı Krea 2 Turbo.".to_string(),
             supports_vision: false,
             supports_voice_clone: false,
             supports_image_reference: true,
@@ -1224,58 +1191,6 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             custom_allowed: true,
             is_custom: false,
             is_default: true,
-        },
-        ModelEntry {
-            id: "huihui-qwen38-27b-abliterated".to_string(),
-            service: ServiceId::QwenVl,
-            name: "Huihui Qwen3.8 27B (Abliterated)".to_string(),
-            hf_repo: "huihui-ai/Huihui-Qwen3.8-27B-abliterated".to_string(),
-            source: ModelSource::HuggingFace,
-            drive_path: None,
-            model_format: None,
-            recommended_gpu: GpuType::A100,
-            vram_gb: 20.0,
-            description_en: "Flagship abliterated 27B vision-language model (4-bit on A100, BF16 on H100).".to_string(),
-            description_tr: "Amiral gemisi sansürsüz 27B görsel-dil modeli (A100'de 4-bit, H100'de BF16).".to_string(),
-            supports_vision: true,
-            supports_voice_clone: false,
-            supports_image_reference: false,
-            max_reference_images: 0,
-            default_voice: None,
-            default_language: None,
-            supported_languages: Vec::new(),
-            default_lora: None,
-            requires_hf_token: false,
-            uncensored: true,
-            custom_allowed: true,
-            is_custom: false,
-            is_default: false,
-        },
-        ModelEntry {
-            id: "krea-2-turbo-uncensored".to_string(),
-            service: ServiceId::Flux,
-            name: "Krea 2 Turbo (Uncensored + Refusal LoRA)".to_string(),
-            hf_repo: "unsloth/Krea-2-Turbo".to_string(),
-            source: ModelSource::HuggingFace,
-            drive_path: None,
-            model_format: None,
-            recommended_gpu: GpuType::A100,
-            vram_gb: 34.0,
-            description_en: "8-step Krea-2-Turbo paired with TextFusion refusal-reduction LoRA for uncensored generation.".to_string(),
-            description_tr: "Sansürsüz üretim için TextFusion ret-azaltma LoRA'lı 8 adımlı Krea-2-Turbo.".to_string(),
-            supports_vision: false,
-            supports_voice_clone: false,
-            supports_image_reference: true,
-            max_reference_images: 4,
-            default_voice: None,
-            default_language: None,
-            supported_languages: Vec::new(),
-            default_lora: Some("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora".to_string()),
-            requires_hf_token: false,
-            uncensored: true,
-            custom_allowed: true,
-            is_custom: false,
-            is_default: false,
         },
         ModelEntry {
             id: "flux-2-dev-bnb-4bit".to_string(),
@@ -1866,11 +1781,7 @@ mod tests {
         assert_eq!(flux_cfg.gpu, GpuType::A100);
 
         let fallback = fallback_catalog();
-        assert!(fallback.iter().any(|m| {
-            m.id == "huihui-qwen38-27b-abliterated"
-                && m.hf_repo == "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
-                && !m.is_default
-        }));
+
         // No uncensored model is ever the default, in either catalog; each default selection
         // exists in both and is the entry flagged `is_default`.
         for catalog in [fallback_catalog(), parse_catalog_json(include_str!("../../colab-workers/models_catalog.json")).unwrap()] {
@@ -1880,13 +1791,7 @@ mod tests {
                 assert!(entry.is_default && !entry.uncensored, "{}", entry.id);
             }
         }
-        assert!(fallback.iter().any(|m| {
-            m.id == "krea-2-turbo-uncensored"
-                && m.hf_repo == "unsloth/Krea-2-Turbo"
-                && m.default_lora.as_deref()
-                    == Some("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora")
-                && !m.is_default
-        }));
+
         assert!(fallback.iter().any(|m| {
             m.id == "flux-2-dev-bnb-4bit" && m.hf_repo == "diffusers/FLUX.2-dev-bnb-4bit"
         }));
@@ -2094,14 +1999,9 @@ mod tests {
             .expect("shipped catalog parses");
         let fb = |service, id: &str| fast_tier_fallback_model_id(service, id, &shipped);
         // Uncensored stays uncensored, official stays official.
-        assert_eq!(fb(ServiceId::QwenVl, "huihui-qwen38-27b-abliterated"), Some("gemma-4-12b-it-uncensored"));
         assert_eq!(fb(ServiceId::QwenVl, "qwen38-27b"), Some("gemma-4-12b-it"));
         assert_eq!(fb(ServiceId::QwenVl, "qwen3-vl-32b-instruct"), Some("gemma-4-12b-it"));
-        assert_eq!(fb(ServiceId::Flux, "krea-2-turbo-uncensored"), Some("krea-2-turbo-bnb-4bit"));
         assert_eq!(fb(ServiceId::Flux, "krea-2-turbo-standard"), Some("krea-2-turbo-bnb-4bit-standard"));
-        assert_eq!(fb(ServiceId::Flux, "qwen-image-21-uncensored-omni"), Some("krea-2-turbo-bnb-4bit"));
-        assert_eq!(fb(ServiceId::Flux, "flux-1-dev-uncensored-merged"), Some("krea-2-turbo-bnb-4bit"));
-        assert_eq!(fb(ServiceId::Flux, "krea-2-raw-uncensored"), Some("krea-2-turbo-bnb-4bit"));
         // A BİLGE request is never swapped for another model family.
         assert_eq!(fb(ServiceId::QwenVl, "bilge-gemma3-27b-translate"), None);
         assert_eq!(fb(ServiceId::QwenVl, "bilge-9b-base"), None);
@@ -2123,22 +2023,22 @@ mod tests {
     }
 
     #[test]
+    fn local_catalog_extends_without_replacing_defaults() {
+        let mut catalog = fallback_catalog();
+        let mut extra = catalog[0].clone();
+        let count = catalog.len();
+        extra.id = "development-model".into();
+        append_local_models(&mut catalog, vec![extra.clone(), extra]);
+        assert_eq!(catalog.len(), count + 1);
+        assert!(!catalog[count].is_default);
+    }
+
+    #[test]
     fn shipped_catalog_parses_with_blender_entries_and_is_used_instead_of_fallback() {
         let shipped = parse_catalog_json(include_str!("../../colab-workers/models_catalog.json"))
             .expect("models_catalog.json must parse; a missing `name` drops the whole file");
-        assert_eq!(shipped.len(), 40);
-        for (id, repo, min_vram) in [
-            ("qwen-image-21-uncensored-omni", "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", 34.0),
-            ("flux-1-dev-uncensored-merged", "shauray/FLUX-UNCENSORED-merged", 34.0),
-            ("krea-2-raw-uncensored", "unsloth/Krea-2-Raw", 36.0),
-        ] {
-            let entry = shipped.iter().find(|m| m.id == id).expect(id);
-            assert_eq!(entry.service, ServiceId::Flux);
-            assert_eq!(entry.hf_repo, repo);
-            assert_eq!(entry.recommended_gpu, GpuType::A100);
-            assert!(entry.vram_gb >= min_vram, "{id}");
-            assert!(entry.uncensored && !entry.is_default && !entry.requires_hf_token, "{id}");
-        }
+        assert_eq!(shipped.len(), 25);
+        assert!(shipped.iter().all(|m| !m.uncensored));
         let blender: Vec<&ModelEntry> =
             shipped.iter().filter(|m| m.service == ServiceId::Blender).collect();
         assert_eq!(blender.len(), 2);

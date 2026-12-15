@@ -51,7 +51,7 @@ def test_t1_f8_01_catalog_schema_has_a100_h100_quality_defaults_and_l4_t4_altern
 
     # Verify upgraded R4 quality-first defaults are present in catalog
     repos = {e.get("hf_repo") for e in catalog}
-    assert "huihui-ai/Huihui-Qwen3.8-27B-abliterated" in repos, (
+    assert "Qwen/Qwen3.8-27B" in repos, (
         f"Upgraded qwen_vl A100/H100 default missing from models_catalog.json: {repos}"
     )
     assert "diffusers/FLUX.2-dev-bnb-4bit" in repos, (
@@ -74,12 +74,12 @@ def test_t1_f8_02_default_config_and_gateway_v1_models_expose_upgraded_defaults(
     r = httpx.get(f"{dash.openai_base}/models", timeout=5.0)
     assert r.status_code == 200
     exposed_ids = {m["id"] for m in r.json()["data"]}
-    assert exposed_ids.issubset(expected_ids | {"qwen25-vl-7b-abliterated", "flux-1-dev-bnb-4bit", "coqui-xtts-v2-tr"})
+    assert exposed_ids.issubset(expected_ids | {"qwen25-vl-7b", "flux-1-dev-bnb-4bit", "coqui-xtts-v2-tr"})
     assert len(exposed_ids) >= 3
 
     st = dash.read_resource_json("colab://status")
     cat_repos = {e["hf_repo"] for e in st.get("catalog", [])}
-    assert "huihui-ai/Huihui-Qwen3.8-27B-abliterated" in cat_repos
+    assert "Qwen/Qwen3.8-27B" in cat_repos
     assert "diffusers/FLUX.2-dev-bnb-4bit" in cat_repos
 
 
@@ -91,9 +91,9 @@ def test_t1_f8_03_qwen_vl_worker_loads_and_serves_upgraded_chat_vision_models(
 ) -> None:
     """T1-F8-03: qwen_vl_server.py loads upgraded Qwen3.8-27B and Gemma/Qwen3-VL alternatives cleanly."""
     for repo in (
-        "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
-        "huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated",
-        "TrevorJS/gemma-4-12B-it-uncensored",
+        "Qwen/Qwen3.8-27B",
+        "Qwen/Qwen3-VL-8B-Instruct",
+        "google/gemma-4-12B-it",
     ):
         wp = start_worker("qwen_vl", model=repo)
         r = httpx.post(
@@ -155,14 +155,14 @@ def test_t1_f8_05_ui_service_card_renders_gpu_tiers_and_upgraded_defaults(
     # Verify upgraded R4 catalog repos are present in catalog and surfaced in model DarkSelect
     catalog = ui.state["catalog"]
     repos = {m.get("hf_repo") for m in catalog}
-    assert "huihui-ai/Huihui-Qwen3.8-27B-abliterated" in repos, (
+    assert "Qwen/Qwen3.8-27B" in repos, (
         f"Upgraded qwen_vl A100/H100 default missing from UI catalog: {repos}"
     )
     assert "diffusers/FLUX.2-dev-bnb-4bit" in repos, (
         f"Upgraded flux A100/H100 default missing from UI catalog: {repos}"
     )
 
-    qwen_up = next(m for m in catalog if m.get("hf_repo") == "huihui-ai/Huihui-Qwen3.8-27B-abliterated")
+    qwen_up = next(m for m in catalog if m.get("hf_repo") == "Qwen/Qwen3.8-27B")
     model_trigger = grid.locator("button.dark-select-trigger[aria-label='Model']").first
     model_trigger.click()
     model_menu = ui.page.locator(".dark-select-menu").first

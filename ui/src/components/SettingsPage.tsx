@@ -68,6 +68,7 @@ interface SettingsPageProps {
   onAddCustomModel?: (model: ModelEntry) => Promise<void>;
   onRemoveCustomModel?: (modelId: string) => Promise<void>;
   onOpenModelsPage?: () => void;
+  onOpenDriveCachePage?: () => void;
   onResetAllTours: () => Promise<void>;
   onOpenOnboarding?: () => void;
   onConnectDrive?: () => Promise<DriveConnectionState | void>;
@@ -112,6 +113,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   t,
   onSaveConfig,
   onOpenModelsPage,
+  onOpenDriveCachePage,
   onResetAllTours,
   onOpenOnboarding,
   onConnectDrive,
@@ -577,6 +579,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         hidden={section !== 'access'}
       >
         <DriveCacheSection
+          key={activeAccountId}
           draft={draft}
           setDraft={setDraft}
           config={config}
@@ -592,6 +595,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           saved={savedFlag}
           onConnectDrive={onConnectDrive}
           onConfirmDriveAuth={onConfirmDriveAuth}
+          onOpenDriveCachePage={onOpenDriveCachePage}
         />
       </div>
 

@@ -4,6 +4,67 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
+## v0.6.0 (2026-12-16)
+
+### English
+
+- **Google Drive** now uses the Drive API directly on the desktop. After upgrading,
+  reconnect under **Settings → Model access → Google Drive** and grant access in
+  the browser. You can cancel the wait and retry. The cache switch, desktop login
+  and Colab mount each have their own status.
+- **Drive Cache** shows account storage, model sizes, file paths and modification
+  times without starting a VM. Search and filter cached models, check their files
+  against the saved manifest and move a verified copy to Trash after stopping services.
+- **Models** skips unrelated helper scripts when downloading custom Hugging Face
+  models. Models requiring remote code remain blocked. The wizard shows the declared
+  architecture and stops before saving if no supported single GPU has enough memory.
+- **Blender** uses Colab's native Drive mount. A local sync can leave the upload
+  unverified. Check Drive before stopping the VM.
+- **System tray** asks for confirmation before stopping all VMs or quitting the app.
+- **SSH tunnels** check the target session before connecting to avoid accidentally
+  starting a billable CPU VM (#14, thanks to @berkay-aydnn).
+- **MCP** handles concurrent requests over stdio. Image generation supports negative
+  prompts and up to four reference images, including local files through MCP
+  (#15, thanks to @berkay-aydnn).
+- **Bilge** model entries and the README flag public demo and “Built with Bilge”
+  attribution terms to review before publishing.
+- **Model catalog** ships with 25 entries. If your previous selection is missing
+  after upgrading, choose another model for that service. When running from source,
+  you can add entries to the optional [local catalog](https://github.com/mbilalbenli/colab-dashboard/blob/v0.6.0/README.md#local-catalog).
+  These entries stay on your machine and are excluded from the binary.
+
+### Türkçe
+
+- **Google Drive** masaüstünde doğrudan Drive API’sini kullanıyor. Güncellemeden
+  sonra **Ayarlar → Model erişimi → Google Drive** bölümünden yeniden bağlanıp
+  tarayıcıda izin verin. Beklemeyi iptal edip tekrar deneyebilirsiniz. Önbelleğin,
+  masaüstü oturumunun ve Colab bağlantısının durumları ayrı gösteriliyor.
+- **Drive Önbelleği** sayfasında sanal makine başlatmadan depolama kullanımını,
+  model boyutlarını, dosya yollarını ve değişiklik tarihlerini görebilirsiniz.
+  Modelleri arayıp filtreleyebilir, dosyaları kayıtlı listeyle karşılaştırabilir
+  ve servisleri durdurduktan sonra doğrulanmış kopyayı çöp kutusuna taşıyabilirsiniz.
+- **Modeller** sihirbazı Hugging Face’ten model indirirken gereksiz yardımcı
+  betikleri atlıyor. Uzak kod gerektiren modeller engellenmeye devam ediyor.
+  Sihirbaz, modelin bildirdiği mimariyi gösteriyor ve desteklenen GPU’ların
+  hiçbiri tek başına yeterli belleğe sahip değilse kaydetmeyi engelliyor.
+- **Blender** Colab’ın yerleşik Drive bağlantısını kullanıyor. Yerel eşitlemeden
+  sonra yükleme henüz doğrulanmamış olabilir. Sanal makineyi durdurmadan önce
+  dosyanın Drive’a ulaştığını kontrol edin.
+- **Sistem tepsisi** tüm sanal makineleri durdurmadan veya uygulamadan çıkmadan
+  önce onay istiyor.
+- **SSH tünelleri** yanlışlıkla ücretli bir CPU makinesi başlatmamak için bağlantı
+  öncesinde hedef oturumu kontrol ediyor (#14, katkısı için @berkay-aydnn’a teşekkürler).
+- **MCP** artık stdio üzerinden eşzamanlı istekleri işliyor. Görsel üretiminde
+  negatif istem ve en fazla dört referans görseli kullanabilirsiniz. MCP üzerinden
+  yerel dosyalar da seçebilirsiniz (#15, katkısı için @berkay-aydnn’a teşekkürler).
+- **Bilge** modellerinin açıklamalarında ve README’de, herkese açık bir demo
+  yayımlamadan önce lisans koşullarını ve “Built with Bilge” ibaresine ilişkin
+  kuralları incelemeniz hatırlatılıyor.
+- **Model kataloğu** 25 seçenek sunuyor. Güncellemeden sonra önceki seçiminiz
+  listede yoksa ilgili servis için başka bir model seçin. Uygulamayı kaynak koddan
+  çalıştırıyorsanız isteğe bağlı [yerel kataloğa](https://github.com/mbilalbenli/colab-dashboard/blob/v0.6.0/README.md#local-catalog) model
+  ekleyebilirsiniz. Bu kayıtlar bilgisayarınızda kalır ve uygulamaya gömülmez.
+
 ## v0.5.1 (2026-12-15)
 
 ### English
@@ -17,7 +78,6 @@ Turkish (Türkçe). Older releases are described on the
   same view. Changing language never starts a VM or silently switches models. If the
   selected model is incompatible, pick a matching one before generating audio.
 - **New speech options** include Kokoro-82M, Qwen3-TTS 1.7B CustomVoice and F5-TTS v1 Base.
-  The image catalog adds Qwen-Image 2.1 Uncensored Omni, FLUX.1-dev Uncensored and Krea 2 Raw.
 - **Linux** uses a native player when missing GStreamer plugins could crash the speech
   preview. Downloads remain available without a player. The source launcher now shows
   startup and build progress and focuses an existing up-to-date window.
@@ -33,7 +93,6 @@ Turkish (Türkçe). Older releases are described on the
   Dili değiştirmek sanal makine başlatmaz veya modeli kendiliğinden değiştirmez.
   Mevcut model uyumsuzsa ses üretmeden önce uygun bir model seçin.
 - **Ses kataloğuna** Kokoro-82M, Qwen3-TTS 1.7B CustomVoice ve F5-TTS v1 Base eklendi.
-  Görsel kataloğunda Qwen-Image 2.1 Uncensored Omni, FLUX.1-dev Uncensored ve Krea 2 Raw var.
 - **Linux’ta** eksik GStreamer eklentilerinin ses önizlemesini çökertmesini önlemek için
   sistem oynatıcısı kullanılır. Oynatıcı yoksa dosyayı indirebilirsiniz. Kaynak koddan
   başlatırken açılış ve derleme ilerlemesi gösterilir. Güncel uygulama açıksa öne gelir.
@@ -65,8 +124,7 @@ Turkish (Türkçe). Older releases are described on the
   VM a start obtained, the start goes back to requesting a machine (twice at most) instead of
   failing. Not for a machine you picked yourself, and not for Blender.
 - **Defaults are official models.** New installs start on Qwen3.8 27B (official) and Krea 2 Turbo
-  (standard) instead of the abliterated / refusal-reduction variants, which stay in the list as
-  an opt-in. A model you already selected is kept as it is.
+  (standard). Existing model selections are preserved.
 - **No more silent GPU switch.** With no fallback GPU selected, a start used to walk on to other
   accelerators by itself (A100 → H100 → G4), which could land on a far more expensive machine.
   It now waits for the GPU you chose. While it waits, the card asks whether another GPU may be
@@ -107,17 +165,14 @@ Turkish (Türkçe). Older releases are described on the
   on the VM was ignored, so "Timed out after 300s waiting for … /health" gave no clue. The
   failure is now logged and added to the error. A worker that is still writing its log (a slow
   dependency install) is no longer cut off at 300 seconds.
-- **Official (censored) models.** The chat catalog now also lists the vendors' original releases
-  next to the abliterated ones: Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct, Qwen3.6 35B-A3B,
-  Gemma 4 12B IT and Gemma 4 E4B IT. Image generation gains Krea 2 Turbo without the
-  refusal-reduction LoRA (A100 and 4-bit L4 builds).
+- **Official models.** The chat catalog adds Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct,
+  Qwen3.6 35B-A3B, Gemma 4 12B IT and Gemma 4 E4B IT. Image generation adds Krea 2 Turbo
+  for A100 and a 4-bit version for L4.
 - **BİLGE (TÜBİTAK BİLGEM).** `BILGEM-AI/Bilge-9B-base` (Turkish 9B base model, not chat-tuned)
   and `BILGEM-AI/Bilge-gemma3-27b-translate` (TR↔EN translation, accepts images), released on
   11 December 2026. Both are gated: accept the Bilge Community License on Hugging Face and set a
   token. Base models without a chat template get a ChatML prompt and no repetition penalty.
-- **Uncensored / Official tag.** Every chat and image model carries an `uncensored` flag, shown on
-  the service card. The automatic L4 capacity fallback keeps it, and never moves a BİLGE request
-  to another model family.
+- **L4 fallback** keeps BİLGE requests in the same model family.
 - **Local API: web pages on other sites are refused.** The OpenAI / Anthropic / MCP routes used
   to send permissive CORS headers, so any page open in your browser could call
   `http://127.0.0.1:8765`; with the API key cleared that was enough to start a paid VM through
@@ -168,9 +223,8 @@ Turkish (Türkçe). Older releases are described on the
 - **Başlatma sırasında kaybolan makine yeniden istenir.** Başlatmanın aldığı makine Colab
   listesinden düşerse başlatma hata vermek yerine makine istemeye geri döner (en fazla iki kez).
   Elle seçtiğiniz makine ve Blender için geçerli değildir.
-- **Varsayılanlar resmî modeller.** Yeni kurulumlar abliterated / ret-azaltma sürümleri yerine
-  Qwen3.8 27B (resmî) ve Krea 2 Turbo (standart) ile başlar; sansürsüz sürümler listede isteğe
-  bağlı olarak durur. Daha önce seçtiğiniz model olduğu gibi kalır.
+- **Varsayılanlar resmî modeller.** Yeni kurulumlar Qwen3.8 27B (resmî) ve Krea 2 Turbo
+  (standart) ile başlar. Daha önce seçtiğiniz model olduğu gibi kalır.
 - **Sessiz GPU değişimi yok.** Yedek GPU seçilmemişken başlatma kendiliğinden başka
   hızlandırıcılara geçiyordu (A100 → H100 → G4) ve çok daha pahalı bir makineye düşebiliyordu.
   Artık seçtiğiniz GPU'yu bekler. Beklerken kart, başka bir GPU'nun da denenip denenmeyeceğini
@@ -209,18 +263,15 @@ Turkish (Türkçe). Older releases are described on the
   okunamaması yok sayılıyordu; "Timed out after 300s waiting for … /health" hiçbir ipucu
   vermiyordu. Hata artık günlüğe yazılır ve mesaja eklenir. Loguna hâlâ yazan bir worker
   (yavaş bağımlılık kurulumu) 300 saniyede kesilmez.
-- **Resmî (sansürlü) modeller.** Sohbet kataloğu artık sansürsüz sürümlerin yanında üreticilerin
-  orijinal sürümlerini de listeliyor: Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct, Qwen3.6
-  35B-A3B, Gemma 4 12B IT ve Gemma 4 E4B IT. Görsel üretime ret azaltma LoRA'sı olmayan Krea 2
-  Turbo eklendi (A100 ve 4-bit L4).
+- **Resmî modeller.** Sohbet kataloğuna Qwen3.8 27B, Qwen3-VL 32B / 8B / 4B Instruct,
+  Qwen3.6 35B-A3B, Gemma 4 12B IT ve Gemma 4 E4B IT eklendi. Görsel üretime A100 için
+  Krea 2 Turbo ve L4 için bu modelin 4 bitlik sürümü eklendi.
 - **BİLGE (TÜBİTAK BİLGEM).** 11 Aralık 2026'da yayımlanan `BILGEM-AI/Bilge-9B-base` (Türkçe 9B
   temel model, sohbet için eğitilmemiş) ve `BILGEM-AI/Bilge-gemma3-27b-translate` (TR↔EN çeviri,
   görsel kabul eder). İkisi de erişim onaylı: Hugging Face'te Bilge Topluluk Lisansı'nı kabul edip
   token girin. Sohbet şablonu olmayan temel modeller ChatML istemiyle ve tekrar cezası olmadan
   çalışır.
-- **Sansürsüz / Resmî etiketi.** Her sohbet ve görsel modelinde `uncensored` bayrağı var; servis
-  kartında gösterilir. Otomatik L4 kapasite yedeği bu bayrağı korur ve bir BİLGE isteğini başka
-  model ailesine taşımaz.
+- **L4’e otomatik geçiş** BİLGE isteklerini aynı model ailesinde tutar.
 - **Yerel API: başka sitelerdeki web sayfaları reddediliyor.** OpenAI / Anthropic / MCP rotaları
   serbest CORS başlıkları gönderiyordu; tarayıcınızda açık olan herhangi bir sayfa
   `http://127.0.0.1:8765` adresini çağırabiliyordu. API anahtarı silinmişse bu, `/mcp` üzerinden

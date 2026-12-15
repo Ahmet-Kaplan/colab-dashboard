@@ -12,11 +12,34 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 pub const TRAY_ICON_ID: &str = "colab-dashboard-tray";
 pub const TRAY_DETAIL_WINDOW_LABEL: &str = "tray-detail";
+pub const MAIN_WINDOW_LABEL: &str = "main";
+pub const TRAY_CONFIRM_ACTION_EVENT: &str = "tray-confirm-action";
 
 pub const MENU_ID_DETAILS: &str = "tray_details";
 pub const MENU_ID_SHOW: &str = "show";
 pub const MENU_ID_KILL_ALL: &str = "kill_all";
 pub const MENU_ID_QUIT: &str = "quit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayDestructiveAction {
+    KillAll,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TrayConfirmRequest {
+    pub action: TrayDestructiveAction,
+}
+
+fn confirmation_for(menu_id: &str) -> Option<TrayConfirmRequest> {
+    let action = match menu_id {
+        MENU_ID_KILL_ALL => TrayDestructiveAction::KillAll,
+        MENU_ID_QUIT => TrayDestructiveAction::Quit,
+        _ => return None,
+    };
+    Some(TrayConfirmRequest { action })
+}
 
 pub const APP_ICON_PNG_512: &[u8] = include_bytes!("../icons/icon.png");
 pub const APP_ICON_PNG_128: &[u8] = include_bytes!("../icons/128x128.png");
@@ -368,23 +391,52 @@ pub fn detail_window_title(turkish: bool) -> &'static str {
     }
 }
 
-/// Runs "Stop all VMs" from the tray. A failure is logged and surfaced as an OS notification,
-/// because the tray has no other UI to show it and surviving VMs keep billing.
-pub async fn kill_all_from_tray(state: &Arc<AppState>) {
-    if let Err(e) = crate::colab::kill_all_vms(state).await {
+/// Shows, unminimizes, and focuses the main dashboard window if it exists.
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
+/// Shows/focuses the main window and dispatches a confirmation request to it.
+/// If the main window or frontend listener is absent, nothing destructive executes.
+pub fn dispatch_tray_confirm_to_main(app: &AppHandle, req: &TrayConfirmRequest) {
+    show_main_window(app);
+    let _ = app.emit_to(MAIN_WINDOW_LABEL, TRAY_CONFIRM_ACTION_EVENT, req);
+}
+
+pub fn handle_tray_menu_event(app: &AppHandle, menu_id: &str) {
+    match menu_id {
+        MENU_ID_DETAILS => open_or_focus_detail_window(app),
+        MENU_ID_SHOW => show_main_window(app),
+        _ => {
+            if let Some(request) = confirmation_for(menu_id) {
+                dispatch_tray_confirm_to_main(app, &request);
+            }
+        }
+    }
+}
+
+/// Notify on failed dashboard shutdown even if the user has hidden the window again.
+pub async fn stop_all_with_notification(state: &Arc<AppState>) -> Result<(), String> {
+    let result = crate::colab::kill_all_vms(state).await;
+    if let Err(e) = &result {
         state
             .push_log(
                 None,
                 crate::state::LogLevel::Error,
-                format!("Tray Kill All VMs failed: {e}"),
+                format!("Dashboard Kill All VMs failed: {e}"),
             )
             .await;
         crate::notifications::send_system_notification(
             state,
-            crate::notifications::NotificationEvent::KillAllFailed { reason: e },
+            crate::notifications::NotificationEvent::KillAllFailed { reason: e.clone() },
         )
         .await;
     }
+    result
 }
 
 /// Opens or focuses the compact Resource Details window triggered from the system tray.
@@ -613,6 +665,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn destructive_menu_actions_always_request_explicit_confirmation() {
+        for (id, action) in [(MENU_ID_KILL_ALL, "kill_all"), (MENU_ID_QUIT, "quit")] {
+            let request = confirmation_for(id).unwrap();
+            assert_eq!(serde_json::to_value(request).unwrap(), serde_json::json!({"action": action}));
+        }
+        for id in [MENU_ID_SHOW, MENU_ID_DETAILS, "unknown"] {
+            assert!(confirmation_for(id).is_none());
+        }
+    }
+
+    #[test]
     fn detail_window_title_is_localized() {
         assert_eq!(detail_window_title(false), "Colab Dashboard — Resource Details");
         assert_eq!(detail_window_title(true), "Colab Dashboard — Kaynak Detayları");
@@ -640,7 +703,7 @@ sys.exit(0)
             language: "tr".to_string(),
             ..AppConfig::default()
         });
-        kill_all_from_tray(&state).await;
+        stop_all_with_notification(&state).await.unwrap_err();
         let sent = state.sent_notifications();
         assert_eq!(sent.len(), 1, "failed Kill All must notify: {sent:?}");
         assert_eq!(sent[0].title, "Tüm VM'ler Durdurulamadı");
@@ -650,7 +713,7 @@ sys.exit(0)
             .read()
             .await
             .iter()
-            .any(|l| l.message.contains("Tray Kill All VMs failed")));
+            .any(|l| l.message.contains("Dashboard Kill All VMs failed")));
     }
     use crate::config::AppConfig;
     use crate::machines::{GpuLoad, MachineInfo, MachineLoad};

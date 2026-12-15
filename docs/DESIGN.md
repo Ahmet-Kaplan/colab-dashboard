@@ -4,7 +4,9 @@ The desktop app uses the palette, spacing and type defined in [theme.css](../ui/
 
 Use page tabs to separate General, Model access, Accounts, Models, API & MCP and Updates. Keep the selected tab visually distinct from keyboard focus. The header Save action applies to the whole draft. Keep controls reachable in narrow windows in both Turkish and English.
 
-Within Model access, show one step at a time. Allow direct selection as well as sequential navigation. Keep the optional OAuth client behind a disclosure in the Google Drive step. Review should show whether credentials are configured without displaying their values and offer a way back to each step.
+Within Model access, show one step at a time. Allow direct selection as well as sequential navigation. Distinguish desktop authorization for the Drive API from runtime approval. Keep the optional OAuth client behind a disclosure in the Google Drive step. Review should show whether credentials are configured without displaying their values and offer a way back to each step.
+
+Label the cache switch, VM mount and desktop login separately. During desktop sign-in, show that the app is waiting for the browser and offer Cancel. Keep the error and next action beside the affected connection.
 
 Use one label per field. Keep feedback near the action that needs it. Show an authorization link as an action with a readable name and provide a copy action. Mask credentials when a panel is opened.
 
@@ -16,10 +18,17 @@ See [the component catalog](COMPONENTS.md) for ownership and [state transitions]
 - Error boxes keep copy concise and actionable: no raw Python tracebacks, no arbitrary URL dumps, no eyebrow text, and no irrelevant GPU/retry hints on Hugging Face or account authentication errors.
 - Dashboard service start failures suppress the duplicate toast only when a matching inline error is displayed on the affected card; rejections that leave the service without a matching inline error still surface a toast.
 
+## Drive cache page
+
+Place Drive cache near Models in the sidebar and link to it from the Google Drive step of Model access. Keep account quota and cache usage distinct. Show repository size and a text status in the list. Reveal individual file paths, sizes and modification times on demand. Keep search, sorting and status filters close to the list.
+
+Name the repository in the trash confirmation and warn that the next start may download its weights again. Keep connection setup in Model access.
+
 ## Dedicated Models page & TTS language hierarchy
 
 - All models (built-in and user-added) live on the dedicated sidebar view (`Models`), constrained to the same `width: min(100%, 1100px)` centered column as Settings. The sidebar `Models` item carries no custom-only count badge; **Settings → Models** remains a neutral shortcut card linking to `Models` without "Custom Hugging Face" framing.
 - Use underline service tabs (`Chat`, `Image`, `TTS`) matching `.settings-tabs`, each showing one flat model list with no separate "Custom Models" heading and no redundant active-service dropdown strip. Pair the list with source filters (`All`, `Hugging Face`, `Google Drive`) and inline row actions (`Use`, plus `Edit`/`Remove` only on user-added models).
+- Show the declared model architecture separately from estimated GPU capacity in the wizard. Avoid implying that inspection proves the model can run. If no single GPU can hold the estimated weights, say so and omit the GPU recommendation.
 - Do not render an always-on credentials strip on `Models` (public Hugging Face models need no token). Surface Google Drive or Hugging Face access actions only when contextually relevant: an empty `Google Drive` filter when Drive is disconnected, gated Hugging Face models/errors, or wizard validation.
 - The add wizard preselects service and source from the current tab/filter, fills the page column width cleanly, and validates safe formats statically (no promise of live GPU validation). Editing an existing custom model uses an editor starting at the Details step with an optional "change location" re-validation path and an optional single-language field for custom TTS (VITS/Piper) checkpoints.
 - Paths, repo IDs, and matched filenames render in JetBrains Mono; validation feedback appears inline near the Validate action using semantic emerald/rose borders paired with text.

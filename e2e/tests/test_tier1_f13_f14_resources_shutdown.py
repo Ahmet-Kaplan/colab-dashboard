@@ -407,7 +407,7 @@ def test_t1_f14_05_real_dashboard_selective_shutdown_terminates_only_target_sess
     r_chat = httpx.post(
         f"{dash.api_base}/v1/chat/completions",
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "messages": [{"role": "user", "content": "Still alive after selective flux stop"}],
         },
         timeout=15.0,

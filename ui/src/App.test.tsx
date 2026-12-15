@@ -105,7 +105,7 @@ function buildDashboard(overrides: Partial<DashboardState> = {}): DashboardState
       mcp_require_approval: false,
       services: {
         qwen_vl: {
-          selected_model_id: 'qwen25-vl-7b-abliterated',
+          selected_model_id: 'qwen25-vl-7b',
           gpu: 'T4',
           high_mem: false,
           idle_timeout_minutes: 15,
@@ -2331,5 +2331,63 @@ describe('App Tauri IPC & Live Events Integration', () => {
     await user.click(await screen.findByRole('option', { name: /idle-l4/ }));
     await user.click(within(card).getByRole('button', { name: translationsEn.services.startOnMachine }));
     await waitFor(() => expect(region).toHaveTextContent('Machine adoption failed'));
+  });
+
+  it('requires explicit confirmation for tray-confirm-action kill_all and quit events without bypassing on repeated or invalid events', async () => {
+    const user = userEvent.setup();
+    currentDashboard.services.qwen_vl.status = 'running';
+    currentDashboard.usage.active_assignments = 1;
+
+    render(<App />);
+    await screen.findByTestId('service-card-qwen_vl');
+    await waitFor(() => expect(listeners.has('tray-confirm-action')).toBe(true));
+
+    const emitTray = (payload: unknown) => listeners.get('tray-confirm-action')?.({ payload });
+
+    // Unknown/invalid payload does nothing
+    act(() => emitTray({ action: 'unknown' }));
+    expect(screen.queryByTestId('shutdown-confirm-dialog')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tray-quit-confirm-dialog')).not.toBeInTheDocument();
+
+    // Tray kill_all opens confirmation dialog; repeated clicks do not bypass or call kill_all_vms
+    act(() => emitTray({ action: 'kill_all' }));
+    act(() => emitTray({ action: 'kill_all' }));
+    expect(await screen.findByTestId('shutdown-confirm-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('tray-confirm-warning')).toHaveTextContent(
+      translationsEn.topbar.trayKillAllWarning
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith('kill_all_vms');
+
+    // Escape dismisses safely
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('shutdown-confirm-dialog')).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith('kill_all_vms');
+
+    // Re-trigger and explicitly confirm -> calls kill_all_vms once
+    act(() => emitTray({ action: 'kill_all' }));
+    await user.click(await screen.findByTestId('confirm-shutdown'));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('kill_all_vms'));
+
+    // Tray quit opens quit confirmation; Cancel prevents confirm_tray_quit
+    act(() =>
+      emitTray({
+        action: 'quit',
+      })
+    );
+    expect(await screen.findByTestId('tray-quit-confirm-dialog')).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith('confirm_tray_quit');
+
+    await user.click(screen.getByTestId('cancel-tray-quit'));
+    expect(screen.queryByTestId('tray-quit-confirm-dialog')).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith('confirm_tray_quit');
+
+    // Re-trigger and explicitly confirm -> calls confirm_tray_quit once
+    act(() =>
+      emitTray({
+        action: 'quit',
+      })
+    );
+    await user.click(await screen.findByTestId('confirm-tray-quit'));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('confirm_tray_quit'));
   });
 });

@@ -130,6 +130,7 @@ impl AccountsStore {
             let _ = ensure_private_dir_if_exists(&acct_dir);
             let _ = enforce_private_file_perms(&acct_dir.join("authorized_user.json"));
             let _ = enforce_private_file_perms(&acct_dir.join("sessions.json"));
+            let _ = enforce_private_file_perms(&acct_dir.join("drive_oauth.json"));
             deduped.push(acct);
         }
 
@@ -162,6 +163,11 @@ impl AccountsStore {
 
     pub fn sessions_path(&self, account_id: &str) -> Option<PathBuf> {
         self.account_dir(account_id).map(|d| d.join("sessions.json"))
+    }
+
+    pub fn drive_oauth_path(&self, account_id: &str) -> Option<PathBuf> {
+        self.account_dir(account_id)
+            .map(|d| d.join("drive_oauth.json"))
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -264,7 +270,7 @@ impl AccountsStore {
     }
 }
 
-fn ensure_private_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), String> {
     if !path.exists() {
         #[cfg(unix)]
         {
@@ -302,7 +308,7 @@ fn ensure_private_dir_if_exists(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         ensure_private_dir(parent)?;
     }
@@ -347,7 +353,7 @@ fn write_private_file(path: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn enforce_private_file_perms(path: &Path) -> Result<(), String> {
+pub(crate) fn enforce_private_file_perms(path: &Path) -> Result<(), String> {
     if path.is_file() {
         #[cfg(unix)]
         {

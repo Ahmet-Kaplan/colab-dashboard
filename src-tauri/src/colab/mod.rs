@@ -1,5 +1,8 @@
 pub mod cli;
 pub mod drive;
+pub mod drive_oauth;
+mod drive_api;
+pub mod drive_inventory;
 pub mod hf_preflight;
 pub mod machine_request;
 pub mod model_validation;
@@ -19,13 +22,13 @@ pub use cli::{
 };
 pub(crate) use cli::is_usage_auth_error;
 pub use drive::{
-    browse_drive_models, clear_persistent_drive_rclone, confirm_drive_auth, connect_drive,
-    inspect_drive_model_path, setup_persistent_drive_rclone,
-    verify_drive_mounted, DriveBrowseResult, DriveCacheEntry,
+    confirm_drive_auth, connect_drive,
+    verify_drive_mounted, DriveBrowseResult, DriveCacheEntry, DriveCacheSummary,
 };
 pub use hf_preflight::inspect_hf_model_repo;
 pub use model_validation::ModelInspectionResult;
-pub(crate) use drive::rclone_conf_client_id;
+pub use drive_oauth::{setup_persistent_drive, clear_persistent_drive};
+pub use drive_api::{browse_drive_models,inspect_drive_cache,inspect_drive_model_path};
 pub use progress::{parse_progress_line, LiveSessionInfo, ParsedProgress};
 pub(crate) use progress::{
     evaluate_worker_health, extract_vm_resources_from_health, WorkerHealthEval,

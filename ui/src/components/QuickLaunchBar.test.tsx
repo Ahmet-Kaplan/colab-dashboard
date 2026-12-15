@@ -21,7 +21,7 @@ function makeServices(): Record<ServiceId, ServiceRuntimeState> {
       service: 'flux',
       status: 'running',
       session_name: 'colabdash-flux',
-      active_model_id: 'krea-2-turbo-uncensored',
+      active_model_id: 'krea-2-turbo-standard',
       local_port: 18002,
       started_at: '2026-12-07T00:00:00Z',
       last_activity_at: '2026-12-07T00:00:00Z',
@@ -128,14 +128,14 @@ describe('QuickLaunchBar', () => {
     expect(onToggleFastMode).toHaveBeenCalledWith(true);
 
     const drivePill = screen.getByTestId('quick-launch-drive-pill');
-    expect(drivePill.textContent).toContain('Connect Permanent Drive');
+    expect(drivePill.textContent).toContain(translations.en.quickLaunch.driveSetupPill);
     fireEvent.click(drivePill);
     expect(onSetupDrive).toHaveBeenCalledTimes(1);
   });
 
   it('shows Drive Ready badge and fallback notice when persistent Drive and fallback are active', () => {
     const services = makeServices();
-    services.flux.fallback_from_model_id = 'krea-2-turbo-uncensored';
+    services.flux.fallback_from_model_id = 'krea-2-turbo-standard';
     render(
       <QuickLaunchBar
         t={translations.en}
@@ -151,7 +151,7 @@ describe('QuickLaunchBar', () => {
 
     expect(screen.getByTestId('quick-launch-drive-pill').textContent).toContain('Drive Ready');
     expect(screen.getByTestId('quick-launch-fallback-notice').textContent).toContain(
-      'krea-2-turbo-uncensored'
+      'krea-2-turbo-standard'
     );
   });
 });

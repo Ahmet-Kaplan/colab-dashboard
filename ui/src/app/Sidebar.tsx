@@ -3,6 +3,7 @@ import {
   Boxes,
   Code2,
   FileText,
+  HardDrive,
   Image as ImageIcon,
   Info,
   LayoutDashboard,
@@ -19,7 +20,7 @@ import { isTauriEnv } from '../api/tauri';
 import type { ValueStore } from '../store/valueStore';
 import { McpAttentionBadge } from './LiveFeedViews';
 
-export type ViewId = TourSectionId | 'router' | 'machines' | 'models';
+export type ViewId = TourSectionId | 'router' | 'machines' | 'models' | 'driveCache';
 
 interface SidebarProps {
   view: ViewId;
@@ -121,6 +122,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <Boxes size={16} />
         <span>{t.nav.models}</span>
+      </button>
+
+      <button
+        type="button"
+        className={`nav-item ${view === 'driveCache' ? 'active' : ''}`}
+        aria-current={view === 'driveCache' ? 'page' : undefined}
+        data-testid="nav-drive-cache"
+        onClick={() => onNavigate('driveCache')}
+      >
+        <HardDrive size={16} />
+        <span>{t.nav.driveCache}</span>
       </button>
 
       <button

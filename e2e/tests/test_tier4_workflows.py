@@ -752,7 +752,7 @@ def test_t4_07_claude_code_and_codex_dual_router_port_rebind_workflow(
     ui.stop()
 
     # Unauthorized clients rejected
-    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     assert httpx.post(f"{dash1.openai_base}/chat/completions", json={"messages": [{"role": "user", "content": "x"}]}, timeout=3.0).status_code in (401, 403)
     assert httpx.post(
         f"{dash1.anthropic_base}/v1/messages",
@@ -817,7 +817,7 @@ def test_t4_08_upgraded_catalog_multiservice_and_release_hygiene_gate(
 ) -> None:
     """T4-08: Release gate combining upgraded A100/H100 catalog models, authenticated dual routers, tour SHA, hygiene, and zero orphans."""
     catalog = json.loads((repo_root / "colab-workers" / "models_catalog.json").read_text(encoding="utf-8"))
-    qwen_up = next(e for e in catalog if e["service"] == "qwen_vl" and e["hf_repo"] == "huihui-ai/Huihui-Qwen3.8-27B-abliterated")
+    qwen_up = next(e for e in catalog if e["service"] == "qwen_vl" and e["hf_repo"] == "Qwen/Qwen3.8-27B")
     flux_up = next(e for e in catalog if e["service"] == "flux" and e["hf_repo"] == "diffusers/FLUX.2-dev-bnb-4bit")
 
     drive_cache = tmp_path / "t408_cache"
@@ -929,7 +929,7 @@ def test_t4_09_multi_vm_resource_inspection_and_selective_shutdown_workflow(
     assert "T4" in (extract_vm_resources(svc_status["tts_tr"])["gpu_model"] or "")
 
     # Authenticated OpenAI + Anthropic inference
-    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     assert httpx.post(
         f"{dash.openai_base}/chat/completions",
         headers=dash.auth_headers(),

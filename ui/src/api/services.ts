@@ -3,6 +3,8 @@ import type {
   ColabSetupStatus,
   DashboardState,
   DriveBrowseResult,
+  DriveCacheInventory,
+  DriveCacheSummary,
   DriveConnectionState,
   GpuType,
   LogEntry,
@@ -18,12 +20,15 @@ import { mockAttachMachine } from './machines';
 import {
   activeMockServices,
   buildMockDashboard,
+  buildMockDriveCacheScope,
   buildMockResources,
   defaultProgress,
   MOCK_CATALOG,
+  mockDriveCacheRepos,
   mockState,
   pushMockLog,
   recalcMockUsage,
+  removeMockDriveCacheRepo,
 } from './mock';
 
 export async function getDashboardState(): Promise<DashboardState> {
@@ -135,30 +140,107 @@ export async function confirmDriveAuth(): Promise<DriveConnectionState> {
   return invoke<DriveConnectionState>('confirm_drive_auth');
 }
 
+export async function cancelDesktopDriveAuth(): Promise<boolean> {
+  return isTauriEnv() ? invoke<boolean>('cancel_desktop_drive_auth') : false;
+}
+
 export async function setupPersistentDrive(): Promise<DriveConnectionState> {
   if (!isTauriEnv()) {
-    return {
-      drive_status: 'configured',
-      drive_auth_url: null,
-      drive_error: null,
-      drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
-      drive_persistent_configured: true,
-    };
+    mockState.drive.drive_persistent_configured = true;
+    return structuredClone(mockState.drive);
   }
   return invoke<DriveConnectionState>('setup_persistent_drive');
 }
 
 export async function clearPersistentDrive(): Promise<DriveConnectionState> {
   if (!isTauriEnv()) {
-    return {
-      drive_status: 'configured',
-      drive_auth_url: null,
-      drive_error: null,
-      drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
-      drive_persistent_configured: false,
-    };
+    mockState.drive.drive_persistent_configured = false;
+    return structuredClone(mockState.drive);
   }
   return invoke<DriveConnectionState>('clear_persistent_drive');
+}
+
+export async function inspectDriveCache(): Promise<DriveCacheSummary> {
+  if (!isTauriEnv()) {
+    return {
+      drive_cache_path: mockState.config.drive_cache_path,
+      remote_subpath: mockState.config.drive_cache_path.replace(/^\/content\/drive\/MyDrive\//, ''),
+      desktop_auth_configured: Boolean(mockState.drive.drive_persistent_configured),
+      exists: Boolean(mockState.drive.drive_persistent_configured) && mockDriveCacheRepos.length > 0,
+      total_bytes: mockState.drive.drive_persistent_configured
+        ? mockDriveCacheRepos.reduce((sum, r) => sum + r.bytes, 0)
+        : 0,
+      file_count: mockState.drive.drive_persistent_configured
+        ? mockDriveCacheRepos.reduce((sum, r) => sum + r.files.length, 0)
+        : 0,
+      drive_used_gb: mockState.drive.drive_persistent_configured ? 42.5 : null,
+      drive_total_gb: mockState.drive.drive_persistent_configured ? 100.0 : null,
+      entries: mockState.drive.drive_persistent_configured
+        ? mockDriveCacheRepos.map((r) => ({
+            name: r.slug,
+            is_dir: true,
+            size_bytes: r.bytes,
+            mod_time: r.files[0]?.modified ?? null,
+          }))
+        : [],
+    };
+  }
+  return invoke<DriveCacheSummary>('inspect_drive_cache');
+}
+
+export async function getDriveCacheInventory(): Promise<DriveCacheInventory> {
+  if (!isTauriEnv()) {
+    const configured = Boolean(mockState.drive.drive_persistent_configured);
+    const repos = configured ? structuredClone(mockDriveCacheRepos) : [];
+    const totalBytes = repos.reduce((sum, repo) => sum + repo.bytes, 0);
+    const fileCount = repos.reduce((sum, repo) => sum + repo.files.length, 0);
+    const cacheGb = totalBytes / 1024 ** 3;
+    const baseUsedGb = 18.7;
+    return {
+      scope: buildMockDriveCacheScope(),
+      summary: {
+        drive_cache_path: mockState.config.drive_cache_path,
+        remote_subpath: mockState.config.drive_cache_path.replace(
+          /^\/content\/drive\/MyDrive\//,
+          ''
+        ),
+        desktop_auth_configured: configured,
+        exists: configured && repos.length > 0,
+        total_bytes: totalBytes,
+        file_count: fileCount,
+        drive_used_gb: configured ? Number((baseUsedGb + cacheGb).toFixed(2)) : null,
+        drive_total_gb: configured ? 100.0 : null,
+        entries: repos.map((r) => ({
+          name: r.slug,
+          is_dir: true,
+          size_bytes: r.bytes,
+          mod_time: r.files[0]?.modified ?? null,
+        })),
+      },
+      repos,
+    };
+  }
+  return invoke<DriveCacheInventory>('drive_cache_inventory');
+}
+
+export async function trashDriveCacheRepo(slug: string, scope: string): Promise<void> {
+  if (!isTauriEnv()) {
+    const expectedScope = buildMockDriveCacheScope();
+    if (scope !== expectedScope) {
+      throw new Error('Drive cache scope changed; refresh and try again.');
+    }
+    const target = mockDriveCacheRepos.find((r) => r.slug === slug);
+    if (!target) {
+      throw new Error(`Cached repository '${slug}' was not found.`);
+    }
+    if (!target.removable) {
+      throw new Error(`Cached repository '${slug}' cannot be moved to Trash.`);
+    }
+    removeMockDriveCacheRepo(slug);
+    pushMockLog(null, 'info', `Moved cached repository ${target.repo_id} to Drive Trash (mock).`);
+    return;
+  }
+  await invoke<void>('trash_drive_cache_repo', { slug, scope });
 }
 
 export async function startService(service: ServiceId): Promise<DashboardState> {
@@ -532,7 +614,6 @@ export async function browseDriveModels(subpath?: string | null): Promise<DriveB
     return {
       current_subpath: clean,
       vm_path: clean ? `/content/drive/MyDrive/${clean}` : '/content/drive/MyDrive',
-      rclone_installed: true,
       desktop_auth_configured: Boolean(mockState.drive.drive_persistent_configured ?? true),
       exists: true,
       entries,

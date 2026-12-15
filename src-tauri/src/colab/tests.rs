@@ -20,54 +20,6 @@ mod inner_tests {
     use tokio::time::timeout;
 
     #[test]
-    fn rclone_mount_script_needs_fuse3_and_never_pipes_the_daemon() {
-        let script = rclone_mount_script("/root/.config/rclone/colabdash.conf");
-        // M0: fuse2's `fusermount` is preinstalled but rclone needs `fusermount3`.
-        assert!(
-            script.contains("if not shutil.which('fusermount3'):\n"),
-            "{script}"
-        );
-        assert!(!script.contains("which('fusermount')"), "{script}");
-        // M0: a `--daemon` child holds captured pipes open -> TimeoutExpired every time.
-        assert!(!script.contains("capture_output"), "{script}");
-        assert!(script.contains("'--daemon'"), "{script}");
-        assert!(
-            script.contains("stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"),
-            "{script}"
-        );
-        assert!(script.contains("except subprocess.TimeoutExpired"));
-        assert!(script
-            .contains("print('RCLONE_MOUNTED=' + str(os.path.ismount('/content/drive/MyDrive')))"));
-        // The script must at least be valid Python (compile only, nothing runs).
-        if let Ok(out) = std::process::Command::new("python3")
-            .args([
-                "-I",
-                "-c",
-                "import sys; compile(sys.stdin.read(), 'mount', 'exec')",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                use std::io::Write;
-                child
-                    .stdin
-                    .take()
-                    .expect("stdin")
-                    .write_all(script.as_bytes())?;
-                child.wait_with_output()
-            })
-        {
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-    }
-
-    #[test]
     fn parses_colab_usage_output() {
         let sample = "\
 Current balance: 2500.00 compute units
@@ -122,7 +74,7 @@ colabdash-qwen_vl A100 Running
             ServiceId::QwenVl,
             "/content/qwen_vl_server.py",
             8000,
-            "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            "Qwen/Qwen2.5-VL-7B-Instruct",
             "fastapi uvicorn",
             &["PORT=8000".to_string()],
             "",
@@ -255,8 +207,8 @@ colabdash-qwen_vl A100 Running
     fn pip_packages_include_tts_engine_deps() {
         let qwen = pip_packages_for_service(
             ServiceId::QwenVl,
-            "huihui-qwen38-27b-abliterated",
-            "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
+            "qwen38-27b",
+            "Qwen/Qwen3.8-27B",
         );
         assert!(qwen.contains("'transformers>=5.2.0,<6'"));
         assert!(qwen.contains("'torchao==0.18.0'"));
@@ -264,7 +216,7 @@ colabdash-qwen_vl A100 Running
 
         let flux = pip_packages_for_service(
             ServiceId::Flux,
-            "krea-2-turbo-uncensored",
+            "krea-2-turbo-standard",
             "unsloth/Krea-2-Turbo",
         );
         assert!(flux.contains("'diffusers==0.43.0'"));
@@ -357,7 +309,7 @@ colabdash-qwen_vl A100 Running
 
         append_default_lora_env(
             &mut env_parts,
-            Some("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"),
+            Some("example/adapter"),
         );
         let cmd = build_remote_launch_command(
             ServiceId::Flux,
@@ -369,7 +321,7 @@ colabdash-qwen_vl A100 Running
             "",
         );
         assert!(
-            cmd.contains("LORA_REPO=") && cmd.contains("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"),
+            cmd.contains("LORA_REPO=") && cmd.contains("example/adapter"),
             "launch command should pass LORA_REPO env: {cmd}"
         );
     }
@@ -647,6 +599,112 @@ sys.exit(0)
 
     use crate::test_support::{MockColabPathGuard, COLAB_PATH_LOCK};
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn existing_mounted_runtime_skips_prompt_and_unattended_unmounted_skips_cleanly() {
+        let _path_guard = COLAB_PATH_LOCK.lock().await;
+        let tmp = std::env::temp_dir().join(format!("colab-drive-reuse-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let flag = tmp.join("mounted.flag");
+        let calls = tmp.join("calls.log");
+        std::fs::write(&flag, "1").unwrap();
+
+        let mock_colab = format!(
+            r#"#!/usr/bin/env python3
+import os, sys
+with open({calls:?}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "exec":
+    _ = sys.stdin.read()
+    if os.path.exists({flag:?}):
+        print('__COLAB_DRIVE_CHECK__{{"mounted": true, "used_gb": 4.2, "total_gb": 15.0, "cache_used_gb": 1.1}}')
+    else:
+        print('__COLAB_DRIVE_CHECK__{{"mounted": false}}')
+    sys.exit(0)
+if cmd == "drivemount":
+    print("UNEXPECTED_DRIVEMOUNT", file=sys.stderr)
+    sys.exit(99)
+sys.exit(0)
+"#,
+            calls = calls.display().to_string(),
+            flag = flag.display().to_string()
+        );
+        let _mock_guard = MockColabPathGuard::new(&mock_colab);
+
+        let cfg = crate::config::AppConfig {
+            use_drive_cache: true,
+            drive_cache_path: "/content/drive/MyDrive/colab-dashboard-cache".to_string(),
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        state
+            .services
+            .write()
+            .await
+            .get_mut(&ServiceId::QwenVl)
+            .unwrap()
+            .status = ServiceStatus::Starting;
+
+        // 1. Interactive start on already-mounted runtime: skips drivemount & prompt.
+        let mounted_interactive = mount_and_verify_drive_with_cancel(
+            &state,
+            Some(ServiceId::QwenVl),
+            "colabdash-qwen-vl",
+            "/content/drive/MyDrive/colab-dashboard-cache",
+            DriveMountRequest::Interactive(None),
+            Some(state.subscribe_service_cancel(ServiceId::QwenVl)),
+            true,
+        )
+        .await
+        .expect("interactive pre-verified mount should succeed");
+        assert!(mounted_interactive);
+        let ds = state.get_drive_state().await;
+        assert_eq!(ds.drive_status, DriveStatus::Mounted);
+        assert_eq!(ds.drive_used_gb, Some(4.2));
+        assert_eq!(ds.drive_cache_used_gb, Some(1.1));
+
+        // 2. Unattended start on already-mounted runtime: reuses mount with zero prompts.
+        let mounted_unattended = mount_and_verify_drive_with_cancel(
+            &state,
+            Some(ServiceId::QwenVl),
+            "colabdash-qwen-vl",
+            "/content/drive/MyDrive/colab-dashboard-cache",
+            DriveMountRequest::Unattended,
+            None,
+            true,
+        )
+        .await
+        .expect("unattended pre-verified mount should succeed");
+        assert!(mounted_unattended);
+        assert_eq!(state.get_drive_state().await.drive_status, DriveStatus::Mounted);
+
+        // 3. Unattended start on UNMOUNTED runtime: skips cleanly without error or prompt.
+        std::fs::remove_file(&flag).unwrap();
+        let unmounted_unattended = mount_and_verify_drive_with_cancel(
+            &state,
+            Some(ServiceId::QwenVl),
+            "colabdash-qwen-vl",
+            "/content/drive/MyDrive/colab-dashboard-cache",
+            DriveMountRequest::Unattended,
+            None,
+            true,
+        )
+        .await
+        .expect("unattended unmounted runtime should skip Drive cleanly");
+        assert!(!unmounted_unattended);
+        assert_eq!(
+            state.get_drive_state().await.drive_status,
+            DriveStatus::Configured
+        );
+
+        let recorded = std::fs::read_to_string(&calls).unwrap();
+        assert!(!recorded.contains("drivemount"), "drivemount must never have run: {recorded}");
+        assert!(!recorded.contains("upload"), "no credentials or files must be uploaded: {recorded}");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn drive_auth_url_parser_strips_ansi_and_survives_extra_colab_lines() {
         let mut parser = DriveAuthLineParser::default();
@@ -811,16 +869,7 @@ sys.exit(0)
             drive_cache_path: "/content/drive/MyDrive/initial-path".to_string(),
             ..Default::default()
         };
-        // A saved login must not suppress browser consent when VM rclone is disabled.
-        let root = state_flag.with_extension("accounts");
-        std::fs::create_dir_all(&root).unwrap();
-        let state = AppState::new_with_accounts(
-            cfg,
-            crate::accounts::AccountsStore::load_from_dir(root.clone()),
-        );
-        let conf = state.active_rclone_config_path().await;
-        assert!(conf.starts_with(&root));
-        std::fs::write(conf, "[gdrive]\ntype = drive\n").unwrap();
+        let state = AppState::new(cfg);
 
         let (ready_tx, ready_rx) = oneshot::channel::<DriveConnectionState>();
         let st = Arc::clone(&state);
@@ -865,7 +914,6 @@ sys.exit(0)
         );
         assert!(mount_handle.await.unwrap().unwrap());
         let _ = std::fs::remove_file(&state_flag);
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -1921,7 +1969,7 @@ sys.exit(3 if "hf_AbCdEf123456789" in sys.argv[-1] else 4)
             ServiceId::QwenVl,
             "/content/qwen_vl_server.py",
             8000,
-            "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            "Qwen/Qwen2.5-VL-7B-Instruct",
             "fastapi",
             &["PORT=8000".to_string()],
             "",
@@ -2033,7 +2081,7 @@ sys.exit(0)
             session_name: "colabdash-qwen_vl",
             remote_script: "/content/qwen_vl_server.py",
             remote_port: 8001,
-            hf_repo: "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            hf_repo: "Qwen/Qwen2.5-VL-7B-Instruct",
             pip_pkgs: "fastapi",
             env_parts: &["PORT=8001".to_string()],
             cache_flag: "",
@@ -2113,7 +2161,7 @@ sys.exit(0)
             session_name: "colabdash-qwen_vl",
             remote_script: "/content/qwen_vl_server.py",
             remote_port: 8001,
-            hf_repo: "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            hf_repo: "Qwen/Qwen2.5-VL-7B-Instruct",
             pip_pkgs: "fastapi",
             env_parts: &["PORT=8001".to_string()],
             cache_flag: "",
@@ -2139,7 +2187,7 @@ sys.exit(0)
             session_name: "colabdash-qwen_vl",
             remote_script: "/content/qwen_vl_server.py",
             remote_port: 8001,
-            hf_repo: "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            hf_repo: "Qwen/Qwen2.5-VL-7B-Instruct",
             pip_pkgs: "fastapi",
             env_parts: &["PORT=8001".to_string()],
             cache_flag: "",
@@ -2484,8 +2532,7 @@ sys.exit(0)
         let cleaned = format_drive_mount_error(noisy);
         assert!(!cleaned.contains("[0;32m"));
         assert!(!cleaned.contains("[0;31m"));
-        // The hint no longer sends the user to the rclone login: Colab removes a VM that uses it.
-        assert!(cleaned.contains("without the Drive cache") && !cleaned.contains("rclone"), "{cleaned}");
+        assert!(cleaned.contains("without the Drive cache"), "{cleaned}");
     }
 
     // ---- Fault injection: subprocess resilience (pipes, stdin, stop failures) ----
@@ -3235,8 +3282,7 @@ sys.exit(0)
         dir
     }
 
-    /// AppState whose accounts store (and so the rclone config path) lives in `root`, never in
-    /// the user's real config dir.
+    /// AppState whose accounts store lives in `root`, never in the user's real config dir.
     fn blender_state_in(root: &Path, local_port: u16) -> Arc<AppState> {
         let mut cfg = crate::config::AppConfig {
             notifications_enabled: false,
@@ -3592,78 +3638,96 @@ sys.exit(0)
         let _ = std::fs::remove_dir_all(root);
     }
 
-    const DRIVE_MOCK: &str = r#"#!/usr/bin/env python3
+    const NATIVE_DRIVE_MOCK: &str = r#"#!/usr/bin/env python3
 import os, sys
 base = os.path.dirname(os.path.abspath(__file__))
+flag = os.path.join(base, "mounted.flag")
 args = sys.argv[1:]
 cmd = args[0] if args else ""
 stdin = sys.stdin.read() if cmd == "exec" else ""
 with open(os.path.join(base, "commands.log"), "a") as f:
     f.write(" ".join(args) + "\n")
-if cmd == "exec" and "RCLONE_MOUNTED" in stdin:
-    print("RCLONE_MOUNTED=True")
+if cmd == "exec" and "__COLAB_DRIVE_CHECK__" in stdin:
+    mounted = os.path.exists(flag)
+    print('__COLAB_DRIVE_CHECK__{"mounted": ' + ('true' if mounted else 'false') + '}')
+    sys.exit(0)
+if cmd == "drivemount":
+    with open(flag, "w") as f:
+        f.write("1")
+    sys.exit(0)
 sys.exit(0)
 "#;
 
     #[tokio::test]
-    async fn blender_drive_mount_matrix_follows_d1() {
+    async fn blender_drive_mount_matrix_uses_native_drivemount() {
         let _lock = COLAB_PATH_LOCK.lock().await;
-        let mock = MockColabPathGuard::new(DRIVE_MOCK);
-        let invoker = super::super::cli::resolve_colab_invoker().expect("mock colab");
-        // `rclone_allowed` is `drive_rclone_on_vm`: off by default, because Colab removes a VM
-        // on which rclone connects to Drive. Off, nothing is uploaded and nothing is run.
-        for (has_login, rclone_allowed) in [(false, false), (true, false), (true, true)] {
-            for mount_drive in [None, Some(true), Some(false)] {
-                let root = temp_root("d1");
-                let state = blender_state_in(&root, crate::test_support::unique_free_port());
-                let conf = state.active_rclone_config_path().await;
-                assert!(
-                    conf.starts_with(&root),
-                    "rclone config must resolve inside the test root"
-                );
-                if has_login {
-                    std::fs::write(&conf, "[gdrive]\ntype = drive\n").unwrap();
+        let mock = MockColabPathGuard::new(NATIVE_DRIVE_MOCK);
+        let flag = mock.dir.join("mounted.flag");
+        let cache_path = "/content/drive/MyDrive/colab-dashboard-cache";
+
+        for already_mounted in [false, true] {
+            for use_drive_cache in [false, true] {
+                for interactive in [true, false] {
+                    for mount_drive in [None, Some(true), Some(false)] {
+                        let root = temp_root("blender-native-drive");
+                        let state =
+                            blender_state_in(&root, crate::test_support::unique_free_port());
+                        state.services.write().await.get_mut(&ServiceId::Blender).unwrap().status = ServiceStatus::Starting;
+                        state.config.write().await.use_drive_cache = use_drive_cache;
+                        if already_mounted {
+                            std::fs::write(&flag, "1").unwrap();
+                        } else {
+                            let _ = std::fs::remove_file(&flag);
+                        }
+                        let _ = std::fs::remove_file(mock.dir.join("commands.log"));
+
+                        let outcome = mount_drive_for_blender(
+                            &state,
+                            "colabdash-blender",
+                            cache_path,
+                            None,
+                            None,
+                            mount_drive,
+                            interactive,
+                        )
+                        .await;
+
+                        let expected = match mount_drive {
+                            Some(false) => BlenderDriveOutcome::Disabled,
+                            Some(true) if already_mounted || interactive => {
+                                BlenderDriveOutcome::Mounted
+                            }
+                            Some(true) => BlenderDriveOutcome::NotMounted { required: true },
+                            None if already_mounted => BlenderDriveOutcome::Mounted,
+                            None if use_drive_cache && interactive => BlenderDriveOutcome::Mounted,
+                            None => BlenderDriveOutcome::NotMounted { required: false },
+                        };
+                        assert_eq!(
+                            outcome, expected,
+                            "mounted={already_mounted} cache={use_drive_cache} interactive={interactive} mount_drive={mount_drive:?}"
+                        );
+
+                        let cmds = std::fs::read_to_string(mock.dir.join("commands.log"))
+                            .unwrap_or_default();
+                        let ran_drivemount = cmds.lines().any(|l| l.starts_with("drivemount "));
+                        let expect_drivemount = !already_mounted
+                            && interactive
+                            && (mount_drive == Some(true)
+                                || (mount_drive.is_none() && use_drive_cache));
+                        assert_eq!(
+                            ran_drivemount, expect_drivemount,
+                            "mounted={already_mounted} cache={use_drive_cache} interactive={interactive} mount_drive={mount_drive:?}: {cmds}"
+                        );
+                        if mount_drive == Some(false) {
+                            assert!(cmds.is_empty(), "mount_drive=false must run nothing: {cmds}");
+                        }
+                        assert!(
+                            !cmds.lines().any(|l| l.starts_with("upload ")),
+                            "desktop credentials must never be uploaded to the VM: {cmds}"
+                        );
+                        let _ = std::fs::remove_dir_all(root);
+                    }
                 }
-                state.config.write().await.drive_rclone_on_vm = rclone_allowed;
-                let _ = std::fs::remove_file(mock.dir.join("commands.log"));
-                let outcome = mount_drive_for_blender(
-                    &state,
-                    "colabdash-blender",
-                    &invoker,
-                    None,
-                    None,
-                    mount_drive,
-                )
-                .await;
-                let expected = match (has_login, mount_drive) {
-                    (_, Some(false)) => BlenderDriveOutcome::Disabled,
-                    (false, md) => BlenderDriveOutcome::NoRcloneLogin {
-                        required: md == Some(true),
-                    },
-                    (true, _) if !rclone_allowed => BlenderDriveOutcome::Failed(
-                        crate::colab::drive::RCLONE_ON_VM_BLOCKED_MSG.to_string(),
-                    ),
-                    (true, _) => BlenderDriveOutcome::Mounted,
-                };
-                assert_eq!(
-                    outcome, expected,
-                    "login={has_login} allowed={rclone_allowed} mount_drive={mount_drive:?}"
-                );
-                let cmds =
-                    std::fs::read_to_string(mock.dir.join("commands.log")).unwrap_or_default();
-                let uploaded_conf = cmds.lines().any(|l| {
-                    l.starts_with("upload ") && l.ends_with("/root/.config/rclone/colabdash.conf")
-                });
-                assert_eq!(
-                    uploaded_conf,
-                    expected == BlenderDriveOutcome::Mounted,
-                    "login={has_login} mount_drive={mount_drive:?}: {cmds}"
-                );
-                assert!(
-                    !cmds.contains("drivemount"),
-                    "no browser Drive flow for Blender: {cmds}"
-                );
-                let _ = std::fs::remove_dir_all(root);
             }
         }
     }

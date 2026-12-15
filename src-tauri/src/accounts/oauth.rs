@@ -186,7 +186,7 @@ pub fn parse_oauth_callback_input(raw: &str) -> Result<(String, Option<String>),
             }
         }
         if let Some(e) = err {
-            let detail = err_desc.unwrap_or(e);
+            let detail = err_desc.map(|desc|format!("{e}: {desc}")).unwrap_or(e);
             return Err(format!("OAuth authorization denied: {detail}"));
         }
         let auth_code = code
@@ -216,7 +216,7 @@ fn parse_http_request_target(req_text: &str) -> Option<String> {
     Some(target.to_string())
 }
 
-async fn run_oauth_loopback_listener(
+pub(crate) async fn run_oauth_loopback_listener(
     listener: TcpListener,
     tx: oneshot::Sender<OAuthCallbackResult>,
 ) {
@@ -250,11 +250,11 @@ async fn run_oauth_loopback_listener(
         let (status_line, body) = match &parsed {
             Ok(_) => (
                 "HTTP/1.1 200 OK",
-                "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;background:#0b0e14;color:#f1f5f9;padding:2.5rem;text-align:center\"><h2>Authorization complete</h2><p style=\"color:#94a3b8\">Returning to Colab Dashboard. You may close this tab.</p><script>setTimeout(function(){try{window.close();}catch(e){}},600);</script></body></html>",
+                "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;background:#0b0e14;color:#f1f5f9;padding:2.5rem;text-align:center\"><h2>Response received</h2><p style=\"color:#94a3b8\">Check Colab Dashboard for the final sign-in result.</p><script>setTimeout(function(){try{window.close();}catch(e){}},600);</script></body></html>",
             ),
             Err(_) => (
                 "HTTP/1.1 400 Bad Request",
-                "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;background:#0b0e14;color:#f1f5f9;padding:2.5rem;text-align:center\"><h2>Authorization failed</h2><p style=\"color:#94a3b8\">Return to Colab Dashboard and retry or paste the code manually.</p></body></html>",
+                "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;background:#0b0e14;color:#f1f5f9;padding:2.5rem;text-align:center\"><h2>Authorization failed</h2><p style=\"color:#94a3b8\">Return to Colab Dashboard to see the sign-in error.</p></body></html>",
             ),
         };
         let resp = format!(

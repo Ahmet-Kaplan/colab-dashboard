@@ -40,7 +40,7 @@ def test_t5_01_anthropic_stream_midstream_oom_emits_error_not_end_turn(
     start_worker("qwen_vl", env_overrides={"E2E_ML_FAIL_GENERATE": "oom"})
     dash = start_dashboard(config_overrides={"auto_wake": True})
 
-    model_id = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    model_id = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     chunks: List[str] = []
     with httpx.stream(
         "POST",

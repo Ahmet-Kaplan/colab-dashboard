@@ -1274,7 +1274,7 @@ Windows path: C:\\Users\\charlie\\AppData\\Local\\colab
     }
 
     /// The Drive OAuth client secret (`drive_client_secret`) never leaves through an export:
-    /// not as a config value, and not when rclone or a log line happens to echo it.
+    /// not as a config value, and not when a log line happens to echo it.
     #[tokio::test]
     async fn drive_client_secret_is_redacted_in_every_export_format() {
         use crate::state::LogLevel;
@@ -1288,7 +1288,7 @@ Windows path: C:\\Users\\charlie\\AppData\\Local\\colab
             .push_log(
                 None,
                 LogLevel::Error,
-                format!("rclone Google Drive setup failed: invalid_client ({secret})"),
+                format!("Google Drive setup failed: invalid_client ({secret})"),
             )
             .await;
         for format in [

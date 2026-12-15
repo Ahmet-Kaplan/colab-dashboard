@@ -996,22 +996,22 @@ def test_health_resources_cuda_mem_get_info_and_nvidia_smi_and_cpu_fallback(monk
 def test_should_use_4bit_thresholds_for_upgraded_model_sizes():
     torch.cuda._available = True
     try:
-        rt = qvl.ModelRuntime(model_repo="huihui-ai/Huihui-Qwen3.8-27B-abliterated", quantize="auto")
+        rt = qvl.ModelRuntime(model_repo="Qwen/Qwen3.8-27B", quantize="auto")
         # 27B/35B: 4-bit on A100 (40GB), BF16 on H100 (80GB)
         rt.vram_gb = 40.0
-        assert rt._should_use_4bit("huihui-ai/Huihui-Qwen3.8-27B-abliterated") is True
-        assert rt._should_use_4bit("Bahushruth/Qwen3.6-35B-A3B-abliterated-v4") is True
+        assert rt._should_use_4bit("Qwen/Qwen3.8-27B") is True
+        assert rt._should_use_4bit("Qwen/Qwen3.6-35B-A3B") is True
         rt.vram_gb = 80.0
-        assert rt._should_use_4bit("huihui-ai/Huihui-Qwen3.8-27B-abliterated") is False
-        assert rt._should_use_4bit("Bahushruth/Qwen3.6-35B-A3B-abliterated-v4") is False
+        assert rt._should_use_4bit("Qwen/Qwen3.8-27B") is False
+        assert rt._should_use_4bit("Qwen/Qwen3.6-35B-A3B") is False
 
         # Verify "7b" does NOT accidentally match "27b" at 16GB vs 20GB
         rt.vram_gb = 22.5
-        assert rt._should_use_4bit("TrevorJS/gemma-4-12B-it-uncensored") is True
-        assert rt._should_use_4bit("huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated") is False
+        assert rt._should_use_4bit("google/gemma-4-12B-it") is True
+        assert rt._should_use_4bit("Qwen/Qwen3-VL-8B-Instruct") is False
         rt.vram_gb = 15.0
-        assert rt._should_use_4bit("huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated") is True
-        assert rt._should_use_4bit("huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated") is False
+        assert rt._should_use_4bit("Qwen/Qwen3-VL-8B-Instruct") is True
+        assert rt._should_use_4bit("Qwen/Qwen3-VL-4B-Instruct") is False
     finally:
         torch.cuda._available = False
 
@@ -1047,7 +1047,7 @@ def test_load_vision_detection_and_multimodal_fallback_chain(monkeypatch):
             "from_pretrained",
             lambda *a, _mt=mtype, **kw: type("Cfg", (), {"model_type": _mt})(),
         )
-        rt = qvl.ModelRuntime(model_repo="huihui-ai/Huihui-Qwen3.8-27B-abliterated", quantize="none")
+        rt = qvl.ModelRuntime(model_repo="Qwen/Qwen3.8-27B", quantize="none")
         rt.load()
         assert rt.loaded is True
         assert rt.is_vision is True
@@ -1067,7 +1067,7 @@ def test_load_vision_detection_and_multimodal_fallback_chain(monkeypatch):
         "from_pretrained",
         lambda *a, **kw: causal_calls.append(a[0]) or type("M", (), {"eval": lambda self: None})(),
     )
-    rt_text = qvl.ModelRuntime(model_repo="Bahushruth/Qwen3.6-35B-A3B-abliterated-v4", quantize="none")
+    rt_text = qvl.ModelRuntime(model_repo="Qwen/Qwen3.6-35B-A3B", quantize="none")
     rt_text.load()
     assert rt_text.loaded is True
     assert rt_text.is_vision is False
@@ -1079,35 +1079,14 @@ def test_models_catalog_json_f8_invariants():
 
     catalog_path = Path(__file__).resolve().parent.parent / "models_catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    assert len(catalog) == 40
+    assert len(catalog) == 25
     ids = [e["id"] for e in catalog]
     assert len(ids) == len(set(ids))
     repos = {e["hf_repo"] for e in catalog}
-    assert "huihui-ai/Huihui-Qwen3.8-27B-abliterated" in repos
+    assert "Qwen/Qwen3.8-27B" in repos
     assert "unsloth/Krea-2-Turbo" in repos
     assert "diffusers/FLUX.2-dev-bnb-4bit" in repos
-    assert "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized" in repos
-    assert "shauray/FLUX-UNCENSORED-merged" in repos
-    assert "unsloth/Krea-2-Raw" in repos
-
-    by_id = {e["id"]: e for e in catalog}
-    for mid, expected_repo, min_vram in (
-        ("qwen-image-21-uncensored-omni", "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", 34),
-        ("flux-1-dev-uncensored-merged", "shauray/FLUX-UNCENSORED-merged", 34),
-        ("krea-2-raw-uncensored", "unsloth/Krea-2-Raw", 36),
-    ):
-        entry = by_id[mid]
-        assert entry["service"] == "flux"
-        assert entry["hf_repo"] == expected_repo
-        assert entry["recommended_gpu"] == "A100"
-        assert entry["vram_gb"] >= min_vram
-        assert entry["uncensored"] is True
-        assert entry["is_default"] is False
-        assert entry["requires_hf_token"] is False
-    assert by_id["qwen-image-21-uncensored-omni"]["supports_image_reference"] is True
-    assert by_id["krea-2-raw-uncensored"]["default_lora"] == (
-        "Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"
-    )
+    assert all(not e.get("uncensored") for e in catalog)
 
     defaults = [e for e in catalog if e.get("is_default")]
     assert {e["id"] for e in defaults} == {"qwen38-27b", "krea-2-turbo-standard"}
@@ -1169,7 +1148,7 @@ def test_load_processor_tokenizer_none_falls_back_to_processor(monkeypatch):
 
     for proc_factory in (_ProcMissingTokenizer, _ProcNoneTokenizer):
         monkeypatch.setattr(qvl.AutoProcessor, "from_pretrained", lambda *a, _pf=proc_factory, **kw: _pf())
-        rt = qvl.ModelRuntime(model_repo="huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated", quantize="none")
+        rt = qvl.ModelRuntime(model_repo="Qwen/Qwen3-VL-8B-Instruct", quantize="none")
         rt.load()
         assert rt.loaded is True
         assert rt.tokenizer is rt.processor

@@ -545,32 +545,12 @@ pub fn run() {
             };
             let tray_menu = tray::build_tray_menu(app.handle(), &initial_summary)?;
 
-            let tray_state = Arc::clone(&state_for_setup);
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ICON_ID)
                 .menu(&tray_menu)
                 .title("0")
                 .tooltip(tray::format_tooltip(&initial_summary))
-                .on_menu_event(move |app_handle, event| match event.id().as_ref() {
-                    tray::MENU_ID_DETAILS => {
-                        tray::open_or_focus_detail_window(app_handle);
-                    }
-                    tray::MENU_ID_SHOW => {
-                        if let Some(win) = app_handle.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
-                    }
-                    tray::MENU_ID_KILL_ALL => {
-                        let st = Arc::clone(&tray_state);
-                        tauri::async_runtime::spawn(async move {
-                            tray::kill_all_from_tray(&st).await;
-                        });
-                    }
-                    tray::MENU_ID_QUIT => {
-                        app_handle.exit(0);
-                    }
-                    _ => {}
+                .on_menu_event(move |app_handle, event| {
+                    tray::handle_tray_menu_event(app_handle, event.id().as_ref());
                 })
                 .on_tray_icon_event(|tray_icon, event| {
                     if let TrayIconEvent::Click {
@@ -644,7 +624,11 @@ pub fn run() {
             commands::dismiss_onboarding,
             commands::test_notification,
             commands::setup_persistent_drive,
+            commands::cancel_desktop_drive_auth,
             commands::clear_persistent_drive,
+            commands::inspect_drive_cache,
+            commands::drive_cache_inventory,
+            commands::trash_drive_cache_repo,
             commands::get_catalog,
             commands::export_diagnostics,
             commands::save_diagnostics_file,
@@ -692,6 +676,7 @@ pub fn run() {
             commands::get_audio_playback_capabilities,
             commands::play_audio_clip,
             commands::stop_audio_clip,
+            commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Colab Dashboard Tauri application")

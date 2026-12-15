@@ -143,17 +143,18 @@ def test_health_resources_cuda_mem_get_info_nvidia_smi_and_cpu_fallback(monkeypa
 def test_krea2_default_lora_override_and_ignore_patterns(monkeypatch):
     monkeypatch.delenv("LORA_REPO", raising=False)
     rt_krea = flux.FluxRuntime(model_repo="unsloth/Krea-2-Turbo")
-    assert rt_krea.default_lora == flux.DEFAULT_KREA2_REFUSAL_LORA
+    assert rt_krea.default_lora is None
+    rt_krea = flux.FluxRuntime(model_repo="unsloth/Krea-2-Turbo", default_lora="example/adapter")
 
     rt_krea_nf4 = flux.FluxRuntime(model_repo="OzzyGT/Krea_2_Turbo_bnb_nf4")
-    assert rt_krea_nf4.default_lora == flux.DEFAULT_KREA2_REFUSAL_LORA
+    assert rt_krea_nf4.default_lora is None
 
     rt_disabled = flux.FluxRuntime(model_repo="unsloth/Krea-2-Turbo", default_lora="none")
     assert rt_disabled.default_lora is None
 
-    monkeypatch.setenv("LORA_REPO", "uzumix/krea2_nsfw")
+    monkeypatch.setenv("LORA_REPO", "example/adapter")
     rt_env = flux.FluxRuntime(model_repo="unsloth/Krea-2-Turbo")
-    assert rt_env.default_lora == "uzumix/krea2_nsfw"
+    assert rt_env.default_lora == "example/adapter"
     monkeypatch.delenv("LORA_REPO", raising=False)
 
     dl_calls = []
@@ -190,7 +191,7 @@ def test_krea2_default_lora_override_and_ignore_patterns(monkeypatch):
         assert rt_krea.loaded is True
         assert dl_calls[0]["ignore_patterns"] == ["turbo.safetensors", "raw.safetensors", "*.gguf"]
         assert diff_calls[0][0] == "DiffusionPipeline"
-        assert diff_calls[1] == ("load_lora", flux.DEFAULT_KREA2_REFUSAL_LORA, "default")
+        assert diff_calls[1] == ("load_lora", "example/adapter", "default")
     finally:
         torch.cuda._available = False
 
@@ -223,7 +224,7 @@ def test_offload_strategy_krea2_flux2_and_moss_custom_pipeline(monkeypatch):
         "from_pretrained",
         lambda path, **kw: seen_kwargs.append(kw) or type("P", (), {"enable_vae_slicing": lambda self: None})(),
     )
-    rt_moss = flux.FluxRuntime(model_repo="OpenMOSS-Team/MOSS-Image-SFT", quantize="none")
+    rt_moss = flux.FluxRuntime(model_repo="example/MOSS-image", quantize="none")
     rt_moss.load()
     assert seen_kwargs[-1]["custom_pipeline"] == "pipeline_moss_image"
     assert seen_kwargs[-1]["trust_remote_code"] is True
@@ -233,8 +234,8 @@ def test_default_steps_guidance_lora_scaling_and_negative_prompt():
     assert flux.FluxRuntime("unsloth/Krea-2-Turbo")._default_steps_and_guidance() == (8, 0.0)
     assert flux.FluxRuntime("Tongyi-MAI/Z-Image-Turbo")._default_steps_and_guidance() == (8, 0.0)
     assert flux.FluxRuntime("black-forest-labs/FLUX.2-klein-4B")._default_steps_and_guidance() == (4, 0.0)
-    assert flux.FluxRuntime("OpenMOSS-Team/MOSS-Image-SFT")._default_steps_and_guidance() == (28, 4.5)
-    assert flux.FluxRuntime("lodestones/Chroma1-HD")._default_steps_and_guidance() == (28, 4.0)
+    assert flux.FluxRuntime("example/MOSS-image")._default_steps_and_guidance() == (28, 4.5)
+    assert flux.FluxRuntime("example/Chroma")._default_steps_and_guidance() == (28, 4.0)
     assert flux.FluxRuntime("diffusers/FLUX.2-dev-bnb-4bit")._default_steps_and_guidance() == (24, 3.5)
 
     from PIL import Image
@@ -268,7 +269,7 @@ def test_default_steps_guidance_lora_scaling_and_negative_prompt():
         def unload_lora_weights(self):
             seen_calls.append({"unloaded": True})
 
-    rt = flux.FluxRuntime("unsloth/Krea-2-Turbo")
+    rt = flux.FluxRuntime("unsloth/Krea-2-Turbo", default_lora="example/adapter")
     rt.pipe = FakeKreaCallPipe()
     rt.active_lora = rt.default_lora
     rt.loaded = True
@@ -307,8 +308,8 @@ def test_default_steps_guidance_lora_scaling_and_negative_prompt():
     assert {"unloaded": True} in seen_calls
 
 
-def test_qwen_image_21_uncensored_omni_subfolder_loading_and_true_cfg(monkeypatch):
-    repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized"
+def test_qwen_image_21_omni_subfolder_loading_and_true_cfg(monkeypatch):
+    repo = "example/Qwen-Image-2.1-Omni"
     torch.cuda._available = True
     try:
         rt_a100 = flux.FluxRuntime(model_repo=repo, quantize="auto")
@@ -457,8 +458,8 @@ def test_qwen_image_21_uncensored_omni_subfolder_loading_and_true_cfg(monkeypatc
         torch.cuda._available = False
 
 
-def test_flux_1_dev_uncensored_merged_loading_and_flux_dir_detection(tmp_path, monkeypatch):
-    repo = "shauray/FLUX-UNCENSORED-merged"
+def test_flux_1_dev_merged_loading_and_flux_dir_detection(tmp_path, monkeypatch):
+    repo = "example/FLUX-1-merged"
     rt = flux.FluxRuntime(model_repo=repo, quantize="auto")
     assert rt._is_flux1() is True
     assert rt._is_prequantized() is False
@@ -536,12 +537,12 @@ def test_flux_1_dev_uncensored_merged_loading_and_flux_dir_detection(tmp_path, m
         torch.cuda._available = False
 
 
-def test_krea2_raw_uncensored_defaults_lora_and_ignore_patterns(monkeypatch):
+def test_krea2_custom_defaults_lora_and_ignore_patterns(monkeypatch):
     monkeypatch.delenv("LORA_REPO", raising=False)
-    repo = "unsloth/Krea-2-Raw"
-    rt = flux.FluxRuntime(model_repo=repo, quantize="auto")
+    repo = "example/Krea2-custom-raw"
+    rt = flux.FluxRuntime(model_repo=repo, quantize="auto", default_lora="example/adapter")
     assert rt._default_steps_and_guidance() == (28, 4.5)
-    assert rt.default_lora == flux.DEFAULT_KREA2_REFUSAL_LORA
+    assert rt.default_lora == "example/adapter"
 
     rt_no_lora = flux.FluxRuntime(model_repo=repo, default_lora="none")
     assert rt_no_lora.default_lora is None
@@ -581,7 +582,7 @@ def test_krea2_raw_uncensored_defaults_lora_and_ignore_patterns(monkeypatch):
         assert dl_calls[0]["ignore_patterns"] == ["turbo.safetensors", "raw.safetensors", "*.gguf"]
         assert ("DiffusionPipeline", "/tmp/fake-krea-raw") in pipe_calls
         assert "model_cpu_offload" in pipe_calls
-        assert ("lora", flux.DEFAULT_KREA2_REFUSAL_LORA, "default") in pipe_calls
+        assert ("lora", "example/adapter", "default") in pipe_calls
 
         pipe_calls.clear()
         rt_h100 = flux.FluxRuntime(model_repo=repo, quantize="auto")

@@ -103,7 +103,7 @@ export const UpdatesSection: React.FC<UpdatesSectionProps> = ({
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className="meta-tag">
-            {t.updates.currentVersion}: v{effectiveUpdateInfo?.current_version ?? '0.5.1'}
+            {t.updates.currentVersion}: v{effectiveUpdateInfo?.current_version ?? '0.6.0'}
           </span>
           {effectiveUpdateInfo?.install_mode && (
             <span className="meta-tag">

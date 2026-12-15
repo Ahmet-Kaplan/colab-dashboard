@@ -1,313 +1,951 @@
-//! The permanent Drive login with a user-owned Google OAuth client (`drive_client_id` /
-//! `drive_client_secret`). A fake `rclone` stands in for the real one: no browser, no network.
+//! Native desktop Google Drive OAuth2 tests (PKCE, loopback callback, per-account storage,
+//! custom/Colab client resolution, account verification, token refresh caching, and reauth state).
+//! Uses local loopback mock HTTP servers and temp directories only — no real browser or network.
 
-use super::*;
+use crate::accounts::oauth::pkce_challenge_s256;
+use crate::accounts::{AccountRecord, AccountsStore, COLAB_OAUTH_SCOPES};
+use crate::colab::drive_oauth::{
+    access_token, clear_persistent_drive, custom_drive_client_from_config, read_drive_credentials,
+    resolve_drive_oauth_client, run_drive_oauth_setup_with_opener, write_drive_credentials,
+    DriveOAuthCredentials, DRIVE_OAUTH_SCOPE,
+};
 use crate::config::AppConfig;
-use std::os::unix::fs::PermissionsExt;
+use crate::state::{AppState, DriveStatus};
+use axum::extract::State as AxumState;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::Router;
+use chrono::{Duration as ChronoDuration, Utc};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+use tokio::net::TcpListener;
+use uuid::Uuid;
 
 // Fixtures are deliberately not shaped like real Google credentials.
-const CLIENT_ID: &str = "fixture-client-id.apps.example";
-const CLIENT_SECRET: &str = "fixture-client-secret-value";
+const CUSTOM_CLIENT_ID: &str = "fixture-client-id.apps.example";
+const CUSTOM_CLIENT_SECRET: &str = "fixture-client-secret-value";
+const COLAB_CLIENT_ID: &str = "fixture-colab-desktop-id.apps.example";
+const COLAB_CLIENT_SECRET: &str = "fixture-colab-desktop-secret";
 
-struct Fake {
-    dir: PathBuf,
-}
+struct TempDirGuard(PathBuf);
 
-impl Fake {
-    /// `mode`: `ok` (writes a config with a token), `no-token` (rclone's state when the browser
-    /// step never finished), `fail` (exits 1 and echoes its environment secret), `hang`.
-    fn new(mode: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("cd-rclone-fake-{}", uuid::Uuid::new_v4()));
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let script = format!(
-            r#"#!/bin/sh
-[ "$1" = "--fake-probe" ] && exit 0
-dir='{dir}'
-printf '%s\n' "$@" > "$dir/argv.txt"
-printf 'id=%s\nsecret=%s\n' "${{RCLONE_DRIVE_CLIENT_ID-<unset>}}" "${{RCLONE_DRIVE_CLIENT_SECRET-<unset>}}" > "$dir/env.txt"
-echo $$ > "$dir/pid"
-conf=''
-prev=''
-for a in "$@"; do
-  if [ "$prev" = "--config" ]; then conf="$a"; fi
-  prev="$a"
-done
-case '{mode}' in
-  ok)
-    printf '[other]\ntype = s3\nclient_id = keep-me\n\n[gdrive]\ntype = drive\nscope = drive\nclient_id = \nclient_secret = \ntoken = {{"access_token":"t","refresh_token":"r"}}\nteam_drive = \n' > "$conf"
-    chmod 600 "$conf" ;;
-  no-token)
-    printf '[gdrive]\ntype = drive\nscope = drive\n' > "$conf" ;;
-  fail)
-    printf '[gdrive]\ntype = drive\n' > "$conf"
-    echo "oauth error: invalid_client (secret was $RCLONE_DRIVE_CLIENT_SECRET)" >&2
-    exit 1 ;;
-  hang)
-    printf '[gdrive]\ntype = drive\nscope = drive\n' > "$conf"
-    exec sleep 60 ;;
-esac
-"#,
-            dir = dir.display(),
-        );
-        let bin = dir.join("rclone");
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        wait_until_executable(&bin);
-        Fake { dir }
+        Self(dir)
     }
 
-    fn program(&self) -> PathBuf {
-        self.dir.join("rclone")
-    }
-
-    fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
-    }
-
-    fn conf(&self) -> PathBuf {
-        self.dir.join("account").join("rclone.conf")
-    }
-
-    fn leftovers(&self) -> Vec<String> {
-        std::fs::read_dir(self.dir.join("account"))
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| n != "rclone.conf")
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    async fn run(&self, client: Option<&DriveOauthClient>, wait: Duration) -> Result<(), String> {
-        run_rclone_drive_setup(self.program().as_os_str(), &self.conf(), client, wait).await
+    fn path(&self) -> &Path {
+        &self.0
     }
 }
 
-/// A script that was just written cannot be executed while any process still holds it open for
-/// writing (`ETXTBSY`). The suite spawns subprocesses from many threads, and a child forked by
-/// another test between this file's `open` and `close` keeps that descriptor until its own
-/// `exec`. Once one run gets through, no writer is left and none can appear.
-fn wait_until_executable(bin: &Path) {
-    const ETXTBSY: i32 = 26;
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        match std::process::Command::new(bin).arg("--fake-probe").status() {
-            Err(e) if e.raw_os_error() == Some(ETXTBSY) && std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            other => {
-                assert!(other.expect("fake rclone must start").success());
-                return;
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct EnvGuard {
+    saved: Vec<(&'static str, Option<String>)>,
+}
+
+impl EnvGuard {
+    fn new() -> Self {
+        Self { saved: Vec::new() }
+    }
+
+    fn set(&mut self, key: &'static str, val: Option<&str>) {
+        if !self.saved.iter().any(|(k, _)| *k == key) {
+            self.saved.push((key, std::env::var(key).ok()));
+        }
+        match val {
+            Some(v) => std::env::set_var(key, v),
+            None => std::env::remove_var(key),
+        }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        for (k, prev) in self.saved.drain(..).rev() {
+            match prev {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
             }
         }
     }
 }
 
-impl Drop for Fake {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn own_client() -> DriveOauthClient {
-    DriveOauthClient {
-        id: CLIENT_ID.into(),
-        secret: Some(CLIENT_SECRET.into()),
-    }
-}
-
+#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-#[tokio::test]
-async fn own_client_reaches_rclone_by_environment_and_ends_up_in_the_config() {
-    let fake = Fake::new("ok");
-    fake.run(Some(&own_client()), Duration::from_secs(20))
-        .await
-        .unwrap();
-
-    // Never on the command line (readable by every local user through the process list).
-    let argv = fake.read("argv.txt");
-    assert!(!argv.contains(CLIENT_SECRET) && !argv.contains(CLIENT_ID), "{argv}");
-    assert!(argv.starts_with("config\ncreate\ngdrive\ndrive\nscope=drive\n--config\n"), "{argv}");
-    assert_eq!(
-        fake.read("env.txt"),
-        format!("id={CLIENT_ID}\nsecret={CLIENT_SECRET}\n")
-    );
-
-    // The saved login carries the client, so the token can be refreshed (also on the VM).
-    let conf = std::fs::read_to_string(fake.conf()).unwrap();
-    assert_eq!(rclone_conf_client_id(&conf).as_deref(), Some(CLIENT_ID));
-    assert!(rclone_conf_has_token(&conf));
-    assert_eq!(conf.matches("client_secret = ").count(), 1, "{conf}");
-    assert!(conf.contains(&format!("client_secret = {CLIENT_SECRET}\n")), "{conf}");
-    assert_eq!(conf.matches(&format!("client_id = {CLIENT_ID}\n")).count(), 1, "{conf}");
-    // Other remotes and the rest of the section are untouched.
-    assert!(conf.contains("[other]\ntype = s3\nclient_id = keep-me\n"), "{conf}");
-    assert!(conf.contains("scope = drive\n") && conf.contains("team_drive = \n"), "{conf}");
-    assert_eq!(mode_of(&fake.conf()), 0o600);
-    assert!(fake.leftovers().is_empty(), "{:?}", fake.leftovers());
+fn write_colab_oauth_config(root: &Path) {
+    let json = serde_json::json!({
+        "installed": {
+            "client_id": COLAB_CLIENT_ID,
+            "client_secret": COLAB_CLIENT_SECRET,
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token"
+        }
+    });
+    std::fs::write(root.join("oauth_config.json"), json.to_string()).unwrap();
 }
 
-#[tokio::test]
-async fn without_an_own_client_nothing_changes() {
-    // The test process must not have a client of its own in the environment.
-    assert!(std::env::var_os("RCLONE_DRIVE_CLIENT_ID").is_none());
-    let fake = Fake::new("ok");
-    fake.run(None, Duration::from_secs(20)).await.unwrap();
-    assert_eq!(fake.read("env.txt"), "id=<unset>\nsecret=<unset>\n");
-    let conf = std::fs::read_to_string(fake.conf()).unwrap();
-    // Exactly what rclone wrote: its shared client (empty id), token included.
-    assert_eq!(rclone_conf_client_id(&conf), None);
-    assert!(conf.contains("client_id = \nclient_secret = \ntoken = "), "{conf}");
-    assert_eq!(mode_of(&fake.conf()), 0o600);
+fn state_with_accounts(root: &Path, accounts: &[(&str, &str)], cfg: AppConfig) -> Arc<AppState> {
+    let mut store = AccountsStore::load_from_dir(root.to_path_buf());
+    for (idx, (id, email)) in accounts.iter().enumerate() {
+        store.accounts.push(AccountRecord {
+            id: (*id).to_string(),
+            email: (*email).to_string(),
+            label: (*email).to_string(),
+            added_at: Utc::now().to_rfc3339(),
+            reauth_required: false,
+            last_usage: None,
+        });
+        if idx == 0 {
+            store.active_account_id = Some((*id).to_string());
+        }
+    }
+    store.save().unwrap();
+    AppState::new_with_accounts(cfg, store)
+}
 
-    // An id without a secret is passed on as it is; a stale secret is not inherited.
-    let fake = Fake::new("ok");
-    let id_only = DriveOauthClient {
-        id: CLIENT_ID.into(),
-        secret: None,
+#[derive(Clone)]
+struct MockOAuthServerState {
+    token_status: StatusCode,
+    token_body: String,
+    refresh_status: StatusCode,
+    refresh_body: String,
+    about_status: StatusCode,
+    about_body: String,
+    token_calls: Arc<AtomicUsize>,
+    refresh_calls: Arc<AtomicUsize>,
+    last_token_form: Arc<StdMutex<HashMap<String, String>>>,
+    last_refresh_form: Arc<StdMutex<HashMap<String, String>>>,
+}
+
+impl Default for MockOAuthServerState {
+    fn default() -> Self {
+        Self {
+            token_status: StatusCode::OK,
+            token_body: serde_json::json!({
+                "access_token": "drive-at-initial",
+                "refresh_token": "drive-rt-initial",
+                "expires_in": 3600,
+                "scope": DRIVE_OAUTH_SCOPE,
+            })
+            .to_string(),
+            refresh_status: StatusCode::OK,
+            refresh_body: serde_json::json!({
+                "access_token": "drive-at-refreshed",
+                "expires_in": 3600,
+                "scope": DRIVE_OAUTH_SCOPE,
+            })
+            .to_string(),
+            about_status: StatusCode::OK,
+            about_body: serde_json::json!({
+                "user": { "emailAddress": "alice@example.com" }
+            })
+            .to_string(),
+            token_calls: Arc::new(AtomicUsize::new(0)),
+            refresh_calls: Arc::new(AtomicUsize::new(0)),
+            last_token_form: Arc::new(StdMutex::new(HashMap::new())),
+            last_refresh_form: Arc::new(StdMutex::new(HashMap::new())),
+        }
+    }
+}
+
+async fn spawn_mock_oauth_server(
+    srv_state: MockOAuthServerState,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let app = Router::new()
+        .route(
+            "/token",
+            post(
+                |AxumState(st): AxumState<MockOAuthServerState>, body: String| async move {
+                    let parsed: HashMap<String, String> =
+                        reqwest::Url::parse(&format!("http://localhost/?{body}"))
+                            .map(|u| u.query_pairs().into_owned().collect())
+                            .unwrap_or_default();
+                    let grant = parsed.get("grant_type").map(String::as_str).unwrap_or("");
+                    if grant == "refresh_token" {
+                        st.refresh_calls.fetch_add(1, Ordering::SeqCst);
+                        *st.last_refresh_form.lock().unwrap() = parsed;
+                        (st.refresh_status, st.refresh_body.clone())
+                    } else {
+                        st.token_calls.fetch_add(1, Ordering::SeqCst);
+                        *st.last_token_form.lock().unwrap() = parsed;
+                        (st.token_status, st.token_body.clone())
+                    }
+                },
+            ),
+        )
+        .route(
+            "/drive/v3/about",
+            get(
+                |AxumState(st): AxumState<MockOAuthServerState>| async move {
+                    (st.about_status, st.about_body.clone())
+                },
+            ),
+        )
+        .with_state(srv_state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
+fn spawn_loopback_callback(auth_url: &str, query_override: Option<String>) {
+    let parsed = reqwest::Url::parse(auth_url).unwrap();
+    let mut redirect_uri = String::new();
+    let mut state_param = String::new();
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "redirect_uri" => redirect_uri = v.into_owned(),
+            "state" => state_param = v.into_owned(),
+            _ => {}
+        }
+    }
+    let callback_url = match query_override {
+        Some(q) => format!("{redirect_uri}/?{q}"),
+        None => format!("{redirect_uri}/?code=test-auth-code&state={state_param}"),
     };
-    fake.run(Some(&id_only), Duration::from_secs(20)).await.unwrap();
-    assert_eq!(fake.read("env.txt"), format!("id={CLIENT_ID}\nsecret=<unset>\n"));
-    let conf = std::fs::read_to_string(fake.conf()).unwrap();
-    assert!(!conf.contains("client_secret"), "{conf}");
-}
-
-#[tokio::test]
-async fn a_failed_or_unfinished_login_keeps_the_previous_one_and_never_shows_the_secret() {
-    let previous = "[gdrive]\ntype = drive\ntoken = {\"access_token\":\"old\"}\n";
-    for mode in ["fail", "no-token"] {
-        let fake = Fake::new(mode);
-        std::fs::create_dir_all(fake.conf().parent().unwrap()).unwrap();
-        std::fs::write(fake.conf(), previous).unwrap();
-        let err = fake
-            .run(Some(&own_client()), Duration::from_secs(20))
-            .await
-            .unwrap_err();
-        assert!(err.starts_with("rclone Google Drive setup failed: "), "{mode}: {err}");
-        assert!(!err.contains(CLIENT_SECRET), "{mode}: {err}");
-        if mode == "fail" {
-            assert!(err.contains("invalid_client") && err.contains("<REDACTED_CLIENT_SECRET>"), "{err}");
-        } else {
-            assert!(err.contains("no Drive token"), "{err}");
-        }
-        assert_eq!(std::fs::read_to_string(fake.conf()).unwrap(), previous, "{mode}");
-        assert!(fake.leftovers().is_empty(), "{mode}: {:?}", fake.leftovers());
-    }
-
-    // First login that never finishes: no token-less config is left to count as "connected".
-    let fake = Fake::new("no-token");
-    assert!(fake.run(None, Duration::from_secs(20)).await.is_err());
-    assert!(!fake.conf().exists());
-    assert!(fake.leftovers().is_empty());
-}
-
-#[tokio::test]
-async fn a_login_that_times_out_stops_rclone_and_leaves_nothing_behind() {
-    let fake = Fake::new("hang");
-    let started = std::time::Instant::now();
-    let err = fake
-        .run(Some(&own_client()), Duration::from_millis(700))
-        .await
-        .unwrap_err();
-    assert!(err.contains("Timed out waiting for rclone browser authorization"), "{err}");
-    // The fake sleeps 60 s: returning well before that proves the wait was cut short. The bound
-    // is generous because the suite runs hundreds of subprocess tests in parallel.
-    assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
-    assert!(!fake.conf().exists());
-    assert!(fake.leftovers().is_empty(), "{:?}", fake.leftovers());
-    // rclone would keep its local callback port; it must be gone.
-    let pid: i32 = fake.read("pid").trim().parse().unwrap();
-    let mut gone = false;
-    for _ in 0..100 {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        if stat.is_empty() || stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z') {
-            gone = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(gone, "the abandoned rclone (pid {pid}) is still running");
+    tokio::spawn(async move {
+        let _ = reqwest::get(&callback_url).await;
+    });
 }
 
 #[test]
-fn client_comes_from_config_and_its_debug_output_hides_the_secret() {
-    let mut cfg = AppConfig::default();
-    assert_eq!(DriveOauthClient::from_config(&cfg), None, "default: rclone's shared client");
-    cfg.drive_client_secret = Some("orphan-secret-value".into());
-    assert_eq!(DriveOauthClient::from_config(&cfg), None, "a secret alone is not a client");
-    cfg.drive_client_id = Some(format!("  {CLIENT_ID}  "));
-    cfg.drive_client_secret = Some(format!(" {CLIENT_SECRET}\n"));
-    let client = DriveOauthClient::from_config(&cfg).unwrap();
-    assert_eq!(client, own_client());
-    let dbg = format!("{client:?}");
-    assert!(dbg.contains(CLIENT_ID) && !dbg.contains(CLIENT_SECRET), "{dbg}");
+fn colab_oauth_scopes_remain_unchanged_and_separate_from_drive() {
+    assert!(!COLAB_OAUTH_SCOPES.contains(&DRIVE_OAUTH_SCOPE));
+    assert_eq!(DRIVE_OAUTH_SCOPE, "https://www.googleapis.com/auth/drive");
+}
 
-    // normalize() trims and turns blanks into "not set".
+#[test]
+fn custom_client_comes_from_config_and_debug_output_hides_secret() {
+    let mut cfg = AppConfig::default();
+    assert!(custom_drive_client_from_config(&cfg).is_none());
+
+    cfg.drive_client_secret = Some("orphan-secret-value".into());
+    assert!(
+        custom_drive_client_from_config(&cfg).is_none(),
+        "a secret alone is not a client"
+    );
+
+    cfg.drive_client_id = Some(format!("  {CUSTOM_CLIENT_ID}  "));
+    cfg.drive_client_secret = Some(format!(" {CUSTOM_CLIENT_SECRET}\n"));
+    let client = custom_drive_client_from_config(&cfg).unwrap();
+    assert_eq!(client.client_id, CUSTOM_CLIENT_ID);
+    assert_eq!(client.client_secret, CUSTOM_CLIENT_SECRET);
+
     cfg.normalize();
-    assert_eq!(cfg.drive_client_id.as_deref(), Some(CLIENT_ID));
-    assert_eq!(cfg.drive_client_secret.as_deref(), Some(CLIENT_SECRET));
+    assert_eq!(cfg.drive_client_id.as_deref(), Some(CUSTOM_CLIENT_ID));
+    assert_eq!(
+        cfg.drive_client_secret.as_deref(),
+        Some(CUSTOM_CLIENT_SECRET)
+    );
     cfg.drive_client_id = Some("   ".into());
     cfg.drive_client_secret = Some(String::new());
     cfg.normalize();
     assert_eq!((cfg.drive_client_id, cfg.drive_client_secret), (None, None));
 
-    // A config written before these fields existed loads with the default (shared client).
     let old: AppConfig = serde_json::from_str(r#"{"api_port": 8765}"#).unwrap();
     assert_eq!((old.drive_client_id, old.drive_client_secret), (None, None));
-}
 
-#[test]
-fn config_helpers_read_only_the_drive_remote() {
-    let conf = "[s3]\ntype = s3\nclient_id = not-this\ntoken = nope\n\n[gdrive]\ntype = drive\n";
-    assert_eq!(rclone_conf_client_id(conf), None);
-    assert!(!rclone_conf_has_token(conf));
-    let conf = "[gdrive]\ntype = drive\nclient_id = abc\ntoken = {\"a\":1}\n[z]\nclient_id = zzz\n";
-    assert_eq!(rclone_conf_client_id(conf).as_deref(), Some("abc"));
-    assert!(rclone_conf_has_token(conf));
-    // Rewriting is idempotent and replaces an older client.
-    let once = rclone_conf_with_client(conf, &own_client());
-    assert_eq!(rclone_conf_with_client(&once, &own_client()), once);
-    assert_eq!(rclone_conf_client_id(&once).as_deref(), Some(CLIENT_ID));
-    assert!(once.contains("[z]\nclient_id = zzz\n") && !once.contains("client_id = abc"), "{once}");
+    let creds = DriveOAuthCredentials {
+        login_id: Uuid::new_v4().to_string(),
+        client_id: CUSTOM_CLIENT_ID.into(),
+        client_secret: CUSTOM_CLIENT_SECRET.into(),
+        custom_client: true,
+        refresh_token: "fixture-refresh-token-secret".into(),
+        access_token: Some("fixture-access-token-secret".into()),
+        token_uri: None,
+        scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+        expiry: None,
+        account_email: Some("alice@example.com".into()),
+    };
+    let dbg = format!("{creds:?}");
+    assert!(dbg.contains(CUSTOM_CLIENT_ID), "{dbg}");
+    assert!(!dbg.contains(CUSTOM_CLIENT_SECRET), "{dbg}");
+    assert!(!dbg.contains("fixture-refresh-token-secret"), "{dbg}");
+    assert!(!dbg.contains("fixture-access-token-secret"), "{dbg}");
 }
 
 #[tokio::test]
-async fn drive_state_says_when_the_saved_login_uses_another_client() {
-    let root = std::env::temp_dir().join(format!("cd-drive-client-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let state = AppState::new_with_accounts(
-        AppConfig::default(),
-        crate::accounts::AccountsStore::load_from_dir(root.clone()),
-    );
-    let conf = state.active_rclone_config_path().await;
-    assert!(conf.starts_with(&root), "must not touch the real config dir");
+async fn client_resolution_uses_custom_config_or_falls_back_to_colab_desktop_client() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    env.set("COLAB_OAUTH_CLIENT_ID", None);
+    env.set("COLAB_OAUTH_CLIENT_SECRET", None);
+    env.set("COLAB_OAUTH_CLIENT_CONFIG", None);
 
-    // No saved login: nothing to redo.
+    let tmp = TempDirGuard::new("cd-drive-resolve");
+    write_colab_oauth_config(tmp.path());
+
+    // Default: resolves the existing desktop Colab client from oauth_config.json.
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig::default(),
+    );
+    let resolved = resolve_drive_oauth_client(&state).await.unwrap();
+    assert!(!resolved.is_custom);
+    assert_eq!(resolved.config.client_id, COLAB_CLIENT_ID);
+    assert_eq!(resolved.config.client_secret, COLAB_CLIENT_SECRET);
+    let dbg = format!("{resolved:?}");
+    assert!(!dbg.contains(COLAB_CLIENT_SECRET), "{dbg}");
+
+    // Custom config overrides desktop Colab client.
+    {
+        let mut cfg = state.config.write().await;
+        cfg.drive_client_id = Some(CUSTOM_CLIENT_ID.into());
+        cfg.drive_client_secret = Some(CUSTOM_CLIENT_SECRET.into());
+    }
+    let resolved = resolve_drive_oauth_client(&state).await.unwrap();
+    assert!(resolved.is_custom);
+    assert_eq!(resolved.config.client_id, CUSTOM_CLIENT_ID);
+    assert_eq!(resolved.config.client_secret, CUSTOM_CLIENT_SECRET);
+}
+
+#[tokio::test]
+async fn native_drive_oauth_pkce_loopback_flow_persists_private_credentials() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState::default();
+    let (base_url, srv_handle) = spawn_mock_oauth_server(mock.clone()).await;
+
+    env.set("COLAB_OAUTH_CLIENT_ID", None);
+    env.set("COLAB_OAUTH_CLIENT_SECRET", None);
+    env.set("COLAB_OAUTH_CLIENT_CONFIG", None);
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base_url}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base_url}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base_url}/drive/v3")));
+
+    let tmp = TempDirGuard::new("cd-drive-pkce");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig {
+            drive_client_id: Some(CUSTOM_CLIENT_ID.into()),
+            drive_client_secret: Some(CUSTOM_CLIENT_SECRET.into()),
+            ..Default::default()
+        },
+    );
+
+    state
+        .set_drive_state(DriveStatus::Mounted, None, None, None)
+        .await;
+    let captured_auth_url = Arc::new(StdMutex::new(String::new()));
+    let captured_clone = captured_auth_url.clone();
+
+    let drive_state =
+        run_drive_oauth_setup_with_opener(&state, Duration::from_secs(10), move |url| {
+            *captured_clone.lock().unwrap() = url.to_string();
+            spawn_loopback_callback(url, None);
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(drive_state.drive_status, DriveStatus::Mounted);
+    assert!(drive_state.drive_persistent_configured);
+    assert!(!drive_state.drive_client_reauth_needed);
+
+    // Inspect the authorization URL sent to the browser.
+    let auth_url = captured_auth_url.lock().unwrap().clone();
+    let parsed = reqwest::Url::parse(&auth_url).unwrap();
+    let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+    assert_eq!(
+        params.get("client_id").map(String::as_str),
+        Some(CUSTOM_CLIENT_ID)
+    );
+    assert_eq!(
+        params.get("scope").map(String::as_str),
+        Some(DRIVE_OAUTH_SCOPE)
+    );
+    assert_eq!(
+        params.get("response_type").map(String::as_str),
+        Some("code")
+    );
+    assert_eq!(
+        params.get("code_challenge_method").map(String::as_str),
+        Some("S256")
+    );
+    assert_eq!(
+        params.get("access_type").map(String::as_str),
+        Some("offline")
+    );
+    assert_eq!(
+        params.get("prompt").map(String::as_str),
+        Some("consent select_account")
+    );
+    assert_eq!(
+        params.get("login_hint").map(String::as_str),
+        Some("alice@example.com")
+    );
+    let sent_challenge = params.get("code_challenge").unwrap();
+
+    // Verify PKCE code_verifier exchanged at token endpoint matches the S256 challenge.
+    assert_eq!(mock.token_calls.load(Ordering::SeqCst), 1);
+    let token_form = mock.last_token_form.lock().unwrap().clone();
+    assert_eq!(
+        token_form.get("grant_type").map(String::as_str),
+        Some("authorization_code")
+    );
+    assert_eq!(
+        token_form.get("code").map(String::as_str),
+        Some("test-auth-code")
+    );
+    assert_eq!(
+        token_form.get("client_id").map(String::as_str),
+        Some(CUSTOM_CLIENT_ID)
+    );
+    assert_eq!(
+        token_form.get("client_secret").map(String::as_str),
+        Some(CUSTOM_CLIENT_SECRET)
+    );
+    let verifier = token_form.get("code_verifier").unwrap();
+    assert_eq!(pkce_challenge_s256(verifier), *sent_challenge);
+
+    // Verify private per-account file on disk and stable UUID login_id.
+    let creds_path = state.active_drive_credentials_path().await;
+    assert!(creds_path.starts_with(tmp.path().join("accounts").join("acct_a")));
+    assert!(creds_path.is_file());
+    #[cfg(unix)]
+    assert_eq!(mode_of(&creds_path), 0o600);
+
+    let creds = read_drive_credentials(&creds_path).unwrap();
+    assert!(
+        Uuid::parse_str(&creds.login_id).is_ok(),
+        "login_id must be a UUID"
+    );
+    assert!(!creds.login_id.contains("drive-rt-initial"));
+    assert!(!creds.login_id.contains("drive-at-initial"));
+    assert!(creds.custom_client);
+    assert_eq!(creds.account_email.as_deref(), Some("alice@example.com"));
+
+    // Verify no leftover temp files.
+    let leftovers: Vec<String> = std::fs::read_dir(creds_path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "drive_oauth.json")
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // access_token returns cached token without hitting refresh endpoint.
+    let (tok, login_id) = access_token(&state).await.unwrap().unwrap();
+    assert_eq!(tok, "drive-at-initial");
+    assert_eq!(login_id, creds.login_id);
+    assert_eq!(mock.refresh_calls.load(Ordering::SeqCst), 0);
+
+    // A different account may be selected while the browser consent screen is open.
+    let error = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        state.accounts.try_write().unwrap().active_account_id = None;
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(error.contains("Active account changed"));
+    assert!(!state.active_drive_credentials_path().await.exists());
+    srv_handle.abort();
+}
+
+#[tokio::test]
+async fn state_mismatch_account_mismatch_missing_scope_and_timeout_preserve_previous_login() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState::default();
+    let (base_url, srv_handle) = spawn_mock_oauth_server(mock.clone()).await;
+
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base_url}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base_url}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base_url}/drive/v3")));
+
+    let tmp = TempDirGuard::new("cd-drive-failures");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig::default(),
+    );
+
+    // Seed an existing valid login.
+    let creds_path = state.active_drive_credentials_path().await;
+    let original_login_id = Uuid::new_v4().to_string();
+    let original = DriveOAuthCredentials {
+        login_id: original_login_id.clone(),
+        client_id: COLAB_CLIENT_ID.into(),
+        client_secret: COLAB_CLIENT_SECRET.into(),
+        custom_client: false,
+        refresh_token: "keep-old-rt".into(),
+        access_token: Some("keep-old-at".into()),
+        token_uri: Some(format!("{base_url}/token")),
+        scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+        expiry: Some((Utc::now() + ChronoDuration::hours(1)).to_rfc3339()),
+        account_email: Some("alice@example.com".into()),
+    };
+    write_drive_credentials(&creds_path, &original).unwrap();
+
+    // 1. State mismatch rejected.
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, Some("code=abc&state=wrong-state".into()));
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.contains("state mismatch"), "{err}");
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+
+    // 2. Missing state parameter rejected.
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, Some("code=abc".into()));
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.contains("state"), "{err}");
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+
+    // 3. Timeout preserves previous login.
+    let started = std::time::Instant::now();
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_millis(250), |_url| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(err.contains("Timed out"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+
+    srv_handle.abort();
+
+    // 4. Account email mismatch rejected.
+    let mismatch_mock = MockOAuthServerState {
+        about_body: serde_json::json!({
+            "user": { "emailAddress": "other-person@example.com" }
+        })
+        .to_string(),
+
+        ..Default::default()
+    };
+    let (base2, h2) = spawn_mock_oauth_server(mismatch_mock).await;
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base2}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base2}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base2}/drive/v3")));
+
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.contains("does not match"), "{err}");
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+    h2.abort();
+
+    // 5. Granular consent without Drive scope rejected.
+    let no_scope_mock = MockOAuthServerState {
+        token_body: serde_json::json!({
+            "access_token": "at-no-drive",
+            "refresh_token": "rt-no-drive",
+            "expires_in": 3600,
+            "scope": "openid email",
+        })
+        .to_string(),
+
+        ..Default::default()
+    };
+    let (base3, h3) = spawn_mock_oauth_server(no_scope_mock).await;
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base3}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base3}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base3}/drive/v3")));
+
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(err.contains("not granted"), "{err}");
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+    h3.abort();
+
+    // 6. Token error echoing client_secret is scrubbed.
+    {
+        let mut cfg = state.config.write().await;
+        cfg.drive_client_id = Some(CUSTOM_CLIENT_ID.into());
+        cfg.drive_client_secret = Some(CUSTOM_CLIENT_SECRET.into());
+    }
+    let err_mock = MockOAuthServerState {
+        token_status: StatusCode::BAD_REQUEST,
+        token_body: format!(
+            r#"{{"error":"invalid_client","error_description":"bad secret {CUSTOM_CLIENT_SECRET}"}}"#
+        ),
+
+        ..Default::default()
+    };
+    let (base4, h4) = spawn_mock_oauth_server(err_mock).await;
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base4}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base4}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base4}/drive/v3")));
+
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(!err.contains(CUSTOM_CLIENT_SECRET), "{err}");
+    assert!(err.contains("<REDACTED_CLIENT_SECRET>"), "{err}");
+    assert_eq!(
+        read_drive_credentials(&creds_path).unwrap().login_id,
+        original_login_id
+    );
+    h4.abort();
+}
+
+#[tokio::test]
+async fn unavailable_drive_about_cannot_bind_an_unknown_account() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState {
+        about_status: StatusCode::INTERNAL_SERVER_ERROR,
+        about_body: "temporarily unavailable".into(),
+
+        ..Default::default()
+    };
+    let (base_url, srv_handle) = spawn_mock_oauth_server(mock).await;
+
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base_url}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base_url}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base_url}/drive/v3")));
+
+    let tmp = TempDirGuard::new("cd-drive-about-500");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig::default(),
+    );
+
+    let error = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(error.contains("verify the Google Drive account"));
+    assert!(!state.active_drive_credentials_path().await.exists());
+    srv_handle.abort();
+}
+
+#[tokio::test]
+async fn access_token_refreshes_with_caching_preserves_login_id_and_clear_disconnects() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState::default();
+    let (base_url, srv_handle) = spawn_mock_oauth_server(mock.clone()).await;
+
+    env.set("OAUTH_AUTH_URL", Some(&format!("{base_url}/auth")));
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base_url}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base_url}/drive/v3")));
+
+    let tmp = TempDirGuard::new("cd-drive-refresh");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig::default(),
+    );
+
+    // Disconnected returns Ok(None).
+    assert_eq!(access_token(&state).await.unwrap(), None);
+
+    // Write an expired token on disk.
+    let creds_path = state.active_drive_credentials_path().await;
+    let initial_login_id = Uuid::new_v4().to_string();
+    let expired_creds = DriveOAuthCredentials {
+        login_id: initial_login_id.clone(),
+        client_id: COLAB_CLIENT_ID.into(),
+        client_secret: COLAB_CLIENT_SECRET.into(),
+        custom_client: false,
+        refresh_token: "drive-rt-refreshable".into(),
+        access_token: Some("drive-at-expired".into()),
+        token_uri: Some(format!("{base_url}/token")),
+        scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+        expiry: Some((Utc::now() - ChronoDuration::minutes(5)).to_rfc3339()),
+        account_email: Some("alice@example.com".into()),
+    };
+    write_drive_credentials(&creds_path, &expired_creds).unwrap();
+
+    // First call refreshes and returns the new token with the SAME login_id.
+    let (tok1, id1) = access_token(&state).await.unwrap().unwrap();
+    assert_eq!(tok1, "drive-at-refreshed");
+    assert_eq!(id1, initial_login_id);
+    assert_eq!(mock.refresh_calls.load(Ordering::SeqCst), 1);
+    let refresh_form = mock.last_refresh_form.lock().unwrap().clone();
+    assert_eq!(
+        refresh_form.get("grant_type").map(String::as_str),
+        Some("refresh_token")
+    );
+    assert_eq!(
+        refresh_form.get("refresh_token").map(String::as_str),
+        Some("drive-rt-refreshable")
+    );
+
+    // Second call uses in-memory cache (no additional refresh call).
+    let (tok2, id2) = access_token(&state).await.unwrap().unwrap();
+    assert_eq!(tok2, "drive-at-refreshed");
+    assert_eq!(id2, initial_login_id);
+    assert_eq!(mock.refresh_calls.load(Ordering::SeqCst), 1);
+
+    // A fresh login replaces login_id with a new random UUID.
+    run_drive_oauth_setup_with_opener(&state, Duration::from_secs(5), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (tok3, id3) = access_token(&state).await.unwrap().unwrap();
+    assert_eq!(tok3, "drive-at-initial");
+    assert_ne!(id3, initial_login_id);
+
+    // Clear disconnects cleanly.
+    let cleared = clear_persistent_drive(&state).await.unwrap();
+    assert!(!cleared.drive_persistent_configured);
+    assert!(!creds_path.exists());
+    assert_eq!(access_token(&state).await.unwrap(), None);
+
+    srv_handle.abort();
+}
+
+#[tokio::test]
+async fn refresh_invalid_grant_returns_safe_error_without_leaking_secrets() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState {
+        refresh_status: StatusCode::BAD_REQUEST,
+        refresh_body: serde_json::json!({
+            "error": "invalid_grant",
+            "error_description": format!("revoked token drive-rt-secret-val {CUSTOM_CLIENT_SECRET}")
+        })
+        .to_string(),
+
+        ..Default::default()
+    };
+    let (base_url, srv_handle) = spawn_mock_oauth_server(mock).await;
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base_url}/token")));
+
+    let tmp = TempDirGuard::new("cd-drive-revoked");
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("acct_a", "alice@example.com")],
+        AppConfig::default(),
+    );
+    let creds_path = state.active_drive_credentials_path().await;
+    write_drive_credentials(
+        &creds_path,
+        &DriveOAuthCredentials {
+            login_id: Uuid::new_v4().to_string(),
+            client_id: CUSTOM_CLIENT_ID.into(),
+            client_secret: CUSTOM_CLIENT_SECRET.into(),
+            custom_client: true,
+            refresh_token: "drive-rt-secret-val".into(),
+            access_token: None,
+            token_uri: Some(format!("{base_url}/token")),
+            scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+            expiry: None,
+            account_email: Some("alice@example.com".into()),
+        },
+    )
+    .unwrap();
+
+    let err = access_token(&state).await.unwrap_err();
+    assert!(err.contains("expired or been revoked"), "{err}");
+    assert!(!err.contains("drive-rt-secret-val"), "{err}");
+    assert!(!err.contains(CUSTOM_CLIENT_SECRET), "{err}");
+
+    srv_handle.abort();
+}
+
+#[tokio::test]
+async fn drive_state_tracks_per_account_isolation_and_client_reauth_transitions() {
+    let tmp = TempDirGuard::new("cd-drive-reauth");
+    let state = state_with_accounts(
+        tmp.path(),
+        &[
+            ("acct_a", "alice@example.com"),
+            ("acct_b", "bob@example.com"),
+        ],
+        AppConfig::default(),
+    );
+    let path_a = state.active_drive_credentials_path().await;
+    assert!(path_a.starts_with(tmp.path().join("accounts").join("acct_a")));
+
+    // No saved login: disconnected, no reauth needed.
     let st = state.get_drive_state().await;
     assert!(!st.drive_persistent_configured && !st.drive_client_reauth_needed);
 
-    // Saved with rclone's shared client, nothing configured: fine.
-    std::fs::write(&conf, "[gdrive]\ntype = drive\nclient_id = \ntoken = {}\n").unwrap();
+    // Saved with desktop Colab client, no custom client configured: connected, no reauth.
+    write_drive_credentials(
+        &path_a,
+        &DriveOAuthCredentials {
+            login_id: Uuid::new_v4().to_string(),
+            client_id: COLAB_CLIENT_ID.into(),
+            client_secret: COLAB_CLIENT_SECRET.into(),
+            custom_client: false,
+            refresh_token: "rt-a".into(),
+            access_token: Some("at-a".into()),
+            token_uri: None,
+            scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+            expiry: Some((Utc::now() + ChronoDuration::hours(1)).to_rfc3339()),
+            account_email: Some("alice@example.com".into()),
+        },
+    )
+    .unwrap();
     let st = state.get_drive_state().await;
     assert!(st.drive_persistent_configured && !st.drive_client_reauth_needed);
 
-    // The user now sets an own client: the saved login still belongs to the shared one.
-    state.config.write().await.drive_client_id = Some(CLIENT_ID.into());
+    // User configures a custom Drive client: reauth needed.
+    state.config.write().await.drive_client_id = Some(CUSTOM_CLIENT_ID.into());
     assert!(state.get_drive_state().await.drive_client_reauth_needed);
     let snap = state.dashboard_snapshot().await;
-    assert!(snap.drive_client_reauth_needed && snap.drive_persistent_configured);
+    assert!(snap.drive_persistent_configured && snap.drive_client_reauth_needed);
 
-    // After a new login with that client the flag clears ...
-    std::fs::write(&conf, format!("[gdrive]\ntype = drive\nclient_id = {CLIENT_ID}\ntoken = {{}}\n")).unwrap();
+    // Re-authenticated with custom client: reauth clears.
+    write_drive_credentials(
+        &path_a,
+        &DriveOAuthCredentials {
+            login_id: Uuid::new_v4().to_string(),
+            client_id: CUSTOM_CLIENT_ID.into(),
+            client_secret: CUSTOM_CLIENT_SECRET.into(),
+            custom_client: true,
+            refresh_token: "rt-a-custom".into(),
+            access_token: Some("at-a-custom".into()),
+            token_uri: None,
+            scopes: Some(vec![DRIVE_OAUTH_SCOPE.into()]),
+            expiry: Some((Utc::now() + ChronoDuration::hours(1)).to_rfc3339()),
+            account_email: Some("alice@example.com".into()),
+        },
+    )
+    .unwrap();
     assert!(!state.get_drive_state().await.drive_client_reauth_needed);
-    // ... and comes back when the configured client is removed again.
-    state.config.write().await.drive_client_id = None;
-    assert!(state.set_drive_state(DriveStatus::Configured, None, None, None).await.drive_client_reauth_needed);
 
-    let _ = std::fs::remove_dir_all(&root);
+    // Removing custom client flags reauth again (saved login was custom).
+    state.config.write().await.drive_client_id = None;
+    assert!(
+        state
+            .set_drive_state(DriveStatus::Configured, None, None, None)
+            .await
+            .drive_client_reauth_needed
+    );
+
+    // Switching to acct_b isolates Drive credentials: acct_b is disconnected.
+    state.switch_active_account_state("acct_b").await.unwrap();
+    let path_b = state.active_drive_credentials_path().await;
+    assert_ne!(path_a, path_b);
+    let st_b = state.get_drive_state().await;
+    assert!(!st_b.drive_persistent_configured && !st_b.drive_client_reauth_needed);
+    assert_eq!(access_token(&state).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn desktop_authorization_is_cancellable_and_never_resets_vm_approval() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let tmp = TempDirGuard::new("drive-cancel");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("a", "alice@example.com")],
+        AppConfig::default(),
+    );
+    state
+        .set_drive_state(
+            DriveStatus::AuthRequired,
+            Some("https://example.org/approve".into()),
+            None,
+            None,
+        )
+        .await;
+    let result = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(2), |_| {
+        state.desktop_drive_cancel.send(()).unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert!(result.contains("cancelled"));
+    assert!(state.desktop_drive_cancel.send(()).is_err());
+    let retry = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(2), |url| {
+        spawn_loopback_callback(
+            url,
+            Some("error=access_denied&error_description=private-text".into()),
+        );
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(retry, "Drive consent denied (access_denied)");
+    let drive = clear_persistent_drive(&state).await.unwrap();
+    assert_eq!(drive.drive_status, DriveStatus::AuthRequired);
+    assert_eq!(
+        drive.drive_auth_url.as_deref(),
+        Some("https://example.org/approve")
+    );
+}
+
+#[tokio::test]
+async fn disabled_drive_api_is_not_reported_as_a_bad_login() {
+    let _env_guard = crate::accounts::ACCOUNTS_TEST_ENV_LOCK.lock().await;
+    let mut env = EnvGuard::new();
+    let mock = MockOAuthServerState {
+        about_status: StatusCode::FORBIDDEN,
+        about_body: r#"{"error":{"details":[{"reason":"SERVICE_DISABLED"}]}}"#.into(),
+        ..Default::default()
+    };
+    let (base, srv) = spawn_mock_oauth_server(mock).await;
+    env.set("OAUTH_TOKEN_URL", Some(&format!("{base}/token")));
+    env.set("DRIVE_API_BASE_URL", Some(&format!("{base}/drive/v3")));
+    let tmp = TempDirGuard::new("drive-api-off");
+    write_colab_oauth_config(tmp.path());
+    let state = state_with_accounts(
+        tmp.path(),
+        &[("a", "alice@example.com")],
+        AppConfig::default(),
+    );
+    let err = run_drive_oauth_setup_with_opener(&state, Duration::from_secs(3), |url| {
+        spawn_loopback_callback(url, None);
+        Ok(())
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(err, "Drive API disabled (403)");
+    assert!(!state.active_drive_credentials_path().await.exists());
+    srv.abort();
 }

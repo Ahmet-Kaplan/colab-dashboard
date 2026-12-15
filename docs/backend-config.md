@@ -130,34 +130,50 @@ Rollout flags are plain booleans in `config.json` (`auto_wake`, `fast_gpu_fallba
 safe/old behaviour via `#[serde(default = ...)]`, so an old config enables nothing unexpectedly and
 turning the flag off in `config.json` is the rollback.
 
-### Permanent Drive login on the VM (`drive_rclone_on_vm`)
+### Google Drive access
 
-`drive_rclone_on_vm` (default `false`) decides whether the saved permanent Drive login is used
-on the Colab VM (upload of the rclone config, `rclone mount`). It is off because Colab, since
-2026-12-12, removes a runtime within seconds after rclone connects to Google Drive from it.
+**Desktop.** Under **Settings → Model access → Google Drive**, choose **Connect Google Drive**
+and select the active Colab account in the browser. Upgrading from the previous connection
+requires fresh consent. The app uses the Google Drive API v3 directly to browse My Drive, inspect
+models and manage cached weights. No running VM or separate Drive utility is required.
+The requested scope is `https://www.googleapis.com/auth/drive`. This grants read and write
+access across Drive, including files that Colab created. The dashboard saves credentials in
+`accounts/<account-id>/drive_oauth.json` under its configuration folder and never sends
+them to the runtime. **Disconnect desktop Drive** removes the local login. Both connection
+controls remain available with model caching disabled.
 
-With model caching enabled, a manual dashboard start uses `colab drivemount` even if a permanent
-login exists. Grant access in the browser and confirm in the dashboard within five minutes.
-Only a verified mount enables the cache. On failure the model starts without it. API, MCP and
-automatic recovery starts skip browser authorization and the cache. With model caching disabled,
-Blender's separate permanent-login mount stays off by default.
+If the browser closes before consent, cancel the pending sign-in and reconnect.
+If Google reports a different account, retry with the active Colab account.
+For OAuth client or API access errors, check the [desktop client settings](#desktop-drive-oauth-client).
+Enabling the cache alone does not authorize the desktop or mount Drive on a VM.
 
-Setting `drive_rclone_on_vm` to `true` restores the old rclone path for saved logins, including
-unattended starts, with the risk of losing the VM.
+Save `drive_cache_path` before inspecting it. Choose a dedicated subfolder under
+`/content/drive/MyDrive/`. Open **Drive Cache** in the sidebar to review
+[model status and files](API_CONTRACT.md#drive-cache-inventory-and-removal).
+Stop active services and refresh before moving a verified repository to Drive trash.
+Trashed files can still count toward the Drive quota.
 
-### Own Google OAuth client for the Drive login
+**Runtime.** Manual, API, MCP and automatic recovery starts can reuse a verified Drive mount.
+For a manual start that needs a mount, the dashboard runs `colab drivemount`. Approve
+Google's prompt within five minutes. If automatic detection is unavailable, choose
+**Confirm Drive Authorized** after granting access. The dashboard verifies the mount.
+Unattended starts never wait for a browser prompt. If no mount is available, a Hugging
+Face model can start without the optional cache. A model stored on Drive requires a
+verified mount even when caching is disabled. See also [Blender's mount policy](blender.md#google-drive).
 
-`drive_client_id` and `drive_client_secret` (both optional, default `null`) select the Google
-OAuth client of the permanent Drive login (`rclone config create`). `null` keeps rclone's shared
-client, which is the behaviour of every earlier build; an old config needs no migration. The
-values are used only when a new login is made: rclone gets them through `RCLONE_DRIVE_CLIENT_ID`
-/ `RCLONE_DRIVE_CLIENT_SECRET` (never argv) and the app writes them into the `[gdrive]` section
-of the saved login, where rclone needs them to refresh the token. The login is written to a
-temporary file and replaces the saved one only when it holds a token, so a failed or abandoned
-login keeps the previous one. `drive_client_reauth_needed` in the dashboard and Drive state is
-true while the saved login belongs to another client than the configured one. The secret is
-redacted in diagnostics exports, in rclone error text and in the MCP `colab://status` resource.
-Setup steps for users are in [docs/blender.md](blender.md#using-your-own-google-oauth-client).
+### Desktop Drive OAuth client
+
+The app defaults to the OAuth client resolved for Colab. Drive requires its own browser
+consent. If that client cannot access the Drive API, or you want to use your own project,
+enable the Google Drive API in [Google Cloud Console](https://console.cloud.google.com/)
+and create a **Desktop app** OAuth client. Configure the consent screen for the accounts
+that will use it. Enter the client ID and secret under **Advanced OAuth settings** in
+the Google Drive step, save the settings and reconnect.
+
+The optional config fields are `drive_client_id` and `drive_client_secret`. Clear both
+to return to the default client. Treat `config.json` and the per-account authorization
+file as private. When the saved authorization belongs to a different OAuth client,
+`drive_client_reauth_needed` signals that the user should reconnect.
 
 ## Two versions at once
 

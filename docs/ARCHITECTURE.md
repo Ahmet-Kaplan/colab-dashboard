@@ -6,6 +6,16 @@ Colab Dashboard is a single-instance Tauri v2 desktop application with a Rust ba
 
 [SettingsPage](../ui/src/components/SettingsPage.tsx) coordinates the settings tabs and the embedded Model access wizard. Navigation stays in React. [Configuration and Drive actions](../ui/src/app/useConfigActions.ts) use the existing Tauri commands for persistence and live connection changes. See [Settings state](STATES.md) for the draft lifecycle and [components](COMPONENTS.md) for panel ownership.
 
+## Drive access
+
+[Provisioning](../src-tauri/src/colab/provisioning.rs) passes the target runtime and interactive or unattended start mode to [Drive orchestration](../src-tauri/src/colab/drive.rs). The backend serializes mount attempts and verifies the runtime before requesting authorization. For interactive CLI prompts it can poll Colab’s credentials propagation endpoint in dry-run mode for the active account and session. Detection and manual confirmation resume the same CLI process. Google controls consent.
+
+Desktop Drive access is independent of VM provisioning and the cache toggle. The Rust modules in `src-tauri/src/colab/` divide the work as follows.
+
+- `drive_oauth.rs` handles browser consent with PKCE and a loopback callback, caches access tokens by account and refreshes them locally. [Desktop credentials](backend-config.md#google-drive-access) stay on the host.
+- `drive_api.rs` calls Google Drive API v3 for model browsing, model inspection, cache metadata and trash operations. It requests quota and folder resolution concurrently and batches sibling folders into paginated metadata queries.
+- `drive_inventory.rs` compares Drive metadata with manifests from [worker cache staging](../colab-workers/cache_staging.py). React supplies a repository slug and snapshot scope for [cache removal](API_CONTRACT.md#drive-cache-inventory-and-removal). The backend resolves the target under the saved cache folder, rechecks the inventory and uses Drive file IDs to trash eligible items. Model registrations stay unchanged.
+
 ## Service Startup & Preflight Boundary
 
 Every service start path — Dashboard (`start_service`, `start_service_with_options`, `start_service_on_machine`), HTTP gateway auto-wake (`gateway.rs`), and MCP (`mcp.rs`) — converges in `colab/provisioning.rs` (`start_service_impl`):
@@ -31,6 +41,8 @@ The Colab CLI can create a billable CPU-only VM when SSH targets an unknown sess
 
 ## Custom Models & Safe Loading
 
+The Rust backend embeds [the built-in catalog](../colab-workers/models_catalog.json). Source checkouts can extend it at runtime with an optional [local catalog](../README.md#local-catalog). The local file stays outside Git and compiled assets.
+
 - **Dedicated UI (`ui/src/components/ModelsPage.tsx`)**: Sidebar `Models` view hosts the 4-step TR/EN wizard (Service & Source → Location & Validation → Details → Review), one model list per service, source filters and language-aware speech selection. Settings → Models (`ModelsSection.tsx`) has a shortcut linking directly to the Models page.
-- **Validation boundary (`src-tauri/src/colab/model_validation.rs`, `hf_preflight.rs`, `drive.rs`)**: Both Hugging Face repos and Google Drive paths pass shared format and safety validation blocking executable code (`.py`, scripts, native libs) and unsafe pickle weights (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl`). Only `transformers_safetensors` (Chat), `diffusers_safetensors` (Image), and `vits_safetensors` / `piper_onnx` (TTS) are accepted; Blender remains restricted to its pinned built-in allowlist.
+- **Validation boundary (`src-tauri/src/colab/model_validation.rs`, `hf_preflight.rs`, `drive_api.rs`)**: Hugging Face inspection permits unrelated helper scripts alongside supported model files. Workers download only allowlisted model data. Required custom code and pickle-only models are unsupported. Drive inspection rejects executable code and unsafe weights in the selected location. Only `transformers_safetensors` (Chat), `diffusers_safetensors` (Image), and `vits_safetensors` / `piper_onnx` (TTS) are accepted; Blender remains restricted to its pinned built-in allowlist.
 - **Provisioning & worker enforcement (`provisioning.rs`, `worker.rs`, `colab-workers/`)**: Drive-sourced custom models skip HF preflight, require a verified VM Google Drive mount (even when `use_drive_cache` is off), and pass `MODEL_SOURCE`, `MODEL_DRIVE_PATH`, `MODEL_FORMAT`, and `MODEL_IS_CUSTOM=1` to the worker. `cache_staging.py` and all three inference workers (`qwen_vl_server.py`, `flux_server.py`, `tts_turkish_server.py`) enforce `trust_remote_code=False`, `use_safetensors=True`, `auto_map` / `custom_pipeline` rejection, and `local_files_only=True` for Drive paths without deleting user Drive files on load errors.

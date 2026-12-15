@@ -9,7 +9,7 @@ const startingRuntime: ServiceRuntimeState = {
   service: 'qwen_vl',
   status: 'starting',
   session_name: 'colabdash-qwen_vl',
-  active_model_id: 'qwen25-vl-7b-abliterated',
+  active_model_id: 'qwen25-vl-7b',
   local_port: 18001,
   started_at: null,
   last_activity_at: null,
@@ -122,5 +122,51 @@ describe('WakeStatusCard Drive auth & error surfacing', () => {
     expect(screen.queryByText('0/8')).toBeNull();
     const bar = screen.getByRole('progressbar', { name: tr.bootStages.checking_access });
     expect(bar).not.toHaveAttribute('aria-valuenow');
+  });
+
+  it('shows auto-checking and manual-fallback Drive auth states with manual Confirm always available', () => {
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <WakeStatusCard
+        runtime={startingRuntime}
+        autoWake={true}
+        isWaiting={true}
+        t={t}
+        driveState={{
+          drive_status: 'auth_required',
+          drive_auth_url: 'https://accounts.google.com/o/oauth2/auth?mock=13',
+          drive_error: null,
+          drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
+          drive_auth_auto_detect: 'checking',
+        }}
+        onConfirmDriveAuth={onConfirm}
+      />
+    );
+    expect(screen.getByTestId('wake-drive-auth-auto-checking')).toHaveTextContent(
+      t.drive.authAutoChecking
+    );
+    expect(screen.queryByTestId('wake-drive-auth-manual-fallback')).toBeNull();
+    expect(screen.getByRole('button', { name: t.drive.confirmAuth })).toBeEnabled();
+
+    rerender(
+      <WakeStatusCard
+        runtime={startingRuntime}
+        autoWake={true}
+        isWaiting={true}
+        t={translations.tr}
+        driveState={{
+          drive_status: 'auth_required',
+          drive_auth_url: 'https://accounts.google.com/o/oauth2/auth?mock=13',
+          drive_error: null,
+          drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
+          drive_auth_auto_detect: 'manual_only',
+        }}
+        onConfirmDriveAuth={onConfirm}
+      />
+    );
+    expect(screen.getByTestId('wake-drive-auth-manual-fallback')).toHaveTextContent(
+      translations.tr.drive.authManualFallback
+    );
+    expect(screen.getByRole('button', { name: translations.tr.drive.confirmAuth })).toBeEnabled();
   });
 });

@@ -5,13 +5,14 @@ The hierarchy below describes the existing React components and the controls the
 | Level | Element | Responsibility |
 | --- | --- | --- |
 | Template | [SettingsPage](../ui/src/components/SettingsPage.tsx) | Owns page navigation, the shared configuration draft and the save handler used by both the header and Review. |
-| Organism | [DriveCacheSection](../ui/src/components/settings/DriveCacheSection.tsx) | Presents Google Drive, Hugging Face and Review steps. Combines the draft with live Drive status and account information. |
+| Organism | [DriveCacheSection](../ui/src/components/settings/DriveCacheSection.tsx) | Presents Google Drive, Hugging Face and Review steps. Shows cache configuration, VM mount status and desktop login separately. Users can connect, cancel a pending desktop sign-in or disconnect regardless of the cache toggle. It links to Drive Cache when caching is enabled. |
+| Template | [DriveCachePage](../ui/src/components/DriveCachePage.tsx) | Shows storage usage, repository search, sorting, status filters and file details. Owns refresh and confirmation for moving a repository’s cache to Drive trash. |
 | Organisms | [AccountsSection](../ui/src/components/settings/AccountsSection.tsx), [ModelsSection](../ui/src/components/settings/ModelsSection.tsx), [UpdatesSection](../ui/src/components/settings/UpdatesSection.tsx) | Manage Colab accounts and application updates; `ModelsSection` provides a neutral Settings shortcut card linking directly to the dedicated [ModelsPage](../ui/src/components/ModelsPage.tsx). |
 | Template | [ModelsPage](../ui/src/components/ModelsPage.tsx) | Dedicated `1100px` Models page with underline service tabs (`Chat`, `Image`, `TTS`), one flat model list per service, source filters (`All`, `Hugging Face`, `Google Drive`), optional TTS language filter, contextual Drive/HF access prompts (no always-on credentials strip), context-preselected add wizard (static safe-format inspection + optional single language for custom VITS/Piper), and editing from the model row. |
 | Molecules | Page tab list, step navigation, OAuth disclosure, credential fields, authorization actions | Identify the active panel, expose optional controls and let users reveal individual secrets. |
 | Atoms | Buttons, inputs, switch, status badge | Use the shared [theme](../ui/src/styles/theme.css), accessible names and localized labels. |
 
-[DriveAuthBanner](../ui/src/components/DriveAuthBanner.tsx) provides the same pending authorization outside Settings. Both surfaces use the [shared Drive state](STATES.md).
+[DriveAuthBanner](../ui/src/components/DriveAuthBanner.tsx) shows pending runtime authorization outside Settings. Both surfaces use the [shared Drive state](STATES.md).
 
 ## Service status and error presentation
 

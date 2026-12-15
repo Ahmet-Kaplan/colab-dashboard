@@ -22,6 +22,9 @@ export const MachinesPage = React.lazy(() =>
 export const ModelsPage = React.lazy(() =>
   import('../components/ModelsPage').then((m) => ({ default: m.ModelsPage }))
 );
+export const DriveCachePage = React.lazy(() =>
+  import('../components/DriveCachePage').then((m) => ({ default: m.DriveCachePage }))
+);
 export const LogsPage = React.lazy(() =>
   import('../components/LogsPage').then((m) => ({ default: m.LogsPage }))
 );

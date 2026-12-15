@@ -4,7 +4,8 @@ use super::cli::{
     run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming, wait_for_service_cancel,
 };
 use super::drive::{
-    mount_and_verify_drive_for_model, mount_and_verify_drive_with_cancel, DriveMountRequest,
+    mount_and_verify_drive_for_model, mount_and_verify_drive_with_cancel,
+    verify_drive_mounted_with_cancel, DriveMountRequest,
 };
 use super::hf_preflight::{normalize_remote_worker_hf_error, preflight_hf_model_access};
 use super::model_validation::normalize_drive_model_path;
@@ -625,49 +626,100 @@ pub(super) async fn verify_blender_worker_token(
     )))
 }
 
-/// How the Blender Drive mount policy (D1) turned out.
+/// How the Blender Drive mount policy turned out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BlenderDriveOutcome {
     /// `mount_drive: false`.
     Disabled,
-    /// No saved permanent rclone login; nothing was attempted (no browser flow for Blender).
-    NoRcloneLogin {
+    /// Drive is not mounted (auto with `use_drive_cache` off and no existing mount on the VM,
+    /// or unattended start skipping interactive browser authorization).
+    NotMounted {
         required: bool,
     },
+    /// Drive is verified mounted at `/content/drive/MyDrive` (native `colab drivemount` or
+    /// reused existing verified mount).
     Mounted,
+    /// Native mount or mount verification failed; boot continues without Drive.
     Failed(String),
 }
 
-/// D1: with `use_drive_cache` off, Blender still mounts Drive silently when a permanent rclone
-/// login is saved, unless `mount_drive` is `Some(false)`. Never opens the browser flow and never
-/// fails the boot.
+/// Mounts or reuses Google Drive for Blender according to `mount_drive` and `use_drive_cache`:
+/// - `Some(false)`: skip Drive mount completely (even if `use_drive_cache` is on).
+/// - `Some(true)`: attempt native mount via `colab drivemount` (even if `use_drive_cache` is off);
+///   in unattended mode, reuses an existing verified mount or skips without browser authorization.
+/// - `None` (auto): when `use_drive_cache` is on, use native mount; when `use_drive_cache` is off,
+///   reuse an existing verified mount if present and otherwise skip.
+///
+/// Never fails the boot (caller checks cancellation separately).
 pub(super) async fn mount_drive_for_blender(
     state: &Arc<AppState>,
     session_name: &str,
-    invoker: &super::cli::ColabInvoker,
+    drive_cache_path: &str,
     auth: Option<&crate::accounts::ColabAccountContext>,
     cancel_rx: Option<tokio::sync::watch::Receiver<u64>>,
     mount_drive: Option<bool>,
+    interactive: bool,
 ) -> BlenderDriveOutcome {
     if mount_drive == Some(false) {
         return BlenderDriveOutcome::Disabled;
     }
-    match super::drive::try_mount_drive_via_rclone(
-        state,
-        Some(ServiceId::Blender),
-        session_name,
-        invoker,
-        auth,
-        cancel_rx,
-        true,
-    )
-    .await
-    {
-        Ok(true) => BlenderDriveOutcome::Mounted,
-        Ok(false) => BlenderDriveOutcome::NoRcloneLogin {
-            required: mount_drive == Some(true),
+
+    let use_drive_cache = state.config.read().await.use_drive_cache;
+    let request = if interactive {
+        DriveMountRequest::Interactive(None)
+    } else {
+        DriveMountRequest::Unattended
+    };
+
+    match mount_drive {
+        Some(false) => BlenderDriveOutcome::Disabled,
+        Some(true) => match mount_and_verify_drive_for_model(
+            state,
+            Some(ServiceId::Blender),
+            session_name,
+            drive_cache_path,
+            request,
+            cancel_rx,
+            true,
+        )
+        .await
+        {
+            Ok(true) => BlenderDriveOutcome::Mounted,
+            Ok(false) => BlenderDriveOutcome::NotMounted { required: true },
+            Err(e) => BlenderDriveOutcome::Failed(e),
         },
-        Err(e) => BlenderDriveOutcome::Failed(e),
+        None if use_drive_cache => match mount_and_verify_drive_with_cancel(
+            state,
+            Some(ServiceId::Blender),
+            session_name,
+            drive_cache_path,
+            request,
+            cancel_rx,
+            true,
+        )
+        .await
+        {
+            Ok(true) => BlenderDriveOutcome::Mounted,
+            Ok(false) => BlenderDriveOutcome::NotMounted { required: false },
+            Err(e) => BlenderDriveOutcome::Failed(e),
+        },
+        None => {
+            let check_cancel = cancel_rx
+                .as_ref()
+                .map(|rx| (state, ServiceId::Blender, rx.clone(), true));
+            match verify_drive_mounted_with_cancel(
+                session_name,
+                check_cancel,
+                auth,
+                Some(Arc::clone(&state.child_pgids)),
+            )
+            .await
+            {
+                Ok(true) => BlenderDriveOutcome::Mounted,
+                Ok(false) => BlenderDriveOutcome::NotMounted { required: false },
+                Err(e) => BlenderDriveOutcome::Failed(e),
+            }
+        }
     }
 }
 
@@ -745,21 +797,21 @@ async fn log_blender_drive_outcome(state: &Arc<AppState>, outcome: &BlenderDrive
                 .push_log(svc, LogLevel::Info, "Google Drive mount disabled for Blender (mount_drive = false).")
                 .await
         }
-        BlenderDriveOutcome::NoRcloneLogin { required: false } => {
+        BlenderDriveOutcome::NotMounted { required: false } => {
             state
                 .push_log(
                     svc,
                     LogLevel::Info,
-                    "Google Drive not mounted for Blender: no permanent Drive login is saved. `drive:` paths will answer 412.",
+                    "Google Drive not mounted for Blender (`drive:` paths will answer 412).",
                 )
                 .await
         }
-        BlenderDriveOutcome::NoRcloneLogin { required: true } => {
+        BlenderDriveOutcome::NotMounted { required: true } => {
             state
                 .push_log(
                     svc,
                     LogLevel::Warn,
-                    "Blender asks for Google Drive (mount_drive = true), but no permanent Drive login is saved. Set up permanent Drive access in Settings; until then `drive:` paths answer 412.",
+                    "Blender asks for Google Drive (mount_drive = true), but Google Drive is not mounted (continuing; `drive:` paths will answer 412).",
                 )
                 .await
         }
@@ -2288,9 +2340,55 @@ async fn start_service_inner(
     let mut drive_verified_mounted = false;
     if reattached {
         // The kept worker already has whatever Drive mount it booted with.
-    } else if service == ServiceId::Blender && mount_drive == Some(false) {
-        // D1: `mount_drive: false` means no Drive for Blender, even with the Drive cache on.
-        log_blender_drive_outcome(state, &BlenderDriveOutcome::Disabled).await;
+    } else if service == ServiceId::Blender {
+        if mount_drive == Some(false) {
+            log_blender_drive_outcome(state, &BlenderDriveOutcome::Disabled).await;
+        } else {
+            if !use_drive_cache && mount_drive.is_none() {
+                state
+                    .set_drive_state(
+                        DriveStatus::Disabled,
+                        None,
+                        None,
+                        Some(drive_cache_path.to_string()),
+                    )
+                    .await;
+                if is_service_cancelled(state, service).await {
+                    return Err("Startup cancelled by user".to_string());
+                }
+            }
+            let stage_detail = if mount_drive.is_none() && use_drive_cache {
+                drive_cache_path.to_string()
+            } else {
+                "/content/drive/MyDrive".to_string()
+            };
+            state
+                .set_boot_stage(
+                    service,
+                    BootStage::MountingDrive,
+                    None,
+                    Some(stage_detail),
+                    None,
+                )
+                .await;
+            let outcome = mount_drive_for_blender(
+                state,
+                session_name,
+                drive_cache_path,
+                auth.as_ref(),
+                Some(cancel_rx.clone()),
+                mount_drive,
+                interactive,
+            )
+            .await;
+            if is_service_cancelled(state, service).await {
+                return Err("Startup cancelled by user".to_string());
+            }
+            if outcome == BlenderDriveOutcome::Mounted {
+                drive_verified_mounted = true;
+            }
+            log_blender_drive_outcome(state, &outcome).await;
+        }
     } else if active_is_drive {
         let target_display = active_model_entry
             .and_then(crate::config::ModelEntry::effective_drive_path)
@@ -2340,12 +2438,6 @@ async fn start_service_inner(
                 ));
             }
         }
-    } else if use_drive_cache && !interactive && !super::drive::vm_rclone_enabled(state).await {
-        state.push_log(
-            Some(service),
-            LogLevel::Info,
-            "Unattended start: skipping Drive cache because it needs browser authorization.",
-        ).await;
     } else if use_drive_cache {
         state
             .set_boot_stage(
@@ -2400,32 +2492,6 @@ async fn start_service_inner(
             .await;
         if is_service_cancelled(state, service).await {
             return Err("Startup cancelled by user".to_string());
-        }
-        if service == ServiceId::Blender {
-            if mount_drive != Some(false) {
-                state
-                    .set_boot_stage(
-                        service,
-                        BootStage::MountingDrive,
-                        None,
-                        Some("/content/drive/MyDrive".to_string()),
-                        None,
-                    )
-                    .await;
-            }
-            let outcome = mount_drive_for_blender(
-                state,
-                session_name,
-                &invoker,
-                auth.as_ref(),
-                Some(cancel_rx.clone()),
-                mount_drive,
-            )
-            .await;
-            if is_service_cancelled(state, service).await {
-                return Err("Startup cancelled by user".to_string());
-            }
-            log_blender_drive_outcome(state, &outcome).await;
         }
     }
 

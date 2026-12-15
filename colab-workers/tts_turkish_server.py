@@ -1386,6 +1386,7 @@ class TurkishTTSManager:
                     dl_kwargs = {
                         "repo_id": self.default_model,
                         "token": token,
+                        "allow_patterns": _cs.custom_hf_allow_patterns("tts_tr"),
                         "ignore_patterns": list(_cs.CUSTOM_HF_IGNORE_PATTERNS),
                     }
                     if hub_cache is not None:

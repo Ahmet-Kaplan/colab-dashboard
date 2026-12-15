@@ -13,7 +13,7 @@ import {
 } from '../gpu';
 
 const sampleKrea: ModelEntry = {
-  id: 'krea-2-turbo-uncensored',
+  id: 'krea-2-turbo-standard',
   service: 'flux',
   name: 'Krea 2 Turbo',
   hf_repo: 'unsloth/Krea-2-Turbo',
@@ -31,7 +31,7 @@ const sampleKrea: ModelEntry = {
 
 const sampleQwen27B: ModelEntry = {
   ...sampleKrea,
-  id: 'qwen38-27b-heretic-ara',
+  id: 'qwen38-27b',
   service: 'qwen_vl',
   name: 'Qwen3.8 27B',
   recommended_gpu: 'A100',
@@ -241,9 +241,9 @@ describe('large uncensored image generation model GPU recommendations', () => {
   const allGpus: GpuType[] = ['T4', 'L4', 'A100', 'H100', 'G4'];
   const qwenOmni: ModelEntry = {
     ...sampleKrea,
-    id: 'qwen-image-21-uncensored-omni',
-    name: 'Qwen-Image 2.1 Uncensored Omni (A100/H100)',
-    hf_repo: 'chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized',
+    id: 'example-image-34gb',
+    name: 'Qwen-Image 2.1 Omni (A100/H100)',
+    hf_repo: 'example/Qwen-Image-2.1-Omni',
     recommended_gpu: 'A100',
     vram_gb: 34,
     supports_image_reference: true,
@@ -252,18 +252,18 @@ describe('large uncensored image generation model GPU recommendations', () => {
   };
   const fluxMerged: ModelEntry = {
     ...sampleKrea,
-    id: 'flux-1-dev-uncensored-merged',
-    name: 'FLUX.1-dev Uncensored (Merged BF16, 12B)',
-    hf_repo: 'shauray/FLUX-UNCENSORED-merged',
+    id: 'example-merged-34gb',
+    name: 'FLUX.1-dev (Merged BF16, 12B)',
+    hf_repo: 'example/FLUX-1-merged',
     recommended_gpu: 'A100',
     vram_gb: 34,
     uncensored: true,
   };
   const kreaRaw: ModelEntry = {
     ...sampleKrea,
-    id: 'krea-2-raw-uncensored',
-    name: 'Krea 2 Raw (Undistilled 28-Step, Uncensored LoRA)',
-    hf_repo: 'unsloth/Krea-2-Raw',
+    id: 'example-image-36gb',
+    name: 'Example 36 GB',
+    hf_repo: 'example/Krea2-custom-raw',
     recommended_gpu: 'A100',
     vram_gb: 36,
     uncensored: true,

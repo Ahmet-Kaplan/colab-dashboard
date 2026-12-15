@@ -54,6 +54,16 @@ export const DriveAuthBanner: React.FC<DriveAuthBannerProps> = ({
         <strong>{t.drive.authRequiredTitle}</strong>
       </div>
       <p className="drive-auth-prompt">{t.drive.authRequiredBody}</p>
+      {driveState.drive_auth_auto_detect === 'checking' && (
+        <p className="drive-inline-hint" data-testid="drive-auth-auto-checking">
+          {t.drive.authAutoChecking}
+        </p>
+      )}
+      {driveState.drive_auth_auto_detect === 'manual_only' && (
+        <p className="drive-inline-hint" data-testid="drive-auth-manual-fallback">
+          {t.drive.authManualFallback}
+        </p>
+      )}
       <a
         href={driveState.drive_auth_url}
         onClick={(e) => {

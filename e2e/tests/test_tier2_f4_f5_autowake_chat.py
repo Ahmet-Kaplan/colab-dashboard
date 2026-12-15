@@ -178,7 +178,7 @@ def test_t2_f4_04_auto_wake_false_still_returns_503_service_sleeping(
     r3 = httpx.post(
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
-        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"), "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
+        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"), "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
         timeout=3.0,
     )
     assert r3.status_code in (502, 503)

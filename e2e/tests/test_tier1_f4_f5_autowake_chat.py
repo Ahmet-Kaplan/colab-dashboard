@@ -155,7 +155,7 @@ def test_t1_f4_05_auto_wake_on_openai_and_anthropic_router_prefixes_succeeds(
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "max_tokens": 128,
             "messages": [{"role": "user", "content": "Wake via Anthropic prefix"}],
         },
@@ -280,7 +280,7 @@ def test_t1_f5_04_default_uncensored_system_framing_applied_when_system_omitted(
     start_worker: Callable[..., Any],
     start_dashboard: Callable[..., Any],
 ) -> None:
-    """T1-F5-04: Omitting system prompt injects default uncensored/abliterated framing rather than empty system."""
+    """T1-F5-04: Omitting system prompt injects default system framing rather than empty system."""
     wp = start_worker("qwen_vl", env_overrides={"E2E_ML_FAIL_REFUSAL_IF_NO_SYSTEM": "1"})
     dash = start_dashboard(config_overrides={"auto_wake": True})
 

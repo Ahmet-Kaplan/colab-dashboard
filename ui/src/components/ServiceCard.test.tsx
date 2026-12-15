@@ -6,7 +6,7 @@ import { translations } from '../i18n/translations';
 import type { DriveStatus, GpuType, ModelEntry, ServiceConfig, ServiceRuntimeState } from '../types/api';
 
 const baseConfig: ServiceConfig = {
-  selected_model_id: 'qwen25-vl-7b-abliterated',
+  selected_model_id: 'qwen25-vl-7b',
   gpu: 'T4',
   high_mem: false,
   idle_timeout_minutes: 15,
@@ -27,7 +27,7 @@ const baseRuntime: ServiceRuntimeState = {
 
 const models: ModelEntry[] = [
   {
-    id: 'qwen25-vl-7b-abliterated',
+    id: 'qwen25-vl-7b',
     service: 'qwen_vl',
     name: 'Qwen 2.5 VL 7B',
     hf_repo: 'example/qwen25-vl-7b',
@@ -49,7 +49,7 @@ describe('ServiceCard Drive indicator', () => {
 
   it.each<[DriveStatus, string]>([
     ['mounted', 'Drive: Mounted'],
-    ['configured', 'Drive: Ready'],
+    ['configured', 'Drive: Not mounted'],
     ['auth_required', 'Drive: Auth Needed'],
     ['mounting', 'Drive: Mounting'],
     ['error', 'Drive: Error'],
@@ -589,6 +589,59 @@ describe('ServiceCard runtime error', () => {
         'https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate'
       );
       unmount();
+    }
+  });
+
+  it('reports fine-grained HF token gated-repo scope errors distinctly from license denial in TR and EN', () => {
+    const gatedModel: ModelEntry = {
+      ...models[0],
+      id: 'bilge-gemma3-27b-translate',
+      name: 'BİLGE Gemma3 27B Translate',
+      hf_repo: 'BILGEM-AI/Bilge-gemma3-27b-translate',
+      requires_hf_token: true,
+    };
+    const rawFineGrained403 =
+      '403 Client Error: Forbidden for url: https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate/resolve/main/config.json. Please enable access to public gated repositories in your fine-grained token settings to view this repository.';
+    for (const lang of ['tr', 'en'] as const) {
+      const tt = translations[lang];
+      for (const errorCode of ['HF_TOKEN_SCOPE_INSUFFICIENT', undefined] as const) {
+        const onOpenHfSettings = vi.fn();
+        const { unmount } = render(
+          <ServiceCard
+            serviceId="qwen_vl"
+            config={{ ...baseConfig, selected_model_id: gatedModel.id }}
+            runtime={{
+              ...baseRuntime,
+              status: 'error',
+              active_model_id: gatedModel.id,
+              error_message: rawFineGrained403,
+              error_code: errorCode,
+            }}
+            models={[gatedModel]}
+            eligibleGpus={['A100', 'L4', 'T4']}
+            t={tt}
+            busy={false}
+            useDriveCache={false}
+            onConfigChange={vi.fn()}
+            onStart={vi.fn()}
+            onStop={vi.fn()}
+            onOpenHfSettings={onOpenHfSettings}
+            onOpenPlayground={vi.fn()}
+          />
+        );
+        const box = screen.getByTestId('service-runtime-error');
+        expect(box).toHaveTextContent(tt.errors.hfTokenScopeInsufficient);
+        expect(box).not.toHaveTextContent(tt.errors.hfAccessDenied);
+        expect(box).not.toHaveTextContent(tt.services.errorHint);
+        const hfBtn = screen.getByTestId('service-open-hf-settings-qwen_vl');
+        fireEvent.click(hfBtn);
+        expect(onOpenHfSettings).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('service-open-hf-model-qwen_vl')).toHaveAttribute(
+          'href',
+          'https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate'
+        );
+        unmount();
+      }
     }
   });
 

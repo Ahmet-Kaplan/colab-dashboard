@@ -39,7 +39,7 @@ def test_t2_f6_01_anthropic_system_list_blocks_and_mixed_content_blocks_accepted
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "max_tokens": 128,
             "system": [{"type": "text", "text": "System block MEMO:LIST_SYS"}],
             "messages": [
@@ -73,7 +73,7 @@ def test_t2_f6_02_anthropic_missing_max_tokens_or_invalid_role_returns_anthropic
     """T2-F6-02: Missing max_tokens, invalid role, and empty messages return 4xx with Anthropic error envelope."""
     start_worker("qwen_vl")
     dash = start_dashboard(config_overrides={"auto_wake": True})
-    model_id = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    model_id = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
 
     invalid_payloads = [
         {"model": model_id, "messages": [{"role": "user", "content": "missing max_tokens"}]},
@@ -109,7 +109,7 @@ def test_t2_f6_03_anthropic_tool_result_and_stop_sequences_mapping_edge_cases(
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "max_tokens": 128,
             "stop_sequences": ["STOP_NOW"],
             "messages": [
@@ -202,7 +202,7 @@ def test_t2_f6_06_anthropic_router_auto_wake_and_upstream_502_error_envelope(
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "max_tokens": 64,
             "messages": [{"role": "user", "content": "hi"}],
         },

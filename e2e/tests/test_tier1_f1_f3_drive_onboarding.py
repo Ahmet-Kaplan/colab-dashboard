@@ -6,7 +6,6 @@ import json
 import os
 import re
 import subprocess
-import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List
@@ -79,16 +78,22 @@ def test_t1_f1_02_drive_status_persists_across_service_stop_not_forced_disabled(
     start_dashboard: Callable[..., Any],
     shim_bus: ShimStateBus,
 ) -> None:
-    """T1-F1-02: Stopping the active service does NOT force drive_status back to 'disabled' when use_drive_cache=True."""
+    """T1-F1-02: Reusing a pre-mounted Drive via MCP persists status across service stop without forcing 'disabled'."""
     start_worker("qwen_vl")
-    shim_bus.update({"drivemount": {"mode": "success"}, "ismount_drive": False})
+    shim_bus.update({"ismount_drive": True})
     dash = start_dashboard(
         config_overrides={"use_drive_cache": True},
         extra_env={"COLAB_WATCHDOG_TICK_SECS": "1"},
     )
     res = dash.mcp_rpc("tools/call", {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}})
     assert res["result"].get("isError") is not True
-    assert dash.read_resource_json("colab://status").get("drive_status") == "mounted"
+    st_running = dash.read_resource_json("colab://status")
+    assert st_running.get("drive_status") == "mounted"
+    assert st_running.get("drive_auth_url") is None
+    assert st_running.get("drive_error") is None
+    assert not any(c.get("subcmd") == "drivemount" for c in shim_bus.read_logs()), (
+        "Unattended MCP start must reuse pre-mounted Drive without calling drivemount"
+    )
 
     stop_res = dash.mcp_rpc("tools/call", {"name": "colab_stop_service", "arguments": {"service": "qwen_vl"}})
     assert stop_res["result"].get("isError") is not True
@@ -155,12 +160,12 @@ def test_t1_f1_03_global_drive_connect_and_auth_from_dashboard_and_settings_ui(
 @pytest.mark.tier1
 @pytest.mark.m1
 @pytest.mark.f1
-def test_t1_f1_04_drive_auth_confirmation_transitions_auth_required_to_mounted_live(
+def test_t1_f1_04_unattended_mcp_skips_unmounted_drive_prompt_and_reuses_premounted_drive(
     start_worker: Callable[..., Any],
     start_dashboard: Callable[..., Any],
     shim_bus: ShimStateBus,
 ) -> None:
-    """T1-F1-04: Interactive Drive auth_required surfaces auth URL and transitions cleanly to mounted."""
+    """T1-F1-04: Unattended MCP never prompts or calls drivemount when unmounted, and reuses preverified mounts without drivemount."""
     start_worker("qwen_vl")
     auth_url = "https://accounts.google.com/o/oauth2/auth?mock=f104"
     shim_bus.update(
@@ -170,45 +175,56 @@ def test_t1_f1_04_drive_auth_confirmation_transitions_auth_required_to_mounted_l
         }
     )
     dash = start_dashboard(config_overrides={"use_drive_cache": True})
-    box: Dict[str, Any] = {}
 
-    def _start_thread() -> None:
-        try:
-            box["res"] = dash.mcp_rpc(
-                "tools/call",
-                {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}},
-                timeout=20.0,
-            )
-        except Exception as exc:
-            box["err"] = exc
+    # Unmounted Drive: unattended MCP must start service without prompting, calling drivemount, or passing Drive cache
+    res_unmounted = dash.mcp_rpc(
+        "tools/call",
+        {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}},
+        timeout=20.0,
+    )
+    assert res_unmounted["result"].get("isError") is not True
+    st_unmounted = dash.read_resource_json("colab://status")
+    assert st_unmounted["services"]["qwen_vl"]["status"] == "running"
+    assert st_unmounted.get("drive_status") not in ("auth_required", "mounted")
+    assert st_unmounted.get("drive_auth_url") is None
+    calls_unmounted = shim_bus.read_logs()
+    assert not any(c.get("subcmd") == "drivemount" for c in calls_unmounted), (
+        "Unattended MCP start must never invoke colab drivemount when Drive is unmounted"
+    )
+    launches_unmounted = find_worker_launch_calls(calls_unmounted, "qwen_vl_server.py")
+    assert launches_unmounted
+    assert "/content/drive" not in effective_launch_command(launches_unmounted[-1])
 
-    t = threading.Thread(target=_start_thread, daemon=True)
-    t.start()
+    stop_res = dash.mcp_rpc(
+        "tools/call",
+        {"name": "colab_stop_service", "arguments": {"service": "qwen_vl"}},
+        timeout=10.0,
+    )
+    assert stop_res["result"].get("isError") is not True
 
-    deadline = time.monotonic() + 8.0
-    saw_auth = False
-    while time.monotonic() < deadline:
-        st = dash.read_resource_json("colab://status")
-        if st.get("drive_status") == "auth_required" and st.get("drive_auth_url") == auth_url:
-            saw_auth = True
-            break
-        if not t.is_alive():
-            break
-        time.sleep(0.15)
-    assert saw_auth, "drive_status='auth_required' with auth_url was not surfaced"
-
-    dash.mcp_rpc("tools/call", {"name": "colab_stop_service", "arguments": {"service": "qwen_vl"}}, timeout=10.0)
-    t.join(timeout=5.0)
-    assert not t.is_alive()
-
-    # Complete interactive auth via shim and verify subsequent service start mounts Drive
-    p_dm = subprocess.run(["colab", "drivemount"], env=dash.env, input="\n", capture_output=True, text=True, timeout=5.0)
-    assert p_dm.returncode == 0
-    assert shim_bus.read_state().get("ismount_drive") is True
-
-    res_ok = dash.mcp_rpc("tools/call", {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}}, timeout=20.0)
-    assert res_ok["result"].get("isError") is not True
-    assert dash.read_resource_json("colab://status").get("drive_status") == "mounted"
+    # Pre-mounted Drive: unattended MCP reuses verified mount without drivemount and wires Drive cache
+    shim_bus.clear_logs()
+    shim_bus.update({"ismount_drive": True})
+    res_mounted = dash.mcp_rpc(
+        "tools/call",
+        {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}},
+        timeout=20.0,
+    )
+    assert res_mounted["result"].get("isError") is not True
+    st_mounted = dash.read_resource_json("colab://status")
+    assert st_mounted["services"]["qwen_vl"]["status"] == "running"
+    assert st_mounted.get("drive_status") == "mounted"
+    assert st_mounted.get("drive_auth_url") is None
+    assert st_mounted.get("drive_error") is None
+    calls_mounted = shim_bus.read_logs()
+    assert not any(c.get("subcmd") == "drivemount" for c in calls_mounted), (
+        "Unattended MCP start must reuse pre-mounted Drive without calling drivemount"
+    )
+    launches_mounted = find_worker_launch_calls(calls_mounted, "qwen_vl_server.py")
+    assert launches_mounted
+    cmd_mounted = effective_launch_command(launches_mounted[-1])
+    assert "HF_HOME='/content/drive/" in cmd_mounted
+    assert "--cache-dir '/content/drive/" in cmd_mounted
 
 
 @pytest.mark.tier1
@@ -220,13 +236,16 @@ def test_t1_f1_05_drive_status_surfaces_consistently_in_dashboard_state_and_mcp(
     start_ui: Callable[..., Any],
     shim_bus: ShimStateBus,
 ) -> None:
-    """T1-F1-05: Mounted Drive status surfaces consistently across colab://status, colab_status MCP tool, and UI."""
+    """T1-F1-05: Pre-mounted Drive status surfaces consistently across colab://status, colab_status MCP tool, and UI without drivemount."""
     start_worker("flux")
-    shim_bus.update({"drivemount": {"mode": "success"}, "ismount_drive": False})
+    shim_bus.update({"ismount_drive": True})
     dash = start_dashboard(config_overrides={"use_drive_cache": True})
 
     res = dash.mcp_rpc("tools/call", {"name": "colab_start_service", "arguments": {"service": "flux"}})
     assert res["result"].get("isError") is not True
+    assert not any(c.get("subcmd") == "drivemount" for c in shim_bus.read_logs()), (
+        "Unattended MCP start must reuse pre-mounted Drive without calling drivemount"
+    )
 
     res_state = dash.read_resource_json("colab://status")
     tool_state = dash.mcp_status(refresh_usage=False)
@@ -549,17 +568,21 @@ def test_t1_f3_05_backend_launch_passes_cache_dir_and_hf_home_when_drive_mounted
     start_dashboard: Callable[..., Any],
     shim_bus: ShimStateBus,
 ) -> None:
-    """T1-F3-05: Real Rust backend exports HF_HOME and --cache-dir for qwen_vl and flux when Drive mounted."""
+    """T1-F3-05: Real Rust backend reuses pre-mounted Drive without drivemount and exports HF_HOME and --cache-dir for qwen_vl and flux."""
     start_worker("qwen_vl")
     start_worker("flux")
     cache_path = "/content/drive/MyDrive/f3-shared-cache"
-    shim_bus.update({"drivemount": {"mode": "success"}, "ismount_drive": False})
+    shim_bus.update({"ismount_drive": True})
     dash = start_dashboard(config_overrides={"use_drive_cache": True, "drive_cache_path": cache_path})
 
     assert dash.mcp_rpc("tools/call", {"name": "colab_start_service", "arguments": {"service": "qwen_vl"}})["result"].get("isError") is not True
     assert dash.mcp_rpc("tools/call", {"name": "colab_start_service", "arguments": {"service": "flux"}})["result"].get("isError") is not True
+    assert dash.read_resource_json("colab://status").get("drive_status") == "mounted"
 
     calls = shim_bus.read_logs()
+    assert not any(c.get("subcmd") == "drivemount" for c in calls), (
+        "Unattended MCP start must reuse pre-mounted Drive without calling drivemount"
+    )
     for script in ("qwen_vl_server.py", "flux_server.py"):
         launches = find_worker_launch_calls(calls, script)
         assert launches, f"Expected launch call for {script}"

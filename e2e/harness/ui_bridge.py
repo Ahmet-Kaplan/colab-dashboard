@@ -126,10 +126,10 @@ def _build_ui_catalog() -> List[Dict[str, Any]]:
         return out
     return [
         {
-            "id": "qwen25-vl-7b-abliterated",
+            "id": "qwen25-vl-7b",
             "service": "qwen_vl",
-            "name": "Qwen 2.5 VL 7B (Abliterated)",
-            "hf_repo": "huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated",
+            "name": "Qwen 2.5 VL 7B",
+            "hf_repo": "Qwen/Qwen2.5-VL-7B-Instruct",
             "recommended_gpu": "T4",
             "vram_gb": 15,
             "description_en": "7B Vision-Language model",
@@ -178,7 +178,7 @@ def _build_ui_catalog() -> List[Dict[str, Any]]:
 
 def default_ui_dashboard_state(api_port: int = 8765, mcp_port: int = 8766) -> Dict[str, Any]:
     """Builds a realistic baseline DashboardState matching Rust DashboardState JSON."""
-    qwen_default = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_default = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     flux_default = resolve_default_model_id("flux", "flux-1-dev-bnb-4bit")
     tts_default = resolve_default_model_id("tts_tr", "coqui-xtts-v2-tr")
     blender_default = resolve_default_model_id("blender", "blender-5.2-lts")

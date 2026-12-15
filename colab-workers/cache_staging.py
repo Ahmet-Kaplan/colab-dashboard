@@ -405,12 +405,56 @@ UNSAFE_WEIGHT_EXTENSIONS = (
     ".mar",
 )
 
+CUSTOM_HF_ALLOW_PATTERNS_BY_SERVICE: Dict[str, Tuple[str, ...]] = {
+    "qwen_vl": (
+        "*.safetensors",
+        "*.json",
+        "*.jinja",
+        "*.txt",
+        "*.model",
+        "*.spm",
+        "*.tiktoken",
+        "*.vocab",
+        "*.bpe",
+        "*.merges",
+    ),
+    "flux": (
+        "*.safetensors",
+        "*.json",
+        "*.jinja",
+        "*.txt",
+        "*.model",
+        "*.spm",
+        "*.tiktoken",
+        "*.vocab",
+        "*.bpe",
+        "*.merges",
+    ),
+    "tts_tr": (
+        "*.onnx",
+        "*.safetensors",
+        "*.json",
+        "*.txt",
+        "*.model",
+        "*.spm",
+        "*.vocab",
+    ),
+}
+
 CUSTOM_HF_IGNORE_PATTERNS = [
     "*.py",
     "*.pyc",
     "*.pyo",
     "*.pyw",
     "*.sh",
+    "*.bash",
+    "*.bat",
+    "*.cmd",
+    "*.ps1",
+    "*.exe",
+    "*.dll",
+    "*.so",
+    "*.dylib",
     "*.bin",
     "*.pt",
     "*.pth",
@@ -421,6 +465,15 @@ CUSTOM_HF_IGNORE_PATTERNS = [
     "*.dill",
     "*.mar",
 ]
+
+
+def custom_hf_allow_patterns(service: str) -> List[str]:
+    """Return the positive allowlist of safe file patterns for custom Hugging Face downloads."""
+    svc = (service or "").strip().lower()
+    patterns = CUSTOM_HF_ALLOW_PATTERNS_BY_SERVICE.get(svc)
+    if not patterns:
+        raise ValueError(f"Custom models are not supported for service '{svc}'.")
+    return list(patterns)
 
 
 def is_drive_model_request(model_repo: str) -> bool:

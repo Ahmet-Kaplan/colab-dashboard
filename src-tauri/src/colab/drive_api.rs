@@ -1,0 +1,622 @@
+//! Native desktop Drive v3 access. Never send a desktop bearer to the VM or webview.
+use super::drive::{
+    drive_cache_remote_subpath, DriveBrowseResult, DriveCacheEntry, DriveCacheSummary,
+};
+use crate::{config::ServiceId, state::AppState};
+use reqwest::{Client, RequestBuilder, Response};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+const FOLDER: &str = "application/vnd.google-apps.folder";
+const SHORTCUT: &str = "application/vnd.google-apps.shortcut";
+const API: &str = "https://www.googleapis.com/drive/v3";
+const INVALID: &str = "Invalid Google Drive response.";
+const UNAVAILABLE: &str = "Could not reach Google Drive. Check the connection and retry.";
+
+pub(super) struct Drive {
+    client: Client,
+    token: String,
+    pub login: String,
+    base: String,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Item {
+    pub id: String,
+    pub name: String,
+    mime_type: String,
+    size: Option<String>,
+    pub modified_time: Option<String>,
+    #[serde(default)]
+    parents: Vec<String>,
+    pub version: Option<String>,
+    #[serde(default)]
+    capabilities: Capabilities,
+}
+
+#[derive(Default, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Capabilities {
+    #[serde(default)]
+    can_trash: bool,
+}
+
+impl Item {
+    pub fn folder(&self) -> bool {
+        self.mime_type == FOLDER
+    }
+    pub fn bytes(&self) -> Option<u64> {
+        self.size.as_ref()?.parse().ok()
+    }
+    pub fn removable(&self) -> bool {
+        self.capabilities.can_trash
+            && self.bytes().is_some()
+            && !self.mime_type.starts_with("application/vnd.google-apps.")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    files: Vec<Item>,
+    next_page_token: Option<String>,
+    #[serde(default)]
+    incomplete_search: bool,
+}
+
+fn quote(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+impl Drive {
+    pub async fn connect(state: &Arc<AppState>) -> Result<Option<Self>, String> {
+        let Some((token, login)) = super::drive_oauth::access_token(state).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            client: state.http_client.clone(),
+            token,
+            login,
+            base: API.into(),
+        }))
+    }
+
+    async fn send(&self, req: RequestBuilder) -> Result<Response, String> {
+        let response = req
+            .timeout(Duration::from_secs(35))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        match response.status().as_u16(){
+            200..=299=>Ok(response),
+            401=>Err("Reconnect Google Drive in Settings → Model access.".into()),
+            403=>Err("Drive access denied. Check Drive permissions and whether the Google Drive API is enabled for this OAuth client.".into()),
+            429=>Err("Google Drive rate limit reached. Please retry shortly.".into()),
+            code=>Err(format!("Google Drive request failed (HTTP {code}).")),
+        }
+    }
+
+    async fn list(&self, filter: &str) -> Result<Vec<Item>, String> {
+        let mut items = Vec::new();
+        let mut page = None;
+        let mut seen = HashSet::new();
+        loop {
+            let query = format!("trashed = false and ({filter})");
+            let mut request=self.client.get(format!("{}/files",self.base)).query(&[
+                ("q",query.as_str()),("spaces","drive"),("pageSize","1000"),
+                ("fields","nextPageToken,incompleteSearch,files(id,name,mimeType,parents,size,modifiedTime,version,capabilities(canTrash))")
+            ]);
+            if let Some(token) = page {
+                request = request.query(&[("pageToken", token)]);
+            }
+            let data: Page = self
+                .send(request)
+                .await?
+                .json()
+                .await
+                .map_err(|_| INVALID)?;
+            if data.incomplete_search {
+                return Err("Drive returned an incomplete listing. Refresh and retry.".into());
+            }
+            for item in data.files {
+                if item.id.is_empty()
+                    || !item
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                {
+                    return Err(INVALID.into());
+                }
+                // A literal slash in a Drive name cannot represent a path component.
+                if item.mime_type != SHORTCUT
+                    && !matches!(item.name.as_str(), "" | "." | "..")
+                    && !item.name.contains(['/', '\\'])
+                {
+                    items.push(item);
+                }
+            }
+            let Some(next) = data.next_page_token else {
+                break;
+            };
+            if !seen.insert(next.clone()) {
+                return Err(INVALID.into());
+            }
+            page = Some(next);
+        }
+        Ok(items)
+    }
+
+    async fn resolve(&self, path: &str) -> Result<Option<Item>, String> {
+        let mut current = Item {
+            id: "root".into(),
+            name: String::new(),
+            mime_type: FOLDER.into(),
+            size: None,
+            modified_time: None,
+            parents: vec![],
+            version: None,
+            capabilities: Capabilities::default(),
+        };
+        for segment in path.split('/').filter(|s| !s.is_empty()) {
+            if !current.folder() {
+                return Ok(None);
+            }
+            let query = format!(
+                "{} in parents and name = {}",
+                quote(&current.id),
+                quote(segment)
+            );
+            let mut entries = self.list(&query).await?;
+            if entries.len() > 1 {
+                return Err(
+                    "Multiple Google Drive items have this name. Use a unique path.".into(),
+                );
+            }
+            let Some(item) = entries.pop() else {
+                return Ok(None);
+            };
+            current = item;
+        }
+        Ok(Some(current))
+    }
+
+    // Combine sibling folder IDs in a single query per level. No per-file metadata requests.
+    pub async fn walk(&self, root: &Item, depth: usize) -> Result<BTreeMap<String, Item>, String> {
+        let mut all = BTreeMap::new();
+        let mut parents = BTreeMap::from([(root.id.clone(), String::new())]);
+        for _ in 0..depth {
+            if parents.is_empty() {
+                break;
+            }
+            let mut next = BTreeMap::new();
+            let ids: Vec<_> = parents.keys().collect();
+            for batch in ids.chunks(30) {
+                let filter = batch
+                    .iter()
+                    .map(|id| format!("{} in parents", quote(id)))
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                for item in self.list(&filter).await? {
+                    let prefix = if root.id == "root" && parents.contains_key("root") {
+                        ""
+                    } else {
+                        item.parents
+                            .iter()
+                            .find_map(|id| parents.get(id))
+                            .ok_or(INVALID)?
+                            .as_str()
+                    };
+                    let path = format!("{prefix}{}", item.name);
+                    if item.folder() {
+                        next.insert(item.id.clone(), format!("{path}/"));
+                    }
+                    if all.insert(path, item).is_some() {
+                        return Err(
+                            "Duplicate Google Drive names. Rename the duplicate before continuing."
+                                .into(),
+                        );
+                    }
+                }
+            }
+            parents = next;
+        }
+        if depth == 64 && !parents.is_empty() {
+            return Err("Drive cache folder depth exceeds limit.".into());
+        }
+        Ok(all)
+    }
+
+    async fn quota(&self) -> Result<(Option<f64>, Option<f64>), String> {
+        let req = self
+            .client
+            .get(format!("{}/about", self.base))
+            .query(&[("fields", "storageQuota(usage,limit)")]);
+        let data: serde_json::Value = self.send(req).await?.json().await.map_err(|_| INVALID)?;
+        let gb = |k: &str| -> Option<f64> {
+            Some(data["storageQuota"][k].as_str()?.parse::<u64>().ok()? as f64 / 1073741824.0)
+        };
+        Ok((gb("usage"), gb("limit").filter(|n| *n > 0.0)))
+    }
+
+    pub async fn manifest(&self, item: &Item) -> Result<Vec<u8>, String> {
+        const MAX: usize = 8 * 1024 * 1024;
+        if !matches!(item.bytes(),Some(n) if n>0 && n<=MAX as u64) {
+            return Ok(vec![]);
+        }
+        let req = self
+            .client
+            .get(format!("{}/files/{}", self.base, item.id))
+            .query(&[("alt", "media")]);
+        let mut response = self.send(req).await?;
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
+            if data.len() + chunk.len() > MAX {
+                return Err(INVALID.into());
+            }
+            data.extend_from_slice(&chunk);
+        }
+        Ok(data)
+    }
+
+    pub async fn trash(&self, item: &Item) -> Result<(), String> {
+        if !item.removable() {
+            return Err("Drive file is protected.".into());
+        }
+        let req = self
+            .client
+            .patch(format!("{}/files/{}", self.base, item.id))
+            .query(&[("fields", "trashed")])
+            .json(&serde_json::json!({"trashed":true}));
+        let response: serde_json::Value =
+            self.send(req).await?.json().await.map_err(|_| INVALID)?;
+        if response["trashed"] != true {
+            return Err("Drive did not confirm moving the file to trash.".into());
+        }
+        Ok(())
+    }
+}
+
+fn entries(items: &BTreeMap<String, Item>) -> Vec<DriveCacheEntry> {
+    let mut entries: Vec<_> = items
+        .iter()
+        .filter(|(path, _)| !path.contains('/'))
+        .map(|(_, item)| DriveCacheEntry {
+            name: item.name.clone(),
+            is_dir: item.folder(),
+            size_bytes: item.bytes(),
+            mod_time: item.modified_time.clone(),
+        })
+        .collect();
+    entries.sort_by_key(|e| !e.is_dir);
+    entries
+}
+
+pub(super) async fn snapshot(
+    state: &Arc<AppState>,
+    drive: Option<&Drive>,
+) -> Result<(DriveCacheSummary, BTreeMap<String, Item>), String> {
+    let path = state.config.read().await.drive_cache_path.clone();
+    let remote_subpath = drive_cache_remote_subpath(&path)?;
+    let mut summary = DriveCacheSummary {
+        drive_cache_path: path,
+        remote_subpath,
+        desktop_auth_configured: drive.is_some(),
+        exists: false,
+        total_bytes: 0,
+        file_count: 0,
+        drive_used_gb: None,
+        drive_total_gb: None,
+        entries: vec![],
+    };
+    let mut items = BTreeMap::new();
+    if let Some(api) = drive {
+        let (root, quota) = tokio::join!(api.resolve(&summary.remote_subpath), api.quota());
+        (summary.drive_used_gb, summary.drive_total_gb) = quota.unwrap_or_default();
+        if let Some(folder) = root? {
+            if !folder.folder() {
+                return Err("The configured Drive cache path is not a folder.".into());
+            }
+            items = api.walk(&folder, 64).await?;
+            summary.exists = true;
+            summary.entries = entries(&items);
+            for item in items.values().filter(|i| !i.folder()) {
+                summary.total_bytes += item.bytes().unwrap_or(0);
+                summary.file_count += 1;
+            }
+        }
+        let gb = summary.total_bytes as f64 / 1073741824.0;
+        if !Drive::connect(state)
+            .await?
+            .is_some_and(|current| current.login == api.login)
+        {
+            return Err("Drive account changed. Refresh and try again.".into());
+        }
+        state
+            .set_drive_storage(summary.drive_used_gb, summary.drive_total_gb, Some(gb))
+            .await;
+    }
+    Ok((summary, items))
+}
+
+pub async fn inspect_drive_cache(state: &Arc<AppState>) -> Result<DriveCacheSummary, String> {
+    Ok(snapshot(state, Drive::connect(state).await?.as_ref())
+        .await?
+        .0)
+}
+
+pub async fn browse_drive_models(
+    state: &Arc<AppState>,
+    subpath: Option<String>,
+) -> Result<DriveBrowseResult, String> {
+    let current_subpath =
+        super::model_validation::normalize_drive_browse_subpath(subpath.as_deref())?;
+    let vm_path = format!("/content/drive/MyDrive/{current_subpath}")
+        .trim_end_matches('/')
+        .to_string();
+    let drive = Drive::connect(state).await?;
+    let mut result = DriveBrowseResult {
+        current_subpath,
+        vm_path,
+        desktop_auth_configured: drive.is_some(),
+        exists: false,
+        entries: vec![],
+    };
+    if let Some(api) = drive {
+        if let Some(folder) = api
+            .resolve(&result.current_subpath)
+            .await?
+            .filter(Item::folder)
+        {
+            result.entries = entries(&api.walk(&folder, 1).await?);
+            result.exists = true;
+        }
+    }
+    Ok(result)
+}
+
+pub async fn inspect_drive_model_path(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    raw_path: &str,
+) -> Result<super::model_validation::ModelInspectionResult, String> {
+    use super::model_validation::{
+        normalize_drive_model_path, recommend_gpu_from_bytes, suggest_name_from_ref,
+        validate_model_files, ModelFilesValidationInput, ModelInspectionResult,
+    };
+    use crate::config::ModelSource;
+
+    let (default_gpu, default_vram) = recommend_gpu_from_bytes(service, None);
+    let make_invalid =
+        |code: &str, reason: String, norm_ref: String, dp: Option<String>| ModelInspectionResult {
+            source: ModelSource::GoogleDrive,
+            service,
+            valid: false,
+            normalized_ref: norm_ref.clone(),
+            drive_path: dp,
+            detected_format: None,
+            architecture: None,
+            suggested_name: suggest_name_from_ref(&norm_ref),
+            recommended_gpu: default_gpu,
+            estimated_vram_gb: default_vram,
+            total_size_bytes: None,
+            file_count: 0,
+            supports_vision: false,
+            requires_hf_token: false,
+            rejection_code: Some(code.to_string()),
+            rejection_reason: Some(reason),
+            sample_files: Vec::new(),
+        };
+
+    if !service.accepts_custom_models() {
+        return Ok(make_invalid(
+            "unsupported_service",
+            crate::config::custom_model_not_allowed_message(service),
+            raw_path.trim().to_string(),
+            None,
+        ));
+    }
+
+    let (vm_path, remote_subpath) = match normalize_drive_model_path(raw_path) {
+        Ok(pair) => pair,
+        Err(reason) => {
+            return Ok(make_invalid(
+                "invalid_drive_path",
+                reason,
+                raw_path.trim().to_string(),
+                None,
+            ));
+        }
+    };
+    let normalized_ref = format!("drive:{remote_subpath}");
+
+    let Some(api) = Drive::connect(state).await? else {
+        return Ok(make_invalid(
+            "drive_not_connected",
+            "Connect Google Drive in Settings → Model access.".into(),
+            normalized_ref,
+            Some(vm_path),
+        ));
+    };
+    let Some(item) = api.resolve(&remote_subpath).await? else {
+        return Ok(make_invalid(
+            "not_found",
+            format!("Google Drive path {vm_path} was not found."),
+            normalized_ref,
+            Some(vm_path),
+        ));
+    };
+    let mut files = Vec::new();
+    if item.folder() {
+        for (path, file) in api.walk(&item, 3).await? {
+            if !file.folder() {
+                files.push((path, file.bytes()));
+            }
+        }
+    } else {
+        files.push((item.name.clone(), item.bytes()));
+        if service == ServiceId::TtsTr && item.name.to_ascii_lowercase().ends_with(".onnx") {
+            if let Some(json) = api
+                .resolve(&format!("{remote_subpath}.json"))
+                .await?
+                .filter(|i| !i.folder())
+            {
+                files.push((json.name.clone(), json.bytes()));
+            }
+        }
+    }
+    Ok(validate_model_files(ModelFilesValidationInput {
+        service,
+        source: ModelSource::GoogleDrive,
+        normalized_ref,
+        drive_path: Some(vm_path),
+        files: &files,
+        hf_vision_hint: false,
+        requires_hf_token: false,
+        requires_custom_code: false,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::drive_inventory::{build, trash_selected};
+    use super::*;
+    use axum::{
+        extract::{Path, Query, State},
+        http::HeaderMap,
+        routing::get,
+        Json, Router,
+    };
+    use serde_json::{json, Value};
+    use std::sync::Mutex;
+
+    type Writes = Arc<Mutex<Vec<String>>>;
+    fn file(id: &str, name: &str, parent: &str, folder: bool) -> Value {
+        json!({"id":id,"name":name,"parents":[parent],"mimeType":if folder {FOLDER}else{"application/octet-stream"},"size":"3","version":"1","capabilities":{"canTrash":true}})
+    }
+    async fn list(
+        Query(params): Query<BTreeMap<String, String>>,
+        headers: HeaderMap,
+    ) -> Json<Value> {
+        assert_eq!(headers["authorization"], "Bearer synthetic");
+        let q = &params["q"];
+        assert!(q.starts_with("trashed = false"));
+        let list = if q.contains("name = 'duplicate'") {
+            vec![
+                file("a", "duplicate", "root", true),
+                file("b", "duplicate", "root", true),
+            ]
+        } else if q.contains("'root' in parents") {
+            assert!(q.contains("name = 'Bilal\\'s cache'"));
+            vec![file("cache", "Bilal's cache", "root", true)]
+        } else if q.contains("'cache' in parents") {
+            if !params.contains_key("pageToken") {
+                return Json(
+                    json!({"nextPageToken":"next","files":[file("hub","hub","cache",true)]}),
+                );
+            }
+            assert_eq!(params["pageToken"], "next");
+            vec![
+                file("m", "manifests", "cache", true),
+                json!({"id":"ignore","name":"external","mimeType":SHORTCUT}),
+            ]
+        } else if q.contains("'hub' in parents") {
+            assert!(q.contains("'m' in parents"));
+            vec![
+                file("repo", "models--org--model", "hub", true),
+                file("manifest", "models--org--model.manifest.json", "m", false),
+            ]
+        } else {
+            assert!(q.contains("'repo' in parents"));
+            vec![file("weight", "weight.safetensors", "repo", false)]
+        };
+        Json(json!({"files":list}))
+    }
+
+    async fn media(
+        Path(id): Path<String>,
+        Query(params): Query<BTreeMap<String, String>>,
+    ) -> Json<Value> {
+        assert_eq!(id, "manifest");
+        assert_eq!(params["alt"], "media");
+        Json(json!({"repo_id":"org/model","files":[{"rel":"weight.safetensors","size":3}]}))
+    }
+    async fn trash(
+        State(log): State<Writes>,
+        Path(id): Path<String>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        assert_eq!(body, json!({"trashed":true}));
+        log.lock().unwrap().push(id);
+        Json(body)
+    }
+
+    #[tokio::test]
+    async fn paged_native_inventory_and_id_scoped_trash() {
+        let log = Writes::default();
+        let app = Router::new()
+            .route("/files", get(list))
+            .route("/files/:id", get(media).patch(trash))
+            .route(
+                "/about",
+                get(|| async {
+                    Json(json!({"storageQuota":{"usage":"1073741824","limit":"2147483648"}}))
+                }),
+            )
+            .with_state(log.clone());
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Drive {
+            base: format!("http://{}", socket.local_addr().unwrap()),
+            client: Client::builder().no_proxy().build().unwrap(),
+            token: "synthetic".into(),
+            login: "a".into(),
+        };
+        let task = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+        assert!(api.resolve("duplicate").await.is_err());
+        let root = api.resolve("Bilal's cache").await.unwrap().unwrap();
+        let items = api.walk(&root, 64).await.unwrap();
+        assert_eq!(entries(&items).len(), 2);
+        assert_eq!(api.quota().await.unwrap(), (Some(1.), Some(2.)));
+        let summary = DriveCacheSummary {
+            drive_cache_path: String::new(),
+            remote_subpath: "cache".into(),
+            desktop_auth_configured: true,
+            exists: true,
+            total_bytes: 6,
+            file_count: 2,
+            drive_used_gb: None,
+            drive_total_gb: None,
+            entries: entries(&items),
+        };
+        let slug = "models--org--model";
+        let good = build(&api, summary.clone(), &items, true).await.unwrap();
+        let scope = serde_json::to_value(&good).unwrap()["scope"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(trash_selected(&api, &good, &items, "../bad", &scope)
+            .await
+            .is_err());
+        let busy = build(&api, summary.clone(), &items, false).await.unwrap();
+        assert!(trash_selected(&api, &busy, &items, slug, &scope)
+            .await
+            .is_err());
+        api.login = "b".into();
+        let switched = build(&api, summary, &items, true).await.unwrap();
+        assert!(trash_selected(&api, &switched, &items, slug, &scope)
+            .await
+            .is_err());
+        assert!(log.lock().unwrap().is_empty());
+        api.login = "a".into();
+        trash_selected(&api, &good, &items, slug, &scope)
+            .await
+            .unwrap();
+        assert_eq!(*log.lock().unwrap(), ["weight", "manifest"]);
+        task.abort();
+    }
+}

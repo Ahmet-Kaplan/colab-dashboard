@@ -63,6 +63,12 @@ export function buildAuthHeaders(apiKey?: string | null): Record<string, string>
   return headers;
 }
 
+export type TrayDestructiveAction = 'kill_all' | 'quit';
+
+export interface TrayConfirmRequest {
+  action: TrayDestructiveAction;
+}
+
 export interface BackendEventHandlers {
   onServiceStateChanged?: (runtime: ServiceRuntimeState) => void;
   onUsageUpdated?: (usage: UsageSnapshot) => void;
@@ -74,6 +80,7 @@ export interface BackendEventHandlers {
   onUpdateAvailable?: (info: UpdateCheckResult) => void;
   onUpdateProgress?: (progress: UpdateProgressEvent) => void;
   onNavigateTab?: (tab: string) => void;
+  onTrayConfirmAction?: (request: TrayConfirmRequest) => void;
 }
 
 /** Backend event name for each handler, in subscription order (Rust `emit` names). */
@@ -88,6 +95,7 @@ const BACKEND_EVENTS: { [K in keyof BackendEventHandlers]-?: string } = {
   onUpdateAvailable: 'update-available',
   onNavigateTab: 'navigate-tab',
   onUpdateProgress: 'update-progress',
+  onTrayConfirmAction: 'tray-confirm-action',
 };
 
 export async function subscribeToBackendEvents(
@@ -118,4 +126,9 @@ export async function openMainDashboard(tab?: string): Promise<void> {
     return;
   }
   await invoke<void>('open_main_dashboard', { tab: tab ?? null });
+}
+
+export async function confirmTrayQuit(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke<void>('confirm_tray_quit');
 }

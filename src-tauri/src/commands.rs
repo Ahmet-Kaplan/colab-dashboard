@@ -155,6 +155,7 @@ pub(crate) async fn apply_config_change(
                             Some(
                                 crate::errors::ErrorCode::HfTokenRequired
                                     | crate::errors::ErrorCode::HfTokenInvalid
+                                    | crate::errors::ErrorCode::HfTokenScopeInsufficient
                                     | crate::errors::ErrorCode::HfAccessDenied
                                     | crate::errors::ErrorCode::HfPreflightFailed
                             )
@@ -354,7 +355,7 @@ pub async fn stop_services(
 
 #[tauri::command]
 pub async fn kill_all_vms(state: State<'_, Arc<AppState>>) -> Result<DashboardState, CommandError> {
-    colab::kill_all_vms(state.inner()).await?;
+    crate::tray::stop_all_with_notification(state.inner()).await?;
     Ok(state.ui_dashboard_snapshot().await)
 }
 
@@ -846,10 +847,15 @@ pub async fn test_notification(
 }
 
 #[tauri::command]
+pub fn cancel_desktop_drive_auth(state: State<'_, Arc<AppState>>) -> bool {
+    state.desktop_drive_cancel.send(()).is_ok()
+}
+
+#[tauri::command]
 pub async fn setup_persistent_drive(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DriveConnectionState, CommandError> {
-    colab::setup_persistent_drive_rclone(&state)
+    colab::setup_persistent_drive(&state)
         .await
         .map_err(CommandError::from)
 }
@@ -858,7 +864,16 @@ pub async fn setup_persistent_drive(
 pub async fn clear_persistent_drive(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DriveConnectionState, CommandError> {
-    colab::clear_persistent_drive_rclone(&state)
+    colab::clear_persistent_drive(&state)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn inspect_drive_cache(
+    state: State<'_, Arc<AppState>>,
+) -> Result<colab::DriveCacheSummary, CommandError> {
+    colab::inspect_drive_cache(&state)
         .await
         .map_err(CommandError::from)
 }
@@ -1600,4 +1615,25 @@ pub async fn play_audio_clip(audio_b64: String, format: String) -> Result<(), Co
 pub async fn stop_audio_clip() -> Result<(), CommandError> {
     crate::audio_playback::stop_active_playback();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn drive_cache_inventory(
+    state: State<'_, Arc<AppState>>,
+) -> Result<colab::drive_inventory::Inventory, CommandError> {
+    colab::drive_inventory::inventory(&state).await.map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn trash_drive_cache_repo(
+    state: State<'_, Arc<AppState>>,
+    slug: String,
+    scope: String,
+) -> Result<(), CommandError> {
+    colab::drive_inventory::trash(&state, &slug, &scope).await.map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn confirm_tray_quit(app: tauri::AppHandle) {
+    app.exit(0);
 }

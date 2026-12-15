@@ -1302,7 +1302,7 @@ mod tests {
         let chat = client
             .post(format!("http://{addr}/v1/chat/completions"))
             .bearer_auth("secret-token")
-            .json(&json!({"model": "qwen2.5-vl-7b-abliterated", "messages": []}))
+            .json(&json!({"model": "qwen2.5-vl-7b", "messages": []}))
             .send()
             .await
             .unwrap();
@@ -2433,7 +2433,7 @@ mod tests {
         let r_sleep = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 64,
                 "messages": [{"role": "user", "content": "hi"}]
             }))
@@ -2467,7 +2467,7 @@ mod tests {
         let r_cnt = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages/count_tokens"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "system": [{"type": "text", "text": "Be concise", "cache_control": {"type": "ephemeral"}}],
                 "messages": [{"role": "user", "content": "Count my tokens please"}]
             }))
@@ -2491,7 +2491,7 @@ mod tests {
         let r_tool = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 128,
                 "system": [{"type": "text", "text": "System framing", "cache_control": {"type": "ephemeral"}}],
                 "stop_sequences": ["DONE_STOP"],
@@ -2538,7 +2538,7 @@ mod tests {
         let r_res = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 128,
                 "messages": [
                     {"role": "user", "content": "Weather in Tokyo?"},
@@ -2560,7 +2560,7 @@ mod tests {
         let r_stream = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 128,
                 "stream": true,
                 "tools": [{
@@ -2588,7 +2588,7 @@ mod tests {
         let r_split = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 64,
                 "stream": true,
                 "messages": [{"role": "user", "content": "Say hello"}]
@@ -2669,7 +2669,7 @@ mod tests {
         let resp = client
             .post(format!("http://{gw_addr}/anthropic/v1/messages"))
             .json(&json!({
-                "model": "qwen25-vl-7b-abliterated",
+                "model": "qwen25-vl-7b",
                 "max_tokens": 128,
                 "stream": true,
                 "tools": [
@@ -2883,7 +2883,7 @@ mod tests {
         let err_resp = client
             .post(format!("http://{addr}/v1/chat/completions"))
             .header("x-request-id", "trace-e2e-42")
-            .json(&json!({"model": "qwen2.5-vl-7b-abliterated", "messages": []}))
+            .json(&json!({"model": "qwen2.5-vl-7b", "messages": []}))
             .send()
             .await
             .unwrap();

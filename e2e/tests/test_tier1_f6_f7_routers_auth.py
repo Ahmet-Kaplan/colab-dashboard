@@ -46,14 +46,14 @@ def test_t1_f6_01_openai_router_prefix_and_v1_backcompat_via_openai_sdk(
         assert len(models.data) >= 1
 
         comp = client.chat.completions.create(
-            model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             messages=[{"role": "user", "content": "Hello via OpenAI SDK"}],
         )
         assert comp.object == "chat.completion"
         assert comp.choices[0].message.content
 
         stream = client.chat.completions.create(
-            model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             messages=[{"role": "user", "content": "Stream via OpenAI SDK"}],
             stream=True,
         )
@@ -75,7 +75,7 @@ def test_t1_f6_02_anthropic_messages_non_streaming_and_models_count_tokens(
 
     client = anthropic.Anthropic(base_url=dash.anthropic_base, api_key=api_key, timeout=20.0)
     msg = client.messages.create(
-        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
         max_tokens=128,
         system="You are helpful and concise.",
         messages=[{"role": "user", "content": "Say hi from Claude Code"}],
@@ -96,7 +96,7 @@ def test_t1_f6_02_anthropic_messages_non_streaming_and_models_count_tokens(
         f"{dash.anthropic_base}/v1/messages/count_tokens",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "messages": [{"role": "user", "content": "Count these tokens please"}],
         },
         timeout=5.0,
@@ -124,7 +124,7 @@ def test_t1_f6_03_anthropic_messages_sse_streaming_events_schema(
         f"{dash.anthropic_base}/v1/messages",
         headers=dash.anthropic_headers(),
         json={
-            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+            "model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
             "max_tokens": 128,
             "stream": True,
             "messages": [{"role": "user", "content": "Stream Anthropic SSE"}],
@@ -184,7 +184,7 @@ def test_t1_f6_04_anthropic_system_multiturn_and_tool_use_roundtrip(
         }
     ]
     r1 = client.messages.create(
-        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
         max_tokens=256,
         system="Remember: codename is CLAUDE_TOOL.",
         tools=tools,
@@ -202,7 +202,7 @@ def test_t1_f6_04_anthropic_system_multiturn_and_tool_use_roundtrip(
     assert tb.name == "get_weather"
 
     r2 = client.messages.create(
-        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"),
+        model=resolve_default_model_id("qwen_vl", "qwen25-vl-7b"),
         max_tokens=256,
         system="Remember: codename is CLAUDE_TOOL.",
         tools=tools,
@@ -320,7 +320,7 @@ def test_t1_f7_02_x_api_key_header_authenticates_anthropic_and_openai_routes(
     r_ant = httpx.post(
         f"{dash.anthropic_base}/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"), "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
+        json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"), "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
         timeout=20.0,
     )
     assert r_ant.status_code == 200
@@ -352,7 +352,7 @@ def test_t1_f7_03_missing_or_invalid_key_rejected_401_with_prefix_appropriate_er
         r_ant = httpx.post(
             f"{dash.anthropic_base}/v1/messages",
             headers=bad_headers,
-            json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated"), "max_tokens": 64, "messages": [{"role": "user", "content": "unauth"}]},
+            json={"model": resolve_default_model_id("qwen_vl", "qwen25-vl-7b"), "max_tokens": 64, "messages": [{"role": "user", "content": "unauth"}]},
             timeout=3.0,
         )
         assert r_ant.status_code in (401, 403)

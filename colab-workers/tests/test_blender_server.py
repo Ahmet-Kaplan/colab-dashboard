@@ -186,7 +186,7 @@ def test_resolve_in_root_blocks_symlink_escape(tmp_path):
 def test_drive_predicate_needs_a_mount(tmp_path):
     drive = tmp_path / "drive" / "MyDrive"
     drive.mkdir(parents=True)
-    # The directory exists (rclone pre-creates it) but nothing is mounted -> not mounted.
+    # The directory exists (e.g. pre-created) but nothing is mounted -> not mounted.
     assert MOD.is_drive_mounted(str(drive)) is False
     assert MOD.is_drive_mounted(str(drive), override=True) is True
     assert MOD.is_drive_mounted(str(tmp_path / "missing"), override=True) is False
@@ -625,18 +625,16 @@ def test_deliberate_restarts_never_trip_the_crash_loop_breaker(worker):
     assert os.path.exists(worker.settings.autosave) and not os.path.exists(worker.settings.quarantine_dir)
 
 
-def test_batch_flush_lists_each_directory_once(worker, env, tmp_path):
-    md5_map = tmp_path / "remote.json"
-    worker.settings.findmnt_bin, worker.settings.rclone_bin = _fake_tools(tmp_path, "fuse.rclone", md5_map)
+def test_batch_flush_syncs_drive_outputs_as_unverified(worker, env):
     _fake_blend(env.drive / "s.blend")
     j = worker.run("batch", {"blend": "drive:s.blend", "out": "drive:frames", "frames": "1-20"})
     assert j["status"] == "succeeded"
-    md5_map.write_text(json.dumps({f"frames/frame_{n:04d}.png": hashlib.md5((env.drive / "frames" / f"frame_{n:04d}.png").read_bytes()).hexdigest() for n in range(1, 21)}))
+    assert all((env.drive / "frames" / f"frame_{n:04d}.png").is_file() for n in range(1, 21))
     with worker.client() as c:
         r = c.post("/v1/blender/flush", json={"timeout_secs": 5})
-    assert r.status_code == 200 and r.json()["drive_sync_pending"] is False
-    calls = Path(str(md5_map) + ".calls").read_text().splitlines()
-    assert len(calls) == 1 and "--files-only" in calls[0] and calls[0].endswith("gdrive:frames")
+    assert r.status_code == 200
+    assert r.json()["drive_sync_pending"] is False
+    assert r.json()["drive_sync_state"] == "unverified"
 
 
 def test_orphan_outputs_expire_by_mtime(make_worker):
@@ -698,29 +696,7 @@ def test_snapshot_is_updated_synchronously_at_job_end(worker):
     assert h["dirty_scene"] is True and h["busy"] is False and h["active_job_id"] is None
 
 
-def _fake_tools(tmp_path, fstype, md5_map_path):
-    findmnt = tmp_path / "findmnt"
-    findmnt.write_text(f"#!/bin/sh\necho {fstype}\n")
-    findmnt.chmod(0o755)
-    rclone = tmp_path / "rclone"
-    rclone.write_text(
-        "#!/bin/sh\n"
-        f'echo "$@" >> {md5_map_path}.calls\n'
-        f'exec "{sys.executable}" -c "import json,os,sys; m=json.load(open(\'{md5_map_path}\')); rel=sys.argv[-1].split(\':\',1)[1]; '
-        "out=[{'Path': os.path.basename(rel), 'Hashes': {'md5': m[rel]}}] if rel in m else "
-        "[{'Path': os.path.basename(k), 'Hashes': {'md5': v}} for k, v in m.items() if os.path.dirname(k) == rel]; "
-        "print(json.dumps(out))\" \"$@\"\n"
-    )
-    rclone.chmod(0o755)
-    return str(findmnt), str(rclone)
-
-
-def test_drive_save_flush_md5_and_dirty_transitions(worker, env, tmp_path):
-    md5_map = tmp_path / "remote.json"
-    md5_map.write_text("{}")
-    findmnt, rclone = _fake_tools(tmp_path, "fuse.rclone", md5_map)
-    worker.settings.findmnt_bin, worker.settings.rclone_bin = findmnt, rclone
-    worker.settings.flush_poll_secs = 0.1
+def test_drive_save_flush_and_dirty_transitions(worker, env):
     worker.run("exec", {"code": "import bpy\nbpy.ops.mesh.primitive_cube_add()"})
     j = worker.run("save", {"target": "drive:proj/scene"})
     assert j["status"] == "succeeded" and j["result"]["path"] == "drive:proj/scene.blend"
@@ -728,17 +704,11 @@ def test_drive_save_flush_md5_and_dirty_transitions(worker, env, tmp_path):
     assert local.is_file()
     h = worker.health()
     assert h["drive_sync_pending"] is True and h["drive_sync_state"] == "pending" and h["dirty_scene"] is True
-    # Same size, different content on the remote: still pending (size alone is not proof).
-    md5_map.write_text(json.dumps({"proj/scene.blend": hashlib.md5(b"\0" * local.stat().st_size).hexdigest()}))
     with worker.client() as c:
-        r = c.post("/v1/blender/flush", json={"timeout_secs": 0.5})
-        assert r.status_code == 504 and r.json()["error"]["code"] == "drive_sync_timeout"
-        assert worker.health()["drive_sync_state"] == "pending"
-        md5_map.write_text(json.dumps({"proj/scene.blend": hashlib.md5(local.read_bytes()).hexdigest()}))
         r = c.post("/v1/blender/flush", json={"timeout_secs": 5})
-    assert r.status_code == 200 and r.json() == {"drive_sync_pending": False, "drive_sync_state": "synced", "dirty_scene": False}
+    assert r.status_code == 200 and r.json() == {"drive_sync_pending": False, "drive_sync_state": "unverified", "dirty_scene": True}
     h = worker.health()
-    assert h["dirty_scene"] is False and h["drive_sync_state"] == "synced"
+    assert h["dirty_scene"] is True and h["drive_sync_state"] == "unverified"
     worker.run("exec", {"code": "RESULT=1"})
     assert worker.health()["dirty_scene"] is True and worker.health()["drive_sync_state"] == "unsaved"
     # Saving to the workspace does not clean the scene (the workspace dies with the VM).
@@ -746,10 +716,7 @@ def test_drive_save_flush_md5_and_dirty_transitions(worker, env, tmp_path):
     assert worker.health()["dirty_scene"] is True
 
 
-def test_drivefs_flush_is_unverified_and_keeps_the_scene_dirty(worker, tmp_path):
-    md5_map = tmp_path / "remote.json"
-    md5_map.write_text("{}")
-    worker.settings.findmnt_bin, worker.settings.rclone_bin = _fake_tools(tmp_path, "fuse.drive", md5_map)
+def test_drivefs_flush_is_unverified_and_keeps_the_scene_dirty(worker):
     worker.run("exec", {"code": "RESULT=1"})
     worker.run("save", {"target": "drive:a"})
     with worker.client() as c:
@@ -906,16 +873,16 @@ def test_files_traversal_is_rejected(worker, raw):
 
 
 def test_files_symlinks_and_fifos(worker, env, tmp_path):
-    secret_dir = tmp_path / "rclone-config"
+    secret_dir = tmp_path / "outside-secrets"
     secret_dir.mkdir()
-    (secret_dir / "colabdash.conf").write_text("refresh_token=secret")
+    (secret_dir / "secret.conf").write_text("refresh_token=secret")
     os.symlink(secret_dir, env.drive / "creds")
-    os.symlink(secret_dir / "colabdash.conf", env.drive / "conf.txt")
+    os.symlink(secret_dir / "secret.conf", env.drive / "conf.txt")
     os.mkfifo(env.workspace / "pipe")
     (env.workspace / "real.txt").write_text("x")
     os.symlink(env.workspace / "real.txt", env.workspace / "inside-link")
     with worker.client() as c:
-        for path in ("creds/colabdash.conf", "conf.txt"):
+        for path in ("creds/secret.conf", "conf.txt"):
             r = c.get(f"/v1/blender/files/{path}", params={"root": "drive"})
             assert r.status_code == 403 and r.json()["error"]["code"] == "path_forbidden"
         t0 = time.monotonic()
@@ -929,7 +896,7 @@ def test_files_symlinks_and_fifos(worker, env, tmp_path):
         assert r.status_code == 403
         listing = c.get("/v1/blender/files", params={"root": "drive"}).json()["files"]
         assert {f["path"]: f["type"] for f in listing}["creds"] == "symlink"
-    assert (secret_dir / "colabdash.conf").read_text() == "refresh_token=secret"
+    assert (secret_dir / "secret.conf").read_text() == "refresh_token=secret"
 
 
 def _raw_put(port, path, headers, body=b"", close_early=False):
@@ -1151,21 +1118,24 @@ def test_slow_os_sync_does_not_block_health(worker, monkeypatch):
     assert out["result"].status_code == 200
 
 
-def test_slow_rclone_does_not_block_health(worker, tmp_path):
-    findmnt = tmp_path / "findmnt"
-    findmnt.write_text("#!/bin/sh\necho fuse.rclone\n")
-    findmnt.chmod(0o755)
-    marker = tmp_path / "rclone-started"
-    rclone = tmp_path / "rclone"
-    rclone.write_text(f"#!/bin/sh\ntouch {marker}\nsleep 5\necho '[]'\n")
-    rclone.chmod(0o755)
-    worker.settings.findmnt_bin, worker.settings.rclone_bin = str(findmnt), str(rclone)
+def test_slow_drive_flush_does_not_block_health(worker, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_sync():
+        started.set()
+        release.wait(5)
+
+    monkeypatch.setattr(MOD.os, "sync", slow_sync)
+    worker.run("exec", {"code": "RESULT=1"})
     worker.run("save", {"target": "drive:x"})
-    t, out = _in_background(lambda: httpx.post(worker.url + "/v1/blender/flush", json={"timeout_secs": 1}, headers=worker.headers, timeout=30))
-    assert bh.wait_until(marker.exists, 5)
+    t, out = _in_background(lambda: httpx.post(worker.url + "/v1/blender/flush", json={"timeout_secs": 5}, headers=worker.headers, timeout=30))
+    assert started.wait(5)
     _assert_health_fast(worker)
+    release.set()
     t.join(30)
-    assert out["result"].status_code == 504
+    assert out["result"].status_code == 200
+    assert out["result"].json() == {"drive_sync_pending": False, "drive_sync_state": "unverified", "dirty_scene": True}
 
 
 def test_slow_drive_scandir_does_not_block_health(worker, monkeypatch):

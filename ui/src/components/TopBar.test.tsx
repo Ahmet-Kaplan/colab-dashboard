@@ -841,4 +841,258 @@ describe('TopBar', () => {
     expect(chip).toHaveAttribute('title', full);
     expect(chip).toHaveAttribute('aria-label', full);
   });
+
+  it('requires explicit confirmation for tray kill_all with TR/EN warning, zero-service sweep, safe cancel/Escape/backdrop, and repeated-request protection', async () => {
+    const user = userEvent.setup();
+    const onStopServices = vi.fn().mockResolvedValue(undefined);
+    const onClearTrayConfirm = vi.fn();
+
+    // 1. Active VMs + EN warning + repeated arrivals + Escape/backdrop/Cancel
+    const { container, rerender } = render(
+      <TopBar
+        usage={makeUsage({ active_assignments: 3 })}
+        usageLoading={false}
+        activeVms={2}
+        services={makeServices({
+          qwen_vl: { status: 'running' },
+          flux: { status: 'starting' },
+        })}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={t}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'kill_all' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+
+    const dialog = screen.getByTestId('shutdown-confirm-dialog');
+    expect(screen.getByTestId('tray-confirm-warning')).toHaveTextContent(t.topbar.trayKillAllWarning);
+    expect(dialog).toHaveTextContent(t.services.qwen_vl.title);
+    expect(dialog).toHaveTextContent(t.services.flux.title);
+    expect(onStopServices).not.toHaveBeenCalled();
+
+    // Repeated tray menu click while modal is open must not bypass or execute
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 3 })}
+        usageLoading={false}
+        activeVms={2}
+        services={makeServices({
+          qwen_vl: { status: 'running' },
+          flux: { status: 'starting' },
+        })}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={t}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'kill_all' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    expect(screen.getByTestId('shutdown-confirm-dialog')).toBeInTheDocument();
+    expect(onStopServices).not.toHaveBeenCalled();
+
+    // Escape dismisses safely
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('shutdown-confirm-dialog')).not.toBeInTheDocument();
+    expect(onClearTrayConfirm).toHaveBeenCalledTimes(1);
+    expect(onStopServices).not.toHaveBeenCalled();
+
+    // Re-open via tray request -> backdrop dismisses safely
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 0 })}
+        usageLoading={false}
+        activeVms={0}
+        services={makeServices()}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'kill_all' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    // Works in Turkish even when 0 Dashboard services are running
+    expect(screen.getByTestId('shutdown-confirm-dialog')).toHaveTextContent(
+      translations.tr.topbar.trayKillAllBody
+    );
+    expect(screen.getByTestId('tray-confirm-warning')).toHaveTextContent(
+      translations.tr.topbar.trayKillAllWarning
+    );
+
+    await user.click(container.querySelector('.modal-backdrop') as HTMLElement);
+    expect(screen.queryByTestId('shutdown-confirm-dialog')).not.toBeInTheDocument();
+    expect(onClearTrayConfirm).toHaveBeenCalledTimes(2);
+    expect(onStopServices).not.toHaveBeenCalled();
+
+    // Re-open -> Cancel dismisses safely
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 0 })}
+        usageLoading={false}
+        activeVms={0}
+        services={makeServices()}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={null}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 0 })}
+        usageLoading={false}
+        activeVms={0}
+        services={makeServices()}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'kill_all' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    await user.click(screen.getByTestId('cancel-shutdown'));
+    expect(screen.queryByTestId('shutdown-confirm-dialog')).not.toBeInTheDocument();
+    expect(onStopServices).not.toHaveBeenCalled();
+
+    // Re-open -> explicit confirm executes once
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 0 })}
+        usageLoading={false}
+        activeVms={0}
+        services={makeServices()}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={null}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 0 })}
+        usageLoading={false}
+        activeVms={0}
+        services={makeServices()}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={onStopServices}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'kill_all' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+      />
+    );
+    await user.click(screen.getByTestId('confirm-shutdown'));
+    await waitFor(() => expect(onStopServices).toHaveBeenCalledTimes(1));
+    expect(onStopServices).toHaveBeenCalledWith([], true);
+  });
+
+  it('requires explicit confirmation for disruptive tray quit with TR/EN consequence warning and safe dismiss', async () => {
+    const user = userEvent.setup();
+    const onConfirmTrayQuit = vi.fn().mockResolvedValue(undefined);
+    const onClearTrayConfirm = vi.fn();
+
+    const { rerender } = render(
+      <TopBar
+        usage={makeUsage({ active_assignments: 2 })}
+        usageLoading={false}
+        activeVms={1}
+        services={makeServices({ qwen_vl: { status: 'running' } })}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={t}
+        onStopServices={vi.fn().mockResolvedValue(undefined)}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'quit' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+        onConfirmTrayQuit={onConfirmTrayQuit}
+      />
+    );
+
+    const dialog = screen.getByTestId('tray-quit-confirm-dialog');
+    expect(dialog).toHaveTextContent(t.topbar.trayQuitConfirmTitle);
+    expect(screen.getByTestId('tray-confirm-warning')).toHaveTextContent(
+      t.topbar.trayQuitConfirmWarning
+    );
+    expect(onConfirmTrayQuit).not.toHaveBeenCalled();
+
+    // Cancel dismisses safely
+    await user.click(screen.getByTestId('cancel-tray-quit'));
+    expect(screen.queryByTestId('tray-quit-confirm-dialog')).not.toBeInTheDocument();
+    expect(onClearTrayConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirmTrayQuit).not.toHaveBeenCalled();
+
+    // Re-open in Turkish -> confirm executes quit once
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 2 })}
+        usageLoading={false}
+        activeVms={1}
+        services={makeServices({ qwen_vl: { status: 'running' } })}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={vi.fn().mockResolvedValue(undefined)}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={null}
+        onClearTrayConfirm={onClearTrayConfirm}
+        onConfirmTrayQuit={onConfirmTrayQuit}
+      />
+    );
+    rerender(
+      <TopBar
+        usage={makeUsage({ active_assignments: 2 })}
+        usageLoading={false}
+        activeVms={1}
+        services={makeServices({ qwen_vl: { status: 'running' } })}
+        apiBaseUrl="http://127.0.0.1:8765/v1"
+        completedTourSections={[]}
+        t={translations.tr}
+        onStopServices={vi.fn().mockResolvedValue(undefined)}
+        onRefreshUsage={vi.fn().mockResolvedValue(undefined)}
+        onStartTourSection={vi.fn()}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        trayConfirmRequest={{ action: 'quit' }}
+        onClearTrayConfirm={onClearTrayConfirm}
+        onConfirmTrayQuit={onConfirmTrayQuit}
+      />
+    );
+    expect(screen.getByTestId('tray-confirm-warning')).toHaveTextContent(
+      translations.tr.topbar.trayQuitConfirmWarning
+    );
+    await user.click(screen.getByTestId('confirm-tray-quit'));
+    await waitFor(() => expect(onConfirmTrayQuit).toHaveBeenCalledTimes(1));
+  });
 });

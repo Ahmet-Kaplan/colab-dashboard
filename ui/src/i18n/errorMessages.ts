@@ -47,6 +47,7 @@ const CODE_MESSAGES: Record<Exclude<BackendErrorCode, 'UNKNOWN'>, ErrorKey> = {
   WORKER_TOKEN_DELIVERY_FAILED: 'workerTokenDeliveryFailed',
   HF_TOKEN_REQUIRED: 'hfTokenRequired',
   HF_TOKEN_INVALID: 'hfTokenInvalid',
+  HF_TOKEN_SCOPE_INSUFFICIENT: 'hfTokenScopeInsufficient',
   HF_ACCESS_DENIED: 'hfAccessDenied',
   HF_REPO_NOT_FOUND: 'hfRepoNotFound',
   HF_PREFLIGHT_FAILED: 'hfPreflightFailed',
@@ -64,6 +65,7 @@ const PREFIX_MESSAGES: ReadonlyArray<readonly [string, ErrorKey]> = [
   ['worker token delivery failed', 'workerTokenDeliveryFailed'],
   ['hugging face token required', 'hfTokenRequired'],
   ['hugging face token is invalid', 'hfTokenInvalid'],
+  ['hugging face token lacks gated repository access', 'hfTokenScopeInsufficient'],
   ['hugging face access denied', 'hfAccessDenied'],
   ['hugging face model repository not found', 'hfRepoNotFound'],
   ['hugging face access check failed', 'hfPreflightFailed'],
@@ -72,6 +74,7 @@ const PREFIX_MESSAGES: ReadonlyArray<readonly [string, ErrorKey]> = [
 const HF_ERROR_CODES = new Set<string>([
   'HF_TOKEN_REQUIRED',
   'HF_TOKEN_INVALID',
+  'HF_TOKEN_SCOPE_INSUFFICIENT',
   'HF_ACCESS_DENIED',
   'HF_REPO_NOT_FOUND',
   'HF_PREFLIGHT_FAILED',
@@ -83,6 +86,9 @@ export function classifyRawHfErrorCode(raw: string | null | undefined): BackendE
   if (!lower) return null;
   if (lower.startsWith('hugging face token required')) return 'HF_TOKEN_REQUIRED';
   if (lower.startsWith('hugging face token is invalid')) return 'HF_TOKEN_INVALID';
+  if (lower.startsWith('hugging face token lacks gated repository access')) {
+    return 'HF_TOKEN_SCOPE_INSUFFICIENT';
+  }
   if (lower.startsWith('hugging face access denied')) return 'HF_ACCESS_DENIED';
   if (lower.startsWith('hugging face model repository not found')) return 'HF_REPO_NOT_FOUND';
   if (lower.startsWith('hugging face access check failed')) return 'HF_PREFLIGHT_FAILED';
@@ -99,6 +105,16 @@ export function classifyRawHfErrorCode(raw: string | null | undefined): BackendE
     lower.includes('invalid user token')
   ) {
     return 'HF_TOKEN_INVALID';
+  }
+  if (
+    lower.includes('fine-grained') ||
+    lower.includes('finegrained') ||
+    lower.includes('public gated repositories') ||
+    lower.includes('public gated repos') ||
+    (lower.includes('token settings') &&
+      (lower.includes('gated') || lower.includes('repository') || lower.includes('permission')))
+  ) {
+    return 'HF_TOKEN_SCOPE_INSUFFICIENT';
   }
   if (
     lower.includes('not in the authorized list') ||
@@ -167,6 +183,21 @@ export function formatUserError(err: unknown, t: Translations): string {
   // Backend errors carry a stable code (see `api/backendError.ts`); map it first so wording
   // changes in the English message cannot change the category. Messages without a known code
   // (fetch/HTTP errors, Tauri's own errors, `UNKNOWN`) use the English matching below.
+  const driveError = errorText(err).trim().toLowerCase();
+  if (driveError.startsWith('drive api disabled')) return t.settings.driveApiDisabled;
+  if (driveError.startsWith('drive account permission denied')) return t.settings.driveForbidden;
+  if (driveError.startsWith('drive login already pending')) return t.settings.driveConsentPending;
+  if (driveError.startsWith('drive consent denied') || driveError.startsWith('google drive oauth error')) {
+    if (/invalid_scope|invalid_client|unauthorized_client|redirect_uri_mismatch/.test(driveError)) {
+      return t.settings.driveOAuthClientError;
+    }
+    return t.settings.driveConsentDenied;
+  }
+  if (driveError.startsWith('google drive access was not granted')) return t.settings.driveConsentDenied;
+  if (driveError.startsWith('google drive was authorized for') || driveError.startsWith('active account changed during drive')) return t.settings.driveWrongAccount;
+  if (driveError.startsWith('could not verify the google drive account') || driveError.startsWith('drive account verification network')) return t.settings.driveVerifyFailed;
+  if (driveError.startsWith('drive account authorization expired') || driveError.startsWith('google drive authorization has expired')) return t.settings.driveSessionExpired;
+  if (driveError.includes('waiting for google drive browser authorization') || driveError.startsWith('drive callback invalid')) return t.settings.driveNoCallback;
   const byCode = messageForErrorCode(errorCodeOf(err), t);
   if (byCode) return byCode;
   const raw = errorText(err);
@@ -413,6 +444,7 @@ export function presentServiceError(
       showHfSettings: effectiveCode !== 'HF_PREFLIGHT_FAILED',
       showHfModelLink:
         effectiveCode === 'HF_TOKEN_REQUIRED' ||
+        effectiveCode === 'HF_TOKEN_SCOPE_INSUFFICIENT' ||
         effectiveCode === 'HF_ACCESS_DENIED' ||
         effectiveCode === 'HF_REPO_NOT_FOUND',
       showAccountSettings: false,

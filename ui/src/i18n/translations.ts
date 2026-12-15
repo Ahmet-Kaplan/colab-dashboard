@@ -38,8 +38,71 @@ export interface Translations {
     settings: string;
     machines: string;
     models: string;
+    driveCache: string;
     groupStudios: string;
     groupSystem: string;
+  };
+  driveCache: {
+    title: string;
+    refresh: string;
+    refreshing: string;
+    loading: string;
+    openDriveSettings: string;
+    retry: string;
+    disabledTitle: string;
+    disabledBody: string;
+    setupRequiredTitle: string;
+    setupRequiredBody: string;
+    emptyTitle: string;
+    emptyPath: string;
+    noMatchesTitle: string;
+    clearFilters: string;
+    cacheUsageLabel: string;
+    driveQuotaLabel: string;
+    quotaUnavailable: string;
+    quotaFree: string;
+    repoCount: string;
+    fileCount: string;
+    searchPlaceholder: string;
+    clearSearch: string;
+    filterAll: string;
+    sortLabel: string;
+    sortOptions: {
+      size_desc: string;
+      size_asc: string;
+      name_asc: string;
+      name_desc: string;
+      status: string;
+      modified_desc: string;
+    };
+    status: {
+      verified: string;
+      partial: string;
+      unverified: string;
+      mismatch: string;
+    };
+    statusNotes: {
+      verified: string;
+      partial: string;
+      unverified: string;
+      mismatch: string;
+    };
+    expandFiles: string;
+    collapseFiles: string;
+    colPath: string;
+    colSize: string;
+    colModified: string;
+    noFiles: string;
+    trashAction: string;
+    inUse: string;
+    notRemovable: string;
+    trashModalTitle: string;
+    trashModalBody: string;
+    trashRedownloadWarning: string;
+    trashCancel: string;
+    trashConfirm: string;
+    trashing: string;
+    trashedToast: string;
   };
   models: {
     title: string;
@@ -63,6 +126,9 @@ export interface Translations {
     activeBadge: string;
     editAction: string;
     removeAction: string;
+    bilgeWarning: string;
+    bilgeTerms: string;
+    bilgeGemma: string;
     sourceHf: string;
     sourceDrive: string;
     formats: {
@@ -98,7 +164,6 @@ export interface Translations {
       openHfSettings: string;
       openDriveSettings: string;
       driveNotConnected: string;
-      driveRcloneMissing: string;
       driveBrowseLabel: string;
       driveRoot: string;
       driveUp: string;
@@ -112,6 +177,7 @@ export interface Translations {
       displayNamePlaceholder: string;
       recommendedGpu: string;
       estimatedVram: string;
+      noSuitableSingleGpu: string;
       supportsVision: string;
       supportsImageReference: string;
       defaultVoice: string;
@@ -265,6 +331,12 @@ export interface Translations {
     shutdownConfirmTitle: string;
     shutdownConfirmBody: string;
     shutdownConfirmBtn: string;
+    trayKillAllWarning: string;
+    trayKillAllBody: string;
+    trayQuitConfirmTitle: string;
+    trayQuitConfirmBody: string;
+    trayQuitConfirmWarning: string;
+    trayQuitConfirmBtn: string;
     cancel: string;
     tutorialTooltip: string;
     refreshUsage: string;
@@ -609,6 +681,28 @@ export interface Translations {
     drivePersistentSetup: string;
     drivePersistentReady: string;
     drivePersistentClear: string;
+    driveDesktopWaiting: string;
+    driveDesktopCancel: string;
+    driveDesktopFinishing: string;
+    driveDesktopOffline: string;
+    driveConsentDenied: string;
+    driveOAuthClientError: string;
+    driveApiDisabled: string;
+    driveForbidden: string;
+    driveWrongAccount: string;
+    driveVerifyFailed: string;
+    driveNoCallback: string;
+    driveConsentPending: string;
+    driveSessionExpired: string;
+    driveCacheReadFailed: string;
+    driveDesktopCacheTitle: string;
+    driveDesktopCacheConnect: string;
+    driveDesktopCacheReconnect: string;
+    driveDesktopCacheInspect: string;
+    driveDesktopCacheRefreshing: string;
+    driveDesktopCacheEmpty: string;
+    driveDesktopCacheFiles: string;
+    driveDesktopCacheFolder: string;
     apiSection: string;
     routerEndpointsLabel: string;
     apiPort: string;
@@ -637,7 +731,6 @@ export interface Translations {
     driveClientSecretMissing: string;
     driveClientReauth: string;
     driveClientReauthShared: string;
-    driveClientConnectNeedsCache: string;
     driveStatusLabel: string;
     driveStatusText: Record<DriveStatus, string>;
     driveConnect: string;
@@ -658,6 +751,7 @@ export interface Translations {
     addModel: string;
     removeModel: string;
     openModelsPage: string;
+    openDriveCachePage: string;
     languageLabel: string;
     replayTutorial: string;
     mcpSection: string;
@@ -695,6 +789,8 @@ export interface Translations {
   drive: {
     authRequiredTitle: string;
     authRequiredBody: string;
+    authAutoChecking: string;
+    authManualFallback: string;
     openUrl: string;
     copyUrl: string;
     copiedUrl: string;
@@ -917,6 +1013,7 @@ export interface Translations {
     workerTokenDeliveryFailed: string;
     hfTokenRequired: string;
     hfTokenInvalid: string;
+    hfTokenScopeInsufficient: string;
     hfAccessDenied: string;
     hfRepoNotFound: string;
     hfPreflightFailed: string;
@@ -957,8 +1054,71 @@ export const translations: Record<Language, Translations> = {
       settings: 'Ayarlar',
       machines: 'Makineler & Kredi',
       models: 'Modeller',
+      driveCache: 'Drive Önbelleği',
       groupStudios: 'Stüdyolar',
       groupSystem: 'Altyapı',
+    },
+    driveCache: {
+      title: 'Drive Önbelleği',
+      refresh: 'Yenile',
+      refreshing: 'Yenileniyor...',
+      loading: 'Drive önbelleği taranıyor…',
+      openDriveSettings: 'Drive Ayarlarını Aç',
+      retry: 'Tekrar Dene',
+      disabledTitle: 'Google Drive önbelleği kapalı',
+      disabledBody: 'Önbellekteki modelleri görmek ve yönetmek için Ayarlar üzerinden Google Drive önbelleğini etkinleştirin.',
+      setupRequiredTitle: 'Masaüstü Drive bağlantısı gerekli',
+      setupRequiredBody: 'Önbellekteki depoları listelemek ve yönetmek için Drive ayarlarından Google Drive oturumunu bağlayın.',
+      emptyTitle: 'Drive önbelleğinde henüz model yok.',
+      emptyPath: 'Klasör: {path}',
+      noMatchesTitle: 'Filtreyle eşleşen depo bulunamadı.',
+      clearFilters: 'Filtreleri Temizle',
+      cacheUsageLabel: 'Önbellek Kullanımı',
+      driveQuotaLabel: 'Google Drive Kotası',
+      quotaUnavailable: 'Kota bilgisi alınamadı',
+      quotaFree: '{free} GB boş',
+      repoCount: '{count} depo',
+      fileCount: '{count} dosya',
+      searchPlaceholder: 'Model veya dosya yolu ara',
+      clearSearch: 'Aramayı temizle',
+      filterAll: 'Tümü',
+      sortLabel: 'Sıralama',
+      sortOptions: {
+        size_desc: 'Boyut (Büyükten küçüğe)',
+        size_asc: 'Boyut (Küçükten büyüğe)',
+        name_asc: 'Ad (A-Z)',
+        name_desc: 'Ad (Z-A)',
+        status: 'Durum (Önce sorunlular)',
+        modified_desc: 'Son değişiklik',
+      },
+      status: {
+        verified: 'Doğrulandı',
+        partial: 'Kısmi',
+        unverified: 'Doğrulanmamış',
+        mismatch: 'Uyuşmazlık',
+      },
+      statusNotes: {
+        verified: 'Dosya yolları ve boyutları kayıtlarla eşleşiyor. Dosya içeriği kontrol edilmedi.',
+        partial: 'Tamamlanmamış indirme dosyaları içeriyor.',
+        unverified: 'Doğrulama için gereken dosya listesi bulunamadı.',
+        mismatch: 'Dosya listesi okunamadı veya dosyalar kayıtlarla eşleşmiyor.',
+      },
+      expandFiles: 'Dosyaları göster',
+      collapseFiles: 'Dosyaları gizle',
+      colPath: 'Yol',
+      colSize: 'Boyut',
+      colModified: 'Değiştirilme',
+      noFiles: 'Listelenen dosya yok.',
+      trashAction: 'Çöp Kutusuna Taşı',
+      inUse: 'Servis etkin',
+      notRemovable: 'Korumalı',
+      trashModalTitle: 'Önbellekteki depo Çöp Kutusuna taşınsın mı?',
+      trashModalBody: '{repo} ({size}, {files}) Google Drive Çöp Kutusuna taşınacak.',
+      trashRedownloadWarning: 'Modelin yeniden indirilmesi gerekebilir. Çöp kutusundaki dosyalar Drive kotasında yer kaplar.',
+      trashCancel: 'Vazgeç',
+      trashConfirm: 'Çöp Kutusuna Taşı',
+      trashing: 'Taşınıyor...',
+      trashedToast: '{repo} Google Drive Çöp Kutusuna taşındı.',
     },
     models: {
       title: 'Modeller',
@@ -982,6 +1142,9 @@ export const translations: Record<Language, Translations> = {
       activeBadge: 'Seçili',
       editAction: 'Düzenle',
       removeAction: 'Sil',
+      bilgeWarning: 'Herkese açık demo veya API yayımlamadan önce atıf, marka ve adlandırma şartlarını inceleyin. TÜBİTAK onayı izlenimi vermeyin.',
+      bilgeTerms: 'Bilge lisansı',
+      bilgeGemma: 'Gemma koşulları da geçerlidir.',
       sourceHf: 'Hugging Face',
       sourceDrive: 'Google Drive',
       formats: {
@@ -1017,7 +1180,6 @@ export const translations: Record<Language, Translations> = {
         openHfSettings: 'Hugging Face ayarlarını aç',
         openDriveSettings: 'Google Drive ayarlarını aç',
         driveNotConnected: 'Drive dosyalarını gezmek ve doğrulamak için Google Drive bağlantısını tamamlayın.',
-        driveRcloneMissing: 'Drive tarayıcısı için yerel rclone kurulu olmalıdır.',
         driveBrowseLabel: 'Google Drive Dosyaları',
         driveRoot: 'MyDrive',
         driveUp: 'Üst klasör',
@@ -1031,6 +1193,7 @@ export const translations: Record<Language, Translations> = {
         displayNamePlaceholder: 'Örn: Özel Qwen Modelim',
         recommendedGpu: 'Önerilen GPU',
         estimatedVram: 'Tahmini VRAM (GB)',
+        noSuitableSingleGpu: 'Uygun tek Colab GPU\'su yok (~{vram} GB VRAM gerekir, en yüksek kapasite G4 96 GB).',
         supportsVision: 'Görsel giriş (Vision) destekler',
         supportsImageReference: 'Referans görsel destekler',
         defaultVoice: 'Varsayılan Ses',
@@ -1183,6 +1346,12 @@ export const translations: Record<Language, Translations> = {
       shutdownConfirmBody:
         'Seçilen Google Colab oturumları ve SSH tünelleri sonlandırılır:',
       shutdownConfirmBtn: 'Durdurmayı Onayla',
+      trayKillAllWarning: 'Devam eden işler kesilecek ve kaydedilmemiş veriler kaybolabilir. Bekleyen makine istekleri ve Drive yetkilendirmesi iptal edilecek.',
+      trayKillAllBody: 'Panelin yönettiği tüm VM’ler durdurulacak.',
+      trayQuitConfirmTitle: 'Colab Dashboard’dan çıkılsın mı?',
+      trayQuitConfirmBody: 'Yerel bağlantılar kapanacak ve devam eden istekler kesilebilir.',
+      trayQuitConfirmWarning: 'Uygulamadan çıkmak VM’leri durdurmaz. Açık kalan VM’ler kredi tüketmeye devam edebilir.',
+      trayQuitConfirmBtn: 'Çık',
       cancel: 'İptal',
       tutorialTooltip: 'Rehber',
       refreshUsage: 'CU bilgisini yenile',
@@ -1275,7 +1444,7 @@ export const translations: Record<Language, Translations> = {
       standardTag: 'Resmî',
       driveStatus: {
         disabled: 'Drive: Kapalı',
-        configured: 'Drive: Hazır',
+        configured: 'Drive: Bağlantı bekliyor',
         mounting: 'Drive: Bağlanıyor',
         auth_required: 'Drive: Yetki Gerekli',
         mounted: 'Drive: Bağlı',
@@ -1518,7 +1687,7 @@ export const translations: Record<Language, Translations> = {
         driveHelp: 'Modelleri tekrar indirmemek için Google Drive’ı kullanabilirsiniz.',
         advanced: 'Gelişmiş OAuth ayarları',
         hfTitle: 'Model indirme izni',
-        hfHelp: 'Kısıtlı modeller için erişim izni olan hesabınızın okuma anahtarını girin. Açık modeller için bu adımı atlayabilirsiniz.',
+        hfHelp: 'Model lisansını onaylayan hesabınızdan bir Read token (veya kısıtlı depo okuma izinli fine-grained token) girin. Açık modeller için atlayabilirsiniz.',
         getToken: 'Hugging Face’te anahtar oluştur',
         review: 'Özet',
         reviewTitle: 'Erişim ayarlarını gözden geçirin',
@@ -1552,9 +1721,31 @@ export const translations: Record<Language, Translations> = {
       secondsUnit: 'sn',
       driveAccountLabel: 'Drive Hesabı',
       driveStorageLabel: 'Kullanılan Depolama',
-      drivePersistentSetup: 'Kalıcı Yetkilendirmeyi Kur (rclone)',
-      drivePersistentReady: 'Kayıtlı giriş bu makinede kullanılmıyor.',
-      drivePersistentClear: 'Kalıcı Yetkilendirmeyi Sil',
+      drivePersistentSetup: 'Google Drive Bağlantısını Kur',
+      drivePersistentReady: 'Bu bilgisayarda bağlı',
+      drivePersistentClear: 'Masaüstü Drive Bağlantısını Kaldır',
+      driveDesktopWaiting: "Tarayıcıda Google izni bekleniyor…",
+      driveDesktopCancel: "İptal et",
+      driveDesktopFinishing: "Hesap doğrulanıyor…",
+      driveDesktopOffline: "Bu bilgisayarda bağlı değil",
+      driveConsentDenied: "Google Drive izni verilmedi. Etkin Colab hesabıyla tekrar deneyin.",
+      driveOAuthClientError: "Google bu OAuth istemcisini kabul etmedi. Gelişmiş OAuth ayarlarında Drive API etkin bir masaüstü istemcisi kullanın.",
+      driveApiDisabled: "Google Drive API bu istemcinin projesinde kapalı (403). API’yi etkinleştirin veya Gelişmiş OAuth ayarlarında kendi masaüstü istemcinizi seçin.",
+      driveForbidden: "Google Drive erişimi reddedildi (403). Hesabınızın Drive izinlerini kontrol edin.",
+      driveWrongAccount: "Google Drive için etkin Colab hesabını seçin.",
+      driveVerifyFailed: "Drive hesabı doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+      driveNoCallback: "Tarayıcıdan yanıt gelmedi. Yeniden bağlanın ve Google izin ekranını tamamlayın.",
+      driveConsentPending: "Bir bağlantı isteği zaten açık. Tarayıcıdaki Google izin ekranını kontrol edin.",
+      driveSessionExpired: "Drive oturumu geçersiz. Google Drive’a yeniden bağlanın.",
+      driveCacheReadFailed: "Drive bağlı ancak önbellek okunamadı.",
+      driveDesktopCacheTitle: 'Masaüstü Google Drive',
+      driveDesktopCacheConnect: 'Google Drive\'ı Bağla',
+      driveDesktopCacheReconnect: 'Google Drive\'ı Yeniden Bağla',
+      driveDesktopCacheInspect: 'Önbelleği incele',
+      driveDesktopCacheRefreshing: 'İnceleniyor...',
+      driveDesktopCacheEmpty: 'Önbellek klasörü Drive\'da henüz yok.',
+      driveDesktopCacheFiles: '{count} dosya',
+      driveDesktopCacheFolder: 'Klasör',
       apiSection: 'Yerel API Yönlendirici',
       routerEndpointsLabel: 'Yönlendirici Adresleri',
       apiPort: 'API Portu',
@@ -1570,34 +1761,34 @@ export const translations: Record<Language, Translations> = {
       hfToken: 'Hugging Face erişim anahtarı',
       hfTokenPlaceholder: 'hf_...',
       useDriveCache: 'Google Drive model önbelleği',
-      driveConsentHint: 'API ve MCP başlatmaları Drive önbelleğini kullanmaz.',
+      driveConsentHint:
+        'Yeni makineler Drive için yeniden izin isteyebilir. Drive bağlı makineler izin sormaz; otomatik API/MCP başlatmaları mevcut bağlantıyı kullanır veya Drive\'ı atlar.',
       driveCachePath: 'Drive önbellek yolu',
       driveCacheLabel: 'Önbellek',
-      driveClientIntro: 'Kalıcı Drive girişi için isteğe bağlı Google OAuth istemcisi. Ortak istemciyi kullanmak için boş bırakın.',
+      driveClientIntro: 'Masaüstü Drive girişi için isteğe bağlı özel Google OAuth istemcisi. Boş bırakırsanız ayrı Drive izniyle varsayılan Colab OAuth istemcisi kullanılır.',
       driveClientId: 'İstemci kimliği',
       driveClientIdPlaceholder: '…apps.googleusercontent.com',
       driveClientSecret: 'İstemci gizli anahtarı',
       driveClientSecretPlaceholder: 'Yalnızca bu bilgisayarda saklanır',
-      driveClientInUse: 'Kalıcı Drive girişi bu istemciyle yapıldı.',
-      driveClientSaveFirst: 'Yeni istemciyi kullanmak için ayarları kaydedin.',
+      driveClientInUse: 'Masaüstü Drive girişi bu özel istemciyle yapıldı.',
+      driveClientSaveFirst: 'Yeni istemciyle bağlanmak için önce ayarları kaydedin.',
       driveClientSecretMissing: 'Google OAuth istemcisinin gizli anahtarını girin.',
-      driveClientReauth: 'Kayıtlı giriş farklı bir istemci kullanıyor. Yeni istemci için yeniden yetkilendirin.',
-      driveClientConnectNeedsCache: 'Drive Bağla düğmesi için Google Drive adımında önbelleği açın.',
-      driveClientReauthShared: 'Ortak istemciye dönmek için kalıcı girişi yeniden yetkilendirin.',
-      driveStatusLabel: 'Drive Bağlantı Durumu',
+      driveClientReauth: 'Kayıtlı masaüstü Drive girişi farklı bir istemci kullanıyor. Bu istemciyle yeniden bağlanın.',
+      driveClientReauthShared: 'Varsayılan Colab OAuth istemcisine dönmek için masaüstü Google Drive\'ı yeniden bağlayın.',
+      driveStatusLabel: 'VM Drive Bağlantı Durumu',
       driveStatusText: {
         disabled: 'Devre dışı',
-        configured: 'Yapılandırıldı',
+        configured: 'VM’de Drive bağlı değil',
         mounting: 'Bağlanıyor...',
         auth_required: 'Yetkilendirme gerekiyor',
         mounted: 'Bağlı',
         error: 'Hata',
       },
-      driveConnect: 'Drive Bağla',
-      driveRetry: 'Drive Bağlantısını Yeniden Dene',
-      driveVerify: 'Drive Bağlantısını Yenile',
-      driveAuthPrompt: 'Tarayıcıda Drive erişimine izin verin, ardından burada onaylayın.',
-      driveConfirmAuth: 'Drive Yetkisini Onayla',
+      driveConnect: 'VM\'de Drive Bağla',
+      driveRetry: 'VM Drive Bağlantısını Yeniden Dene',
+      driveVerify: 'VM Drive Bağlantısını Yenile',
+      driveAuthPrompt: 'Colab VM\'nin Drive\'a erişebilmesi için tarayıcıda izin verin, ardından burada onaylayın.',
+      driveConfirmAuth: 'Drive Yetkisini Onayla (VM)',
       driveCopyUrl: 'URL Kopyala',
       guardrailsSection: 'CU Limitleri',
       dailyCuLimit: 'Günlük CU Limiti',
@@ -1611,6 +1802,7 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Ekle',
       removeModel: 'Sil',
       openModelsPage: 'Modelleri Aç',
+      openDriveCachePage: 'Drive Önbelleğini Aç',
       languageLabel: 'Dil',
       replayTutorial: 'Rehberi Sıfırla',
       mcpSection: 'MCP Sunucusu',
@@ -1650,13 +1842,17 @@ export const translations: Record<Language, Translations> = {
     drive: {
       authRequiredTitle: 'Google Drive yetkilendirmesi gerekli',
       authRequiredBody:
-        'Yetki bağlantısını tarayıcıda açıp Drive erişimine izin verin, ardından onaylayın.',
+        'Yetki bağlantısını tarayıcıda açıp Drive erişimine izin verin.',
+      authAutoChecking:
+        'Google onayı otomatik kontrol ediliyor — izin verildiğinde kendiliğinden devam eder.',
+      authManualFallback:
+        'Otomatik kontrol kullanılamıyor — tarayıcıda izin verdikten sonra Onayla\'ya tıklayın.',
       openUrl: 'Bağlantıyı Aç',
       copyUrl: 'URL Kopyala',
       copiedUrl: 'Kopyalandı',
       confirmAuth: 'Drive Yetkisini Onayla',
       confirming: 'Onaylanıyor...',
-      noVmHint: 'Aktif makine yok. Elle başlattığınızda Drive bağlantısı denenecek.',
+      noVmHint: 'Dashboard’da çalışan bir servis yok. Bir servis başlattığınızda Drive bağlantısı denenecek.',
       saveFirstHint: 'Önce Ayarları kaydedin veya doğrudan Drive Bağla düğmesine basın.',
       errorTitle: 'Google Drive önbelleği kullanılamıyor',
       errorHint: 'Servisler önbellek olmadan da başlar; modeller yalnızca her seferinde yeniden indirilir. Düzeltmek için Ayarlar → Hugging Face ve Drive Önbelleği bölümünden Drive\'ı yeniden bağlayın.',
@@ -1743,7 +1939,7 @@ export const translations: Record<Language, Translations> = {
       fastModeLabel: 'Hızlı Mod (L4/T4)',
       fastModeHint: 'A100 kullanılamazsa otomatik olarak L4/T4 uyumlu modele geçer',
       driveReadyPill: 'Drive Hazır',
-      driveSetupPill: 'Kalıcı Drive Bağla',
+      driveSetupPill: 'Drive Bağla',
       driveConfiguringPill: 'Bağlanıyor...',
       fallbackActiveNotice: 'Hızlı mod aktif — asıl model: {model}',
     },
@@ -1888,6 +2084,7 @@ export const translations: Record<Language, Translations> = {
       workerTokenDeliveryFailed: 'Servis erişim anahtarı Colab VM\'e iletilemedi. Servisi yeniden başlatmayı deneyin.',
       hfTokenRequired: 'Bu model için Hugging Face erişim anahtarı gerekiyor. Model sayfasında erişim koşullarını kabul edin.',
       hfTokenInvalid: 'Kayıtlı Hugging Face token geçersiz veya süresi dolmuş. Ayarlardan token\'ı güncelleyin.',
+      hfTokenScopeInsufficient: 'Fine-grained Hugging Face token\'ınızın kısıtlı (gated) depoları okuma izni yok. Token ayarlarından kısıtlı depo okuma iznini açın veya bir Read token kullanıp Ayarlar\'dan güncelleyin.',
       hfAccessDenied: 'Hugging Face hesabınızın bu modele erişim izni yok. Model sayfasından lisans şartlarını onaylayın.',
       hfRepoNotFound: 'Model deposu Hugging Face\'te bulunamadı veya gizli. Depo adını ve token erişimini kontrol edin.',
       hfPreflightFailed: 'Hugging Face erişimi şu an doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.',
@@ -1926,8 +2123,71 @@ export const translations: Record<Language, Translations> = {
       settings: 'Settings',
       machines: 'Machines & Credits',
       models: 'Models',
+      driveCache: 'Drive Cache',
       groupStudios: 'Studios',
       groupSystem: 'Infrastructure',
+    },
+    driveCache: {
+      title: 'Drive Cache',
+      refresh: 'Refresh',
+      refreshing: 'Refreshing...',
+      loading: 'Loading cache inventory...',
+      openDriveSettings: 'Open Drive Settings',
+      retry: 'Retry',
+      disabledTitle: 'Google Drive cache is disabled',
+      disabledBody: 'Enable Google Drive cache in Settings to inspect and manage cached models.',
+      setupRequiredTitle: 'Desktop Drive connection required',
+      setupRequiredBody: 'Connect Google Drive in Drive settings to inspect and manage cached repositories.',
+      emptyTitle: 'No cached repositories in Drive yet.',
+      emptyPath: 'Folder: {path}',
+      noMatchesTitle: 'No repositories match the current filters.',
+      clearFilters: 'Clear Filters',
+      cacheUsageLabel: 'Cache Usage',
+      driveQuotaLabel: 'Google Drive Quota',
+      quotaUnavailable: 'Quota unavailable',
+      quotaFree: '{free} GB free',
+      repoCount: '{count} repos',
+      fileCount: '{count} files',
+      searchPlaceholder: 'Search repo, slug, or file path',
+      clearSearch: 'Clear search',
+      filterAll: 'All',
+      sortLabel: 'Sort by',
+      sortOptions: {
+        size_desc: 'Size (Largest)',
+        size_asc: 'Size (Smallest)',
+        name_asc: 'Name (A-Z)',
+        name_desc: 'Name (Z-A)',
+        status: 'Status (Issues first)',
+        modified_desc: 'Recently modified',
+      },
+      status: {
+        verified: 'Verified',
+        partial: 'Partial',
+        unverified: 'Unverified',
+        mismatch: 'Mismatch',
+      },
+      statusNotes: {
+        verified: 'File paths and sizes match the manifest. File contents were not checked.',
+        partial: 'Contains unfinished download files.',
+        unverified: 'No manifest found for size verification.',
+        mismatch: 'The manifest is invalid or the files differ from its records.',
+      },
+      expandFiles: 'Show files',
+      collapseFiles: 'Hide files',
+      colPath: 'Path',
+      colSize: 'Size',
+      colModified: 'Modified',
+      noFiles: 'No files listed.',
+      trashAction: 'Move to Trash',
+      inUse: 'Service active',
+      notRemovable: 'Protected',
+      trashModalTitle: 'Move cached repository to Trash?',
+      trashModalBody: '{repo} ({size}, {files}) will be moved to Google Drive Trash.',
+      trashRedownloadWarning: 'The model may need to be re-downloaded. Files in Trash still count toward your Drive quota.',
+      trashCancel: 'Cancel',
+      trashConfirm: 'Move to Trash',
+      trashing: 'Moving...',
+      trashedToast: 'Moved {repo} to Google Drive Trash.',
     },
     models: {
       title: 'Models',
@@ -1951,6 +2211,9 @@ export const translations: Record<Language, Translations> = {
       activeBadge: 'Selected',
       editAction: 'Edit',
       removeAction: 'Remove',
+      bilgeWarning: 'Before publishing a public demo or API, check attribution, trademark and naming rules. Avoid implying TÜBİTAK endorsement.',
+      bilgeTerms: 'Bilge license',
+      bilgeGemma: 'Gemma terms also apply.',
       sourceHf: 'Hugging Face',
       sourceDrive: 'Google Drive',
       formats: {
@@ -1986,7 +2249,6 @@ export const translations: Record<Language, Translations> = {
         openHfSettings: 'Open Hugging Face settings',
         openDriveSettings: 'Open Google Drive settings',
         driveNotConnected: 'Connect Google Drive to browse and verify your Drive model files.',
-        driveRcloneMissing: 'Local rclone is required to browse Google Drive files.',
         driveBrowseLabel: 'Google Drive Files',
         driveRoot: 'MyDrive',
         driveUp: 'Up',
@@ -2000,6 +2262,7 @@ export const translations: Record<Language, Translations> = {
         displayNamePlaceholder: 'e.g. My Custom Qwen',
         recommendedGpu: 'Recommended GPU',
         estimatedVram: 'Estimated VRAM (GB)',
+        noSuitableSingleGpu: 'No suitable single Colab GPU (~{vram} GB VRAM required, maximum G4 96 GB).',
         supportsVision: 'Supports vision input',
         supportsImageReference: 'Supports image reference',
         defaultVoice: 'Default Voice',
@@ -2152,6 +2415,12 @@ export const translations: Record<Language, Translations> = {
       shutdownConfirmBody:
         'The following Google Colab sessions and SSH tunnels will be stopped:',
       shutdownConfirmBtn: 'Confirm Stop',
+      trayKillAllWarning: 'Running jobs will be interrupted and unsaved work may be lost. Pending machine requests and Drive authorization will be cancelled.',
+      trayKillAllBody: 'All dashboard-managed VMs will be stopped.',
+      trayQuitConfirmTitle: 'Quit Colab Dashboard?',
+      trayQuitConfirmBody: 'Local connections will close and ongoing requests may be interrupted.',
+      trayQuitConfirmWarning: 'Quitting leaves remote VMs running. They may continue to use credits.',
+      trayQuitConfirmBtn: 'Quit',
       cancel: 'Cancel',
       tutorialTooltip: 'Tour',
       refreshUsage: 'Refresh CU usage',
@@ -2244,7 +2513,7 @@ export const translations: Record<Language, Translations> = {
       standardTag: 'Official',
       driveStatus: {
         disabled: 'Drive: Disabled',
-        configured: 'Drive: Ready',
+        configured: 'Drive: Not mounted',
         mounting: 'Drive: Mounting',
         auth_required: 'Drive: Auth Needed',
         mounted: 'Drive: Mounted',
@@ -2487,7 +2756,7 @@ export const translations: Record<Language, Translations> = {
         driveHelp: 'Use Google Drive to reuse downloaded models.',
         advanced: 'Advanced OAuth settings',
         hfTitle: 'Model download access',
-        hfHelp: 'Enter a read token from an account with access to restricted models. You can skip this step for public models.',
+        hfHelp: 'Enter a Read token (or a fine-grained token with public gated repo read access) from an account that accepted the model license. Skip for public models.',
         getToken: 'Create a token on Hugging Face',
         review: 'Review',
         reviewTitle: 'Review your access settings',
@@ -2521,9 +2790,31 @@ export const translations: Record<Language, Translations> = {
       secondsUnit: 'sec',
       driveAccountLabel: 'Drive Account',
       driveStorageLabel: 'Storage Used',
-      drivePersistentSetup: 'Set up permanent authorization (rclone)',
-      drivePersistentReady: 'The saved login is inactive on the VM.',
-      drivePersistentClear: 'Remove permanent authorization',
+      drivePersistentSetup: 'Set up Google Drive access',
+      drivePersistentReady: 'Connected on this computer',
+      drivePersistentClear: 'Disconnect desktop Drive',
+      driveDesktopWaiting: "Waiting for Google approval in your browser…",
+      driveDesktopCancel: "Cancel",
+      driveDesktopFinishing: "Verifying account…",
+      driveDesktopOffline: "Not connected on this computer",
+      driveConsentDenied: "Google Drive permission was not granted. Retry with the active Colab account.",
+      driveOAuthClientError: "Google rejected the OAuth client. Use a desktop client with the Drive API enabled in Advanced OAuth settings.",
+      driveApiDisabled: "Google Drive API is disabled for this project (403). Enable it or use your own desktop client in Advanced OAuth settings.",
+      driveForbidden: "Google Drive access denied (403). Check the Drive permissions for your account.",
+      driveWrongAccount: "Sign in to Drive with the active Colab account.",
+      driveVerifyFailed: "Could not verify the Drive account. Check your connection and retry.",
+      driveNoCallback: "No browser response arrived. Reconnect and complete the Google consent screen.",
+      driveConsentPending: "A connection request is already open. Check the Google consent screen in your browser.",
+      driveSessionExpired: "Drive sign-in expired. Reconnect Google Drive.",
+      driveCacheReadFailed: "Drive is connected, but the cache could not be read.",
+      driveDesktopCacheTitle: 'Desktop Google Drive',
+      driveDesktopCacheConnect: 'Connect Google Drive',
+      driveDesktopCacheReconnect: 'Reconnect Google Drive',
+      driveDesktopCacheInspect: 'Inspect cache',
+      driveDesktopCacheRefreshing: 'Inspecting...',
+      driveDesktopCacheEmpty: 'Cache folder does not exist on Drive yet.',
+      driveDesktopCacheFiles: '{count} files',
+      driveDesktopCacheFolder: 'Folder',
       apiSection: 'Local API Router',
       routerEndpointsLabel: 'Router URLs',
       apiPort: 'API Port',
@@ -2539,34 +2830,34 @@ export const translations: Record<Language, Translations> = {
       hfToken: 'Hugging Face Token',
       hfTokenPlaceholder: 'hf_...',
       useDriveCache: 'Google Drive model cache',
-      driveConsentHint: 'API and MCP starts skip the Drive cache.',
+      driveConsentHint:
+        'New runtimes may request fresh Drive consent. Already-mounted runtimes skip the prompt; unattended API/MCP starts reuse an existing mount or skip Drive.',
       driveCachePath: 'Drive cache path',
       driveCacheLabel: 'Cache',
-      driveClientIntro: 'Optional Google OAuth client for permanent Drive access. Leave blank to use the shared client.',
+      driveClientIntro: 'Optional custom Google OAuth desktop client for Drive access. Leave blank to use the default Colab OAuth client with separate Drive consent.',
       driveClientId: 'Client ID',
       driveClientIdPlaceholder: '…apps.googleusercontent.com',
       driveClientSecret: 'Client secret',
       driveClientSecretPlaceholder: 'Stored on this computer only',
-      driveClientInUse: 'The permanent Drive login was made with this client.',
-      driveClientSaveFirst: 'Save settings to use the new client.',
+      driveClientInUse: 'Desktop Drive access was authorized with this custom client.',
+      driveClientSaveFirst: 'Save settings first to connect with the new client.',
       driveClientSecretMissing: 'Enter the Google OAuth client secret.',
-      driveClientReauth: 'The saved login uses another client. Authorize again to use this one.',
-      driveClientConnectNeedsCache: 'Enable caching in the Google Drive step to show Connect Drive.',
-      driveClientReauthShared: 'Authorize again to switch back to the shared client.',
-      driveStatusLabel: 'Drive Connection Status',
+      driveClientReauth: 'The saved desktop Drive login uses another client. Reconnect desktop Google Drive to use this one.',
+      driveClientReauthShared: 'Reconnect desktop Google Drive to switch back to the default Colab OAuth client.',
+      driveStatusLabel: 'VM Drive Mount Status',
       driveStatusText: {
         disabled: 'Disabled',
-        configured: 'Configured',
+        configured: 'Drive not mounted on VM',
         mounting: 'Mounting...',
         auth_required: 'Authorization required',
         mounted: 'Mounted',
         error: 'Error',
       },
-      driveConnect: 'Connect Drive',
-      driveRetry: 'Retry Drive connection',
-      driveVerify: 'Reconnect Drive',
-      driveAuthPrompt: 'Grant Drive access in your browser, then confirm here.',
-      driveConfirmAuth: 'Confirm Drive Authorized',
+      driveConnect: 'Connect Drive on VM',
+      driveRetry: 'Retry Drive on VM',
+      driveVerify: 'Reconnect Drive on VM',
+      driveAuthPrompt: 'Grant Colab VM Drive access in your browser, then confirm here.',
+      driveConfirmAuth: 'Confirm Drive Authorized (VM)',
       driveCopyUrl: 'Copy URL',
       guardrailsSection: 'CU Limits',
       dailyCuLimit: 'Daily CU Limit',
@@ -2580,6 +2871,7 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Add',
       removeModel: 'Remove',
       openModelsPage: 'Open Models',
+      openDriveCachePage: 'Open Drive Cache',
       languageLabel: 'Language',
       replayTutorial: 'Reset All Tours',
       mcpSection: 'MCP Server',
@@ -2619,13 +2911,17 @@ export const translations: Record<Language, Translations> = {
     drive: {
       authRequiredTitle: 'Google Drive authorization required',
       authRequiredBody:
-        'Open the Google authorization link below, allow Drive access, then click Confirm.',
+        'Open the Google authorization link below and allow Drive access.',
+      authAutoChecking:
+        'Checking automatically for Google approval — resumes as soon as granted.',
+      authManualFallback:
+        'Automatic check unavailable — after granting access in your browser, click Confirm.',
       openUrl: 'Open URL',
       copyUrl: 'Copy URL',
       copiedUrl: 'Copied',
       confirmAuth: 'Confirm Drive Authorized',
       confirming: 'Confirming...',
-      noVmHint: 'No active Colab VM is running. Drive will connect on the next manual start.',
+      noVmHint: 'No dashboard service is running. Drive will connect on the next manual start.',
       saveFirstHint: 'Save settings or click Connect Drive to turn on the Drive cache.',
       errorTitle: 'Google Drive cache unavailable',
       errorHint: 'Services still start without the cache; models just download fresh each time. To fix it, reconnect Drive in Settings → Hugging Face and Drive Cache.',
@@ -2712,7 +3008,7 @@ export const translations: Record<Language, Translations> = {
       fastModeLabel: 'Fast Mode (L4/T4)',
       fastModeHint: 'Switches to an L4/T4-ready model when A100 is unavailable',
       driveReadyPill: 'Drive Ready',
-      driveSetupPill: 'Connect Permanent Drive',
+      driveSetupPill: 'Connect Drive',
       driveConfiguringPill: 'Connecting...',
       fallbackActiveNotice: 'Fast fallback active (primary: {model})',
     },
@@ -2857,6 +3153,7 @@ export const translations: Record<Language, Translations> = {
       workerTokenDeliveryFailed: 'The service access key could not be delivered to the Colab VM. Try restarting the service.',
       hfTokenRequired: 'This gated model requires a Hugging Face token. Add your token and accept the model license.',
       hfTokenInvalid: 'Your saved Hugging Face token is invalid or expired. Update your token in Settings.',
+      hfTokenScopeInsufficient: 'Your fine-grained Hugging Face token lacks permission to read public gated repositories. Enable gated-repo read access on the token (or use a Read token) and update it in Settings.',
       hfAccessDenied: 'Your Hugging Face account does not have access to this model. Accept its license terms on the model page.',
       hfRepoNotFound: 'The model repository was not found on Hugging Face or is private. Check the repo name and token access.',
       hfPreflightFailed: 'Could not verify Hugging Face access right now. Check your connection and try again.',

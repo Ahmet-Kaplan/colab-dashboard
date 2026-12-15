@@ -29,9 +29,60 @@ Appended to the stable Tauri `CommandError` (`{"code": "<SCREAMING_SNAKE_CASE>",
 | --- | --- |
 | `HF_TOKEN_REQUIRED` | Gated model (`requires_hf_token: true`) started without a saved non-blank Hugging Face token, or remote worker hit an unauthenticated gated-repo 401. |
 | `HF_TOKEN_INVALID` | Hugging Face `/api/whoami-v2` rejected the configured token (HTTP 401/403), or remote worker reported invalid HF credentials. |
-| `HF_ACCESS_DENIED` | Token is valid, but the account lacks gated repository / license access (HTTP 403 or gated 401 on `/api/models/{owner}/{name}/auth-check`, or remote gated 403). |
-| `HF_REPO_NOT_FOUND` | Repository does not exist or is private without token permission (HTTP 404 or non-gated 401 on `/auth-check` after a valid `whoami-v2`). |
+| `HF_TOKEN_SCOPE_INSUFFICIENT` | The fine-grained token lacks read permission for the gated model. Hugging Face can report this during preflight or a worker download. |
+| `HF_ACCESS_DENIED` | Hugging Face reports an account or license restriction, or a gated denial with no clear token permission issue. Check the account’s access request and license acceptance on the model page. |
+| `HF_REPO_NOT_FOUND` | Repository does not exist or is private without token permission (HTTP 404 or non-gated 401 without a token permission error on `/auth-check` after a valid `whoami-v2`). |
 | `HF_PREFLIGHT_FAILED` | Transient network, timeout, rate-limit (HTTP 429), or upstream 5xx failure while verifying Hugging Face access. |
+
+After `/api/whoami-v2` validates the token, `/api/models/{owner}/{name}/auth-check` determines repository access. A successful check overrides any apparent gap in the token’s permissions. On HTTP 401 or 403, an explicit token permission error maps to `HF_TOKEN_SCOPE_INSUFFICIENT`. For an ambiguous 403 or gated 401, preflight also checks whether `whoami-v2` reports `canReadGatedRepos: false` with no matching repository or owner permission. An explicit license or approval requirement takes precedence over that inference.
+
+## Google Drive
+
+`DashboardState` and the `drive-state-changed` event (`DriveConnectionState`) expose `drive_auth_auto_detect` while `drive_status` is `auth_required`. The field is optional and nullable. The value `checking` means the backend is polling for approval. The value `manual_only` means detection is unavailable or stopped after repeated errors. In either mode, open `drive_auth_url` to grant permission in Google. The argument-free Tauri command `confirm_drive_auth` resumes the pending CLI after approval and returns `DriveConnectionState` following verification.
+
+Desktop commands use the Google Drive API v3. Both `setup_persistent_drive()` and `clear_persistent_drive()` return `DriveConnectionState`. Setup opens browser consent for the active account and saves a separate Drive authorization locally. Clear removes the saved authorization. Both commands work independently of the `use_drive_cache` setting. `drive_persistent_configured` reports desktop authorization and `drive_client_reauth_needed` flags a client change. The VM uses its own mount and approval state.
+
+The argument-free Tauri command `cancel_desktop_drive_auth()` returns a boolean indicating whether it cancelled a pending desktop authorization. To disconnect an existing login, use `clear_persistent_drive()`. The runtime approval flow remains independent.
+
+The read-only Tauri command `inspect_drive_cache` takes no arguments. It uses the saved cache path and returns `DriveCacheSummary`.
+
+| Fields | Type and meaning |
+| --- | --- |
+| `drive_cache_path`, `remote_subpath` | Strings for the saved VM path and its path relative to MyDrive. |
+| `desktop_auth_configured`, `exists` | Booleans. Check desktop authorization before interpreting `exists` as folder availability. |
+| `total_bytes`, `file_count` | Nonnegative integers for the full cache tree. |
+| `drive_used_gb`, `drive_total_gb` | Nullable numbers for Drive usage and quota in GiB, when available. |
+| `entries` | Top-level array of `{ name: string, is_dir: boolean, size_bytes: number or null, mod_time: string or null }`. |
+
+### Drive cache inventory and removal
+
+The argument-free Tauri command `drive_cache_inventory()` returns a snapshot of the active account’s saved cache folder.
+
+```ts
+type DriveCacheInventory = {
+  summary: DriveCacheSummary
+  scope: string
+  repos: Array<{
+    slug: string
+    repo_id: string
+    bytes: number
+    status: "verified" | "partial" | "unverified" | "mismatch"
+    files: Array<{ path: string, bytes: number, modified: string | null }>
+    removable: boolean
+  }>
+}
+```
+
+The API skips shortcuts and fails on ambiguous duplicate paths or incomplete listings. Only files under `hub/models--*` contribute to repository rows. The full folder totals can include other data. Treat `scope` as opaque and use `removable` to enable the action.
+
+| Status | Meaning |
+| --- | --- |
+| `verified` | The paths and byte sizes match the manifest exactly. File contents and upstream revisions are unchecked. |
+| `partial` | The listing includes unfinished files. |
+| `unverified` | No manifest is available. |
+| `mismatch` | The manifest is invalid or differs from the listing. |
+
+`trash_drive_cache_repo({ slug: string, scope: string })` returns `void`. Pass the selected slug and scope from the same snapshot. The backend checks the account, saved path and inventory again and requires a verified repository and no active service. Every file and its manifest must be eligible for trash in Drive. It uses Drive file IDs to move the selected cache files to trash, followed by their manifest. Empty directories can remain. Refresh after the operation to see the current contents.
 
 ## Audio Playback Capabilities & Native Fallback
 
@@ -48,6 +99,25 @@ Tauri IPC commands guarding Linux WebKit2GTK `<audio>` playback when `gst-plugin
 
 - `play_audio_clip({ audioB64, format })` → `void`: Validates `format` (`wav` | `mp3`) and base64 payload (up to 50 MiB), stops any prior active playback, writes a private temporary file, plays via the selected native player, and resolves when playback ends or is stopped.
 - `stop_audio_clip()` → `void`: Stops any active native playback process and removes its temporary file.
+
+## Image generation
+
+Both `POST /v1/images/generations` and MCP `colab_generate_image` require a string `prompt`. Optional generation settings include `size` (default `1024x1024`), `steps`, `guidance_scale`, `seed`, `lora_repo` and `lora_scale`.
+
+| Optional input | Interface | Behavior |
+| --- | --- | --- |
+| `negative_prompt` | Both | The pipeline receives the trimmed string when nonblank and supported. |
+| `reference_images` | Both | Array of base64 strings or `data:<mime>;base64,...` URIs. The worker rejects references if the pipeline cannot accept images. |
+| `reference_image_paths` | MCP | Array of local file paths on the dashboard host. MCP reads and encodes each file and appends it after the inline images. |
+
+Each request can include up to four references in total, each at most 10 MiB decoded. Before waking the VM, MCP checks input types, base64 encoding, file readability, count and byte limits. The worker decodes the images and checks pipeline support.
+
+- **HTTP** accepts `model`, `n` (1–4, default 1) and `response_format` (default `b64_json`). The worker returns `created` and a `data` array of objects containing `b64_json` and `revised_prompt`.
+- **MCP** accepts optional `model_id`, `gpu` and `output_path`. It requests one PNG and returns `has_b64`, `saved_path`, `b64_json` and `replay_recipe`. With an output path, MCP writes the PNG locally and returns null for `b64_json`. Otherwise `saved_path` is null. The recipe records `negative_prompt` and `reference_image_count` and omits image bytes and paths.
+
+## MCP transport
+
+The main API and dedicated MCP HTTP routers each set a 64 MiB request body limit. The `colab-dashboard --mcp` stdio bridge forwards newline-delimited JSON-RPC requests concurrently. Match replies by `id` because they may arrive out of order. Closing stdin lets pending replies drain while stdout remains writable.
 
 ## Multilingual TTS (`tts_tr`)
 
@@ -76,28 +146,32 @@ Catalog entries (`ModelEntry`), `GET /v1/models`, and `GET /v1/voices` expose pe
 | `drive_path` | Nullable VM Drive path (`/content/drive/MyDrive/<rel>`) when `source == "google_drive"`; `hf_repo` is stored normalized as `drive:<rel>`. |
 | `model_format` | Nullable validated format identifier: `transformers_safetensors` (`qwen_vl`), `diffusers_safetensors` (`flux`), `vits_safetensors` or `piper_onnx` (`tts_tr`). |
 
+`ModelInspectionResult` reports static metadata and estimated capacity separately.
+
+| Field | Type and meaning |
+| --- | --- |
+| `architecture` | String or `null`. Hugging Face inspection reads `architectures[0]` or falls back to `model_type`. This declaration alone cannot establish that the worker can run the model. Drive inspection and missing declarations yield `null`. |
+| `total_size_bytes` | Number or `null`. Size used for the memory estimate when available. |
+| `estimated_vram_gb` | Number. Estimated VRAM requirement, with a service default when size is unknown. |
+| `recommended_gpu` | `GpuType` or `null`. A null value means the estimate exceeds every supported single GPU. The wizard blocks Details and Save in that case, even when `valid` is true. |
+
+For example, inspecting 510 GB of weights returns `recommended_gpu: null`. A stored
+`ModelEntry` still requires a concrete `recommended_gpu`.
+
 Tauri commands for the dedicated Models page:
 
-- `inspect_hf_model({ service, repo }) -> ModelInspectionResult`: Checks canonical `owner/name` via bounded redirect-free `https://huggingface.co/api/models/{owner}/{name}?blobs=true`, rejects arbitrary code files (`.py`, scripts, binaries) and pickle-only weights, and detects safe formats, vision support, and gated token requirements.
-- `browse_drive_models({ subpath? }) -> DriveBrowseResult`: Lists user folders and files under `MyDrive` using the existing local desktop rclone login (`current_subpath`, `vm_path`, `rclone_installed`, `desktop_auth_configured`, `exists`, `entries`).
-- `inspect_drive_model({ service, path }) -> ModelInspectionResult`: Inspects a Drive folder or Piper `.onnx` file via local rclone (`--recursive --max-depth 3`, plus sibling `.onnx.json` check for single `.onnx` files), enforcing the same safe-format and no-code/no-pickle validation.
+- `inspect_hf_model({ service, repo }) -> ModelInspectionResult` checks a canonical `owner/name` via the Hugging Face API. It checks model format, vision support and gated token requirements. Helper scripts such as `encoding/encoding.py` and `inference/run.sh` are excluded from downloads. Models requiring custom code or pickle-only weights are rejected.
+- `browse_drive_models({ subpath? }) -> DriveBrowseResult` lists folders and files under My Drive using desktop authorization. The result includes `current_subpath`, `vm_path`, `desktop_auth_configured`, `exists` and `entries`.
+- `inspect_drive_model({ service, path }) -> ModelInspectionResult` checks a Drive folder up to three levels deep or a Piper `.onnx` file via the Drive API. A single Piper file requires a sibling `.onnx.json`. Drive still rejects executable code and unsafe pickle weights.
 - `add_custom_model({ model }) -> ModelEntry[]` & `remove_custom_model({ modelId }) -> ModelEntry[]`: Validate, normalize, and persist custom models (`upsert` by `id`); removing an active custom model resets the affected service back to its default catalog model.
 
-## Image generation
+## System tray confirmation
 
-Both `POST /v1/images/generations` and MCP `colab_generate_image` require a string `prompt`. Optional generation settings include `size` (default `1024x1024`), `steps`, `guidance_scale`, `seed`, `lora_repo` and `lora_scale`.
+The [Rust tray handler](../src-tauri/src/tray.rs) sends `tray-confirm-action` to the `main` window. The [client](../ui/src/api/client.ts) reads the `action` field (`"kill_all"` or `"quit"`) to open the corresponding [confirmation prompt](STATES.md#system-tray).
 
-| Optional input | Interface | Behavior |
+Only explicit confirmation invokes a command. Neither command takes client arguments.
+
+| Action | Command | Result |
 | --- | --- | --- |
-| `negative_prompt` | Both | The pipeline receives the trimmed string when nonblank and supported. |
-| `reference_images` | Both | Array of base64 strings or `data:<mime>;base64,...` URIs. The worker rejects references if the pipeline cannot accept images. |
-| `reference_image_paths` | MCP | Array of local file paths on the dashboard host. MCP reads and encodes each file and appends it after the inline images. |
-
-Each request can include up to four references in total, each at most 10 MiB decoded. Before waking the VM, MCP checks input types, base64 encoding, file readability, count and byte limits. The worker decodes the images and checks pipeline support.
-
-- **HTTP** accepts `model`, `n` (1–4, default 1) and `response_format` (default `b64_json`). The worker returns `created` and a `data` array of objects containing `b64_json` and `revised_prompt`.
-- **MCP** accepts optional `model_id`, `gpu` and `output_path`. It requests one PNG and returns `has_b64`, `saved_path`, `b64_json` and `replay_recipe`. With an output path, MCP writes the PNG locally and returns null for `b64_json`. Otherwise `saved_path` is null. The recipe records `negative_prompt` and `reference_image_count` and omits image bytes and paths.
-
-## MCP transport
-
-The main API and dedicated MCP HTTP routers each set a 64 MiB request body limit. The `colab-dashboard --mcp` stdio bridge forwards newline-delimited JSON-RPC requests concurrently. Match replies by `id` because they may arrive out of order. Closing stdin lets pending replies drain while stdout remains writable.
+| `kill_all` | `kill_all_vms` | Updated `DashboardState` or `CommandError` |
+| `quit` | `confirm_tray_quit` | Requests app exit with code 0, no response data |

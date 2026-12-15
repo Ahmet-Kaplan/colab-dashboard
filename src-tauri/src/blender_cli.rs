@@ -421,7 +421,7 @@ fn next_step_for(code: &str) -> Option<&'static str> {
             "The VM or its worker was replaced, so the job is gone; run `colab-blender start`, check `colab-blender scene`, and `colab-blender restore latest` if the scene is missing."
         }
         "drive_not_mounted" => {
-            "Connect Google Drive in Colab Dashboard (Settings > Hugging Face and Drive Cache > Connect Drive), then `colab-blender stop` and `colab-blender start`; or use a workspace path instead of `drive:`."
+            "Start Blender interactively in Colab Dashboard and approve the Drive mount, or use a workspace path instead of `drive:`."
         }
         "drive_io_error" | "drive_sync_timeout" => {
             "The file may not be on Google Drive yet; run `colab-blender flush` and retry, or keep a copy with `export` and `pull`."
@@ -453,7 +453,7 @@ fn start_next_step(error_code: Option<&str>, requested_gpu: Option<&str>) -> Str
             "Pick one of the built-in Blender builds on the Blender card in Colab Dashboard, then run `colab-blender start` again.".to_string()
         }
         Some("DRIVE_NOT_MOUNTED") => {
-            "Connect Google Drive in Colab Dashboard (Settings > Hugging Face and Drive Cache > Connect Drive) or set services.blender.mount_drive to false, then run `colab-blender start` again.".to_string()
+            "Start Blender interactively in Colab Dashboard and approve the Drive mount or set services.blender.mount_drive to false, then run `colab-blender start` again.".to_string()
         }
         Some("WORKER_TOKEN_DELIVERY_FAILED") => {
             "The access token did not reach the VM; run `colab-blender start` again.".to_string()
@@ -504,7 +504,7 @@ fn usage() -> String {
      \x20 pull REMOTE LOCAL      download a file\n\
      \x20 ls [PREFIX] [--root workspace|outputs|drive]\n\
      \x20 job ID [-o OUT] [--wait N]    follow a job      cancel ID    cancel a job\n\
-     \x20 flush                  force and verify the Google Drive upload\n\
+     \x20 flush                  request a Google Drive sync\n\
      \n\
      Global options:\n\
      \x20 --json            one JSON document on stdout\n\
@@ -603,7 +603,7 @@ fn command_help(cmd: &str) -> Option<&'static str> {
             "Usage: colab-blender save NAME|drive:REL\n\
              \n\
              Saves the scene as a .blend in the VM workspace, or on Google Drive\n\
-             with a `drive:` path. A Drive save is durable once `flush` verified it."
+             with a `drive:` path. Check Drive before stopping the VM."
         }
         "open" => {
             "Usage: colab-blender open NAME|drive:REL\n\
@@ -654,7 +654,7 @@ fn command_help(cmd: &str) -> Option<&'static str> {
         "flush" => {
             "Usage: colab-blender flush\n\
              \n\
-             Uploads pending Google Drive writes and verifies them by checksum."
+             Requests a filesystem sync. Check Drive to confirm the upload."
         }
         _ => return None,
     })
@@ -3148,7 +3148,7 @@ mod tests {
         // Other start failures get a next step too, never a bare message.
         for (code, needle) in [
             ("BLENDER_MODEL_NOT_ALLOWED", "built-in Blender builds"),
-            ("DRIVE_NOT_MOUNTED", "Connect Google Drive"),
+            ("DRIVE_NOT_MOUNTED", "approve the Drive mount"),
             ("WORKER_TOKEN_DELIVERY_FAILED", "run `colab-blender start` again"),
             ("AUTH_REQUIRED", "Reconnect your Google account"),
             ("SOMETHING_NEW", "Logs page"),
@@ -3281,7 +3281,7 @@ mod tests {
             (429, "queue_full", "colab-blender cancel <id>"),
             (502, "upstream_unreachable", "colab-blender restore latest"),
             (404, "job_not_found", "the job is gone"),
-            (412, "drive_not_mounted", "Hugging Face and Drive Cache > Connect Drive"),
+            (412, "drive_not_mounted", "approve the Drive mount"),
             (504, "drive_sync_timeout", "colab-blender flush"),
             (404, "rescue_not_found", "colab-blender status"),
             (413, "payload_too_large", "64 MiB"),

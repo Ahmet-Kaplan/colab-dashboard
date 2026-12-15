@@ -184,7 +184,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "colab_chat",
-            "description": "Run text or vision chat completion on the uncensored Qwen2.5-VL service (auto-wakes if sleeping) and return assistant text + replay_recipe.",
+            "description": "Run text or vision chat completion on the configured chat service (auto-wakes if sleeping) and return assistant text + replay_recipe.",
             "inputSchema": {
                 "type": "object",
                 "required": ["messages"],
@@ -1731,7 +1731,7 @@ mod tests {
                     Json(json!({
                         "status": "ok",
                         "service": "qwen_vl",
-                        "model": "qwen25-vl-7b-abliterated",
+                        "model": "qwen25-vl-7b",
                         "loaded": true,
                         "stage": "ready",
                         "percent": 100.0,
@@ -1774,7 +1774,7 @@ mod tests {
             rt.status = ServiceStatus::Running;
             rt.tunnel_connected = true;
             rt.local_port = mock_port;
-            rt.active_model_id = Some("qwen25-vl-7b-abliterated".to_string());
+            rt.active_model_id = Some("qwen25-vl-7b".to_string());
         }
 
         // 1. Healthy mock worker via MCP colab_chat
@@ -1886,7 +1886,7 @@ mod tests {
             rt.status = ServiceStatus::Running;
             rt.tunnel_connected = true;
             rt.local_port = mock_port;
-            rt.active_model_id = Some("qwen25-vl-7b-abliterated".to_string());
+            rt.active_model_id = Some("qwen25-vl-7b".to_string());
         }
         assert_eq!(state.request_activity(ServiceId::QwenVl).in_flight, 0);
 
@@ -2035,7 +2035,7 @@ mod tests {
                     Json(json!({
                         "status": "ok",
                         "service": "qwen_vl",
-                        "model": "qwen25-vl-7b-abliterated",
+                        "model": "qwen25-vl-7b",
                         "loaded": true,
                         "stage": "ready",
                         "percent": 100.0,
@@ -2080,7 +2080,7 @@ mod tests {
             rt.status = ServiceStatus::Running;
             rt.tunnel_connected = true;
             rt.local_port = mock_port;
-            rt.active_model_id = Some("qwen25-vl-7b-abliterated".to_string());
+            rt.active_model_id = Some("qwen25-vl-7b".to_string());
         }
 
         // Prompt of 300x 'ş' (~600 UTF-8 bytes) crosses byte index 500 inside arguments preview

@@ -1443,7 +1443,7 @@ mod tests {
 
         let stream = translate_openai_sse_stream(
             futures_util::stream::iter(chunks),
-            "huihui-qwen38-27b-abliterated".to_string(),
+            "qwen38-27b".to_string(),
             12,
         );
         let collected: Vec<Bytes> = stream
@@ -1471,7 +1471,7 @@ mod tests {
 
         let stream = translate_openai_sse_stream(
             futures_util::stream::iter(chunks),
-            "huihui-qwen38-27b-abliterated".to_string(),
+            "qwen38-27b".to_string(),
             8,
         );
         let collected: Vec<Bytes> = stream

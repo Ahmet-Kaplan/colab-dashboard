@@ -37,7 +37,7 @@ import {
   type ServiceRuntimeState,
 } from '../types/api';
 import type { Translations } from '../i18n/translations';
-import { browseDriveModels, inspectDriveModel, inspectHfModel } from '../api/tauri';
+import { browseDriveModels, inspectDriveModel, inspectHfModel, openExternalUrl } from '../api/tauri';
 import { formatUserError } from '../i18n/errorMessages';
 import { formatNumber } from '../lib/format';
 import { DarkSelect } from './DarkSelect';
@@ -203,7 +203,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     source === 'hugging_face' ? hfRepo.trim() : drivePath.trim()
   }`;
   const isValidatedCurrent =
-    inspection != null && inspection.valid && validatedInputKey === currentInputKey;
+    inspection != null && inspection.valid && inspection.recommended_gpu != null && validatedInputKey === currentInputKey;
 
   const isSpeech = tab === 'tts_tr';
   const language = isSpeech && lang !== 'all' ? lang : undefined;
@@ -375,7 +375,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
         if (!editingId || !displayName.trim()) {
           setDisplayName(res.suggested_name);
         }
-        setRecommendedGpu(res.recommended_gpu);
+        if (res.recommended_gpu) setRecommendedGpu(res.recommended_gpu);
         setVramGb(String(res.estimated_vram_gb));
         if (service === 'qwen_vl') setSupportsVision(res.supports_vision);
         if (source === 'hugging_face') setRequiresHfToken(res.requires_hf_token);
@@ -745,13 +745,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                         <AlertTriangle size={14} aria-hidden="true" />
                         <span>{browseError}</span>
                       </div>
-                    ) : browseResult && (!browseResult.rclone_installed || !browseResult.desktop_auth_configured) ? (
+                    ) : browseResult && !browseResult.desktop_auth_configured ? (
                       <div className="drive-browser-connect" role="status">
-                        <span>
-                          {!browseResult.rclone_installed
-                            ? w.driveRcloneMissing
-                            : w.driveNotConnected}
-                        </span>
+                        <span>{w.driveNotConnected}</span>
                         <button
                           type="button"
                           className="btn btn-sm btn-primary"
@@ -893,6 +889,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                         <span className="compact-tags">
                           <span className="meta-tag">{formatLabel(inspection.detected_format, t)}</span>
                           <span className="meta-tag ok">{w.safetyBadge}</span>
+                          {inspection.architecture && (
+                            <span className="meta-tag">{inspection.architecture}</span>
+                          )}
                           {inspection.file_count > 0 && (
                             <span className="meta-tag">
                               {w.filesMatched.replace('{count}', String(inspection.file_count))}
@@ -941,6 +940,26 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   </div>
                 </div>
               )}
+
+              {inspection && inspection.valid && inspection.recommended_gpu === null && (
+                <div
+                  className="model-validation-box warning"
+                  role="status"
+                  data-testid="wizard-gpu-fit-warning"
+                >
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <div className="model-validation-body">
+                    <div className="model-validation-headline">
+                      <span>
+                        {w.noSuitableSingleGpu.replace(
+                          '{vram}',
+                          formatNumber(inspection.estimated_vram_gb, t.locale, 1)
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Step 3: Details & Hardware */}
@@ -978,8 +997,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   <input
                     id="models-vram-input"
                     type="number"
-                    min={1}
                     max={96}
+                    min={1}
                     step={0.5}
                     className="input"
                     value={vramGb}
@@ -1104,7 +1123,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                   <div>
                     <strong>{displayName.trim()}</strong>
                     <p>
-                      {w.reviewHardware}: {recommendedGpu} · ~{vramGb} GB VRAM
+                      {w.reviewHardware}:{' '}
+                      {recommendedGpu}{' '}
+                      · ~{vramGb} GB VRAM
                     </p>
                   </div>
                   <button type="button" className="btn btn-sm" onClick={() => moveStep('details')}>
@@ -1221,6 +1242,8 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
             <div className="catalog-list">
               {rows.map(({model: entry, group}, index) => {
                 const isDrive = modelSourceOf(entry) === 'google_drive';
+                const repo = entry.hf_repo.toLowerCase();
+                const isBilge = repo.startsWith('bilgem-ai/bilge-');
                 const editable = config.custom_models.some(item => item.id === entry.id);
                 const scope = isSpeech ? ttsScope(entry) : null;
                 const code = language ?? '';
@@ -1245,6 +1268,18 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
                           <span className="mono">{location}</span>
                           {entry.requires_hf_token && <KeyRound size={13} aria-label={w.requiresHfToken} />}
                         </div>
+                        {isBilge && (
+                          <div className="catalog-license" role="note">
+                            <AlertTriangle size={14} aria-hidden="true" />
+                            <span>
+                              {m.bilgeWarning}{' '}
+                              {repo.includes('gemma') && m.bilgeGemma + ' '}
+                              <button type="button" onClick={() => void openExternalUrl('https://bilge.gov.tr/license')}>
+                                {m.bilgeTerms}
+                              </button>
+                            </span>
+                          </div>
+                        )}
                       </div>
                       <div className="catalog-spec">
                         {scope === 'languageSpecific' && language === undefined &&

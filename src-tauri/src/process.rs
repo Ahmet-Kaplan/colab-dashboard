@@ -41,7 +41,7 @@ fn path_is_within(path: &str, root: &str) -> bool {
 /// Environment edits that keep an AppImage's bundled runtime out of child processes: `None`
 /// removes the variable, `Some(v)` replaces it. The AppImage launcher exports `PYTHONHOME`,
 /// `PYTHONPATH` and `LD_LIBRARY_PATH` (plus GTK paths) pointing into the read-only AppDir for the
-/// app's own GTK/WebKit stack; inherited by the `colab` CLI (a Python program), `ssh` or `rclone`
+/// app's own GTK/WebKit stack; inherited by the `colab` CLI (a Python program) or `ssh`
 /// they make the system Python abort with "Could not find platform independent libraries" or load
 /// the AppDir's libraries instead of the system ones. Outside an AppImage (`APPDIR` unset) this
 /// returns nothing, and entries that do not live under `APPDIR` are always kept.

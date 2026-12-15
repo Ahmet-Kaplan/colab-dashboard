@@ -31,7 +31,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     mcp_require_approval: false,
     services: {
       qwen_vl: {
-        selected_model_id: 'qwen25-vl-7b-abliterated',
+        selected_model_id: 'qwen25-vl-7b',
         gpu: 'T4',
         high_mem: false,
         idle_timeout_minutes: 15,
@@ -901,8 +901,8 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
       />
     );
 
-    expect(screen.getByTestId('drive-status-badge')).toHaveTextContent('Configured');
-    expect(screen.getByTestId('drive-no-vm-hint')).toHaveTextContent('No active Colab VM is running');
+    expect(screen.getByTestId('drive-status-badge')).toHaveTextContent(t.settings.driveStatusText.configured);
+    expect(screen.getByTestId('drive-no-vm-hint')).toHaveTextContent(t.drive.noVmHint);
     await user.click(screen.getByRole('tab', { name: t.settings.sections.general }));
     await user.click(screen.getByTestId('settings-setup-check-btn'));
     expect(onOpenOnboarding).toHaveBeenCalledTimes(1);
@@ -1159,7 +1159,7 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     return onSaveConfig;
   }
 
-  it('is closed and empty by default, and saves nothing new (shared client stays)', async () => {
+  it('is closed and empty by default, and saves nothing new (default Colab OAuth client stays)', async () => {
     const user = userEvent.setup();
     const onSave = renderPage(makeConfig());
     expect(screen.getByTestId('drive-client')).not.toBeVisible();
@@ -1251,8 +1251,10 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
       t.settings.driveClientSecretMissing
     );
     expect(screen.getByTestId('drive-client-save-first')).toBeInTheDocument();
+    expect(screen.getByTestId('drive-desktop-connect')).toBeDisabled();
     await user.type(secret, ' my-client-secret ');
     expect(screen.queryByTestId('drive-client-secret-missing')).not.toBeInTheDocument();
+    expect(screen.getByTestId('drive-desktop-connect')).toBeDisabled();
 
     const card = screen.getByTestId('drive-client');
     await user.click(within(card).getByRole('button', { name: t.settings.showKey }));
@@ -1294,6 +1296,9 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     );
     expect(screen.getByTestId('drive-client-reauth')).toHaveTextContent(t.settings.driveClientReauth);
     expect(screen.queryByTestId('drive-client-in-use')).not.toBeInTheDocument();
+    const reconnect = screen.getByTestId('drive-desktop-connect');
+    expect(reconnect).toBeEnabled();
+    expect(reconnect).toHaveTextContent(t.settings.driveDesktopCacheReconnect);
   });
 
   it('shows a hint when a login made with an own client outlives the setting', async () => {
@@ -1310,17 +1315,42 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
     );
   });
 
-  it('with the model cache off the saved login can still be removed and the hint says where Connect is', async () => {
+  it('with the model cache off exposes desktop reconnect and disconnect without VM connect', async () => {
+    const tauriApi = await import('../api/tauri');
+    const setupSpy = vi.spyOn(tauriApi, 'setupPersistentDrive').mockResolvedValueOnce({
+      ...DRIVE,
+      drive_persistent_configured: true,
+      drive_client_reauth_needed: false,
+    });
+    const inspectSpy = vi.spyOn(tauriApi, 'inspectDriveCache');
+
+    const user = userEvent.setup();
     renderPage(
-      makeConfig({ drive_client_id: 'my-client.apps.example', drive_client_secret: 'my-secret' }),
+      makeConfig({
+        use_drive_cache: false,
+        drive_client_id: 'my-client.apps.example',
+        drive_client_secret: 'my-secret',
+      }),
       { ...DRIVE, drive_persistent_configured: true, drive_client_reauth_needed: true }
     );
-    await userEvent.setup().click(screen.getByRole('button', { name: /Advanced OAuth/ }));
+    expect(screen.getByTestId('drive-desktop-disconnect')).toBeEnabled();
     expect(screen.getByRole('button', { name: t.settings.drivePersistentClear })).toBeEnabled();
+    const reconnect = screen.getByTestId('drive-desktop-connect');
+    expect(reconnect).toBeEnabled();
+    expect(reconnect).toHaveTextContent(t.settings.driveDesktopCacheReconnect);
     expect(screen.queryByRole('button', { name: t.settings.driveConnect })).not.toBeInTheDocument();
-    const hint = screen.getByTestId('drive-client-reauth');
-    expect(hint).toHaveTextContent(t.settings.driveClientReauth);
-    expect(hint).toHaveTextContent(t.settings.driveClientConnectNeedsCache);
+    expect(screen.queryByTestId('drive-desktop-cache-inspect')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-open-drive-cache-btn')).not.toBeInTheDocument();
+
+    await user.click(reconnect);
+    await waitFor(() => expect(setupSpy).toHaveBeenCalledTimes(1));
+    expect(inspectSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /Advanced OAuth/ }));
+    expect(screen.getByTestId('drive-client-reauth')).toHaveTextContent(t.settings.driveClientReauth);
+
+    setupSpy.mockRestore();
+    inspectSpy.mockRestore();
   });
 
   it('confirms when the saved login already uses the configured client', () => {
@@ -1341,5 +1371,253 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
       const tr = (translations.tr.settings as unknown as Record<string, string>)[key];
       expect(tr, key).toBeTruthy();
     }
+    for (const key of Object.keys(t.settings).filter((k) => k.startsWith('driveDesktopCache'))) {
+      const tr = (translations.tr.settings as unknown as Record<string, string>)[key];
+      expect(tr, key).toBeTruthy();
+    }
+    expect(translations.tr.drive.authAutoChecking).toBeTruthy();
+    expect(translations.tr.drive.authManualFallback).toBeTruthy();
+  });
+
+  it('shows auto-checking vs manual-fallback status in Settings Drive auth box', () => {
+    const { rerender } = render(
+      <SettingsPage
+        request={{ section: 'access' }}
+        config={makeConfig({ use_drive_cache: true })}
+        driveState={{
+          ...DRIVE,
+          drive_status: 'auth_required',
+          drive_auth_url: 'https://accounts.google.com/o/oauth2/auth?settings=13',
+          drive_auth_auto_detect: 'checking',
+        }}
+        t={t}
+        onSaveConfig={vi.fn().mockResolvedValue(undefined)}
+        onConnectDrive={vi.fn().mockResolvedValue(undefined)}
+        onConfirmDriveAuth={vi.fn().mockResolvedValue(undefined)}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    expect(screen.getByTestId('settings-drive-auth-auto-checking')).toHaveTextContent(
+      t.drive.authAutoChecking
+    );
+    expect(screen.getByRole('button', { name: t.settings.driveConfirmAuth })).toBeEnabled();
+
+    rerender(
+      <SettingsPage
+        request={{ section: 'access' }}
+        config={makeConfig({ use_drive_cache: true })}
+        driveState={{
+          ...DRIVE,
+          drive_status: 'auth_required',
+          drive_auth_url: 'https://accounts.google.com/o/oauth2/auth?settings=13',
+          drive_auth_auto_detect: 'manual_only',
+        }}
+        t={t}
+        onSaveConfig={vi.fn().mockResolvedValue(undefined)}
+        onConnectDrive={vi.fn().mockResolvedValue(undefined)}
+        onConfirmDriveAuth={vi.fn().mockResolvedValue(undefined)}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    expect(screen.getByTestId('settings-drive-auth-manual-fallback')).toHaveTextContent(
+      t.drive.authManualFallback
+    );
+  });
+
+  it('exposes desktop Google Drive connect and disconnect when Drive cache is disabled, while hiding cache-only controls', async () => {
+    const tauriApi = await import('../api/tauri');
+    const setupSpy = vi.spyOn(tauriApi, 'setupPersistentDrive').mockResolvedValueOnce({
+      ...DRIVE,
+      drive_persistent_configured: true,
+    });
+    const clearSpy = vi.spyOn(tauriApi, 'clearPersistentDrive').mockResolvedValueOnce({
+      ...DRIVE,
+      drive_persistent_configured: false,
+    });
+    const inspectSpy = vi.spyOn(tauriApi, 'inspectDriveCache');
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <SettingsPage
+        request={{ section: 'access' }}
+        config={makeConfig({ use_drive_cache: false })}
+        driveState={{
+          ...DRIVE,
+          drive_status: 'disabled',
+          drive_persistent_configured: false,
+        }}
+        t={t}
+        onSaveConfig={vi.fn().mockResolvedValue(undefined)}
+        onConnectDrive={vi.fn().mockResolvedValue(undefined)}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        onOpenDriveCachePage={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('drive-desktop-cache-manager')).toBeInTheDocument();
+    const connectBtn = screen.getByTestId('drive-desktop-connect');
+    expect(connectBtn).toBeEnabled();
+    expect(connectBtn).toHaveTextContent(t.settings.driveDesktopCacheConnect);
+    expect(screen.queryByTestId('drive-desktop-disconnect')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('drive-desktop-cache-inspect')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-open-drive-cache-btn')).not.toBeInTheDocument();
+
+    await user.click(connectBtn);
+    await waitFor(() => expect(setupSpy).toHaveBeenCalledTimes(1));
+    expect(inspectSpy).not.toHaveBeenCalled();
+
+    rerender(
+      <SettingsPage
+        request={{ section: 'access' }}
+        config={makeConfig({ use_drive_cache: false })}
+        driveState={{
+          ...DRIVE,
+          drive_status: 'disabled',
+          drive_persistent_configured: true,
+        }}
+        t={t}
+        onSaveConfig={vi.fn().mockResolvedValue(undefined)}
+        onConnectDrive={vi.fn().mockResolvedValue(undefined)}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onResetAllTours={vi.fn().mockResolvedValue(undefined)}
+        onOpenDriveCachePage={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId('drive-desktop-connect')).not.toBeInTheDocument();
+    const disconnectBtn = screen.getByTestId('drive-desktop-disconnect');
+    expect(disconnectBtn).toBeEnabled();
+    expect(screen.queryByTestId('drive-desktop-cache-inspect')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('settings-open-drive-cache-btn')).not.toBeInTheDocument();
+
+    await user.click(disconnectBtn);
+    await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
+
+    setupSpy.mockRestore();
+    clearSpy.mockRestore();
+    inspectSpy.mockRestore();
+  });
+
+  it('lets the user cancel a pending browser approval and retry without changing the VM status', async () => {
+    const api = await import('../api/tauri');
+    let stop!: () => void;
+    const setup = vi.spyOn(api, 'setupPersistentDrive').mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        stop = () => reject(new Error('Desktop Drive OAuth cancelled'));
+      })
+    ).mockRejectedValueOnce({ code: 'UNKNOWN', message: 'Drive API disabled (403)' });
+    const cancel = vi.spyOn(api, 'cancelDesktopDriveAuth').mockImplementationOnce(async () => {
+      stop();
+      return true;
+    });
+    const user = userEvent.setup();
+    renderPage(makeConfig({ use_drive_cache: true }), { ...DRIVE, drive_status: 'mounted' });
+    await user.click(screen.getByTestId('drive-desktop-connect'));
+    expect(screen.getByText(t.settings.driveDesktopWaiting)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: t.settings.driveDesktopCancel }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(await screen.findByTestId('drive-desktop-connect'));
+    expect(await screen.findByText(t.settings.driveApiDisabled)).toBeVisible();
+    expect(screen.getByTestId('drive-status-badge')).toHaveTextContent(t.settings.driveStatusText.mounted);
+    expect(screen.getByTestId('drive-desktop-connect')).toBeEnabled();
+    setup.mockRestore();
+    cancel.mockRestore();
+  });
+
+  it('connects native desktop Google Drive OAuth and inspects the cache summary', async () => {
+    const tauriApi = await import('../api/tauri');
+    const setupSpy = vi.spyOn(tauriApi, 'setupPersistentDrive').mockResolvedValueOnce({
+      ...DRIVE,
+      drive_persistent_configured: true,
+    });
+    const inspectSpy = vi.spyOn(tauriApi, 'inspectDriveCache').mockResolvedValueOnce({
+      drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
+      remote_subpath: 'colab-dashboard-cache',
+      desktop_auth_configured: true,
+      exists: true,
+      total_bytes: 1024 ** 3,
+      file_count: 3,
+      drive_used_gb: 5.0,
+      drive_total_gb: 15.0,
+      entries: [{ name: 'huggingface', is_dir: true, size_bytes: null, mod_time: null }],
+    });
+
+    const user = userEvent.setup();
+    renderPage(makeConfig({ use_drive_cache: true }), {
+      ...DRIVE,
+      drive_persistent_configured: false,
+    });
+
+    await user.click(screen.getByTestId('drive-desktop-connect'));
+    await waitFor(() => expect(setupSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(inspectSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('drive-cache-entry-huggingface')).toBeInTheDocument();
+
+    setupSpy.mockRestore();
+    inspectSpy.mockRestore();
+  });
+
+  it('inspects local desktop Drive cache read-only without exposing destructive actions', async () => {
+    const tauriApi = await import('../api/tauri');
+    const inspectSpy = vi.spyOn(tauriApi, 'inspectDriveCache').mockResolvedValueOnce({
+      drive_cache_path: '/content/drive/MyDrive/colab-dashboard-cache',
+      remote_subpath: 'colab-dashboard-cache',
+      desktop_auth_configured: true,
+      exists: true,
+      total_bytes: 2 * 1024 ** 3,
+      file_count: 14,
+      drive_used_gb: 5.0,
+      drive_total_gb: 15.0,
+      entries: [
+        { name: 'huggingface', is_dir: true, size_bytes: null, mod_time: null },
+        { name: 'README.txt', is_dir: false, size_bytes: 2048, mod_time: null },
+      ],
+    });
+
+    const user = userEvent.setup();
+    renderPage(makeConfig({ use_drive_cache: true }), {
+      ...DRIVE,
+      drive_persistent_configured: true,
+    });
+
+    const panel = screen.getByTestId('drive-desktop-cache-manager');
+    expect(panel).toHaveTextContent(t.settings.drivePersistentReady);
+
+    await user.click(screen.getByTestId('drive-desktop-cache-inspect'));
+    await waitFor(() => expect(inspectSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('drive-cache-entry-huggingface')).toBeInTheDocument();
+    expect(screen.getByTestId('drive-cache-entry-README.txt')).toBeInTheDocument();
+    expect(screen.queryByTestId('drive-desktop-cache-clear')).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: /delete|clear|purge/i })).not.toBeInTheDocument();
+
+    inspectSpy.mockRestore();
+  });
+
+  it('opens the dedicated Drive Cache page from DriveCacheSection when handler is provided', async () => {
+    const user = userEvent.setup();
+    const onOpenDriveCachePage = vi.fn();
+    render(
+      <SettingsPage
+        config={makeConfig({ use_drive_cache: true })}
+        driveState={{ ...DRIVE, drive_persistent_configured: true }}
+        t={t}
+        onSaveConfig={vi.fn(async () => {})}
+        onResetAllTours={vi.fn(async () => {})}
+        onOpenDriveCachePage={onOpenDriveCachePage}
+        request={{ section: 'access' }}
+      />
+    );
+
+    const openBtn = screen.getByTestId('settings-open-drive-cache-btn');
+    await user.click(openBtn);
+    expect(onOpenDriveCachePage).toHaveBeenCalledTimes(1);
   });
 });

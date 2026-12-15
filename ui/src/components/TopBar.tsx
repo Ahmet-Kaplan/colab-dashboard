@@ -26,6 +26,7 @@ import type {
   UsageSnapshot,
 } from '../types/api';
 import { SERVICE_IDS } from '../types/api';
+import type { TrayConfirmRequest } from '../api/tauri';
 import type { Translations } from '../i18n/translations';
 import { TOUR_SECTION_ORDER } from '../tour/tourSteps';
 import { useModalFocus } from '../lib/useModalFocus';
@@ -65,8 +66,23 @@ interface TopBarProps {
   onSkipAllTips?: () => void;
   /** Reopen the first-run setup checklist on the dashboard. */
   onOpenOnboarding?: () => void;
+  /** Pending destructive tray action routed here for mandatory explicit confirmation. */
+  trayConfirmRequest?: TrayConfirmRequest | null;
+  onClearTrayConfirm?: () => void;
+  onConfirmTrayQuit?: () => Promise<void>;
 }
 
+type PendingConfirmState =
+  | {
+      mode: 'selected' | 'all';
+      source: 'topbar';
+      ids: ServiceId[];
+    }
+  | {
+      mode: 'quit' | 'all';
+      source: 'tray';
+      ids: ServiceId[];
+    };
 
 export const TopBar: React.FC<TopBarProps> = ({
   usage,
@@ -94,6 +110,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onResetAllTours,
   onSkipAllTips,
   onOpenOnboarding,
+  trayConfirmRequest = null,
+  onClearTrayConfirm,
+  onConfirmTrayQuit,
 }) => {
   const { copy, statusFor } = useCopyFeedback(1800);
   const guardrailText = usage.guardrail_reason
@@ -103,13 +122,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [shutdownMenuOpen, setShutdownMenuOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ServiceId[]>([]);
-  const [pendingConfirm, setPendingConfirm] = useState<{
-    mode: 'selected' | 'all';
-    ids: ServiceId[];
-  } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState | null>(null);
   const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   useModalFocus(confirmDialogRef, pendingConfirm !== null);
   const [killing, setKilling] = useState(false);
+  const killingRef = useRef(false);
   const [tourMenuOpen, setTourMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
@@ -128,6 +145,27 @@ export const TopBar: React.FC<TopBarProps> = ({
   );
   const activeIds = activeServiceEntries.map((s) => s.service);
   const activeIdsKey = activeIds.join(',');
+  const activeIdsRef = useRef<ServiceId[]>(activeIds);
+  activeIdsRef.current = activeIds;
+
+  const handledTrayRequest = useRef<TrayConfirmRequest | null>(null);
+  useEffect(() => {
+    if (!trayConfirmRequest) {
+      handledTrayRequest.current = null;
+      return;
+    }
+    if (handledTrayRequest.current === trayConfirmRequest) return;
+    if (pendingConfirm?.source !== 'tray' && (killing || pendingConfirm)) return;
+    handledTrayRequest.current = trayConfirmRequest;
+    if (pendingConfirm) return;
+    setShutdownMenuOpen(false);
+    setSelectedIds([]);
+    setPendingConfirm({
+      mode: trayConfirmRequest.action === 'kill_all' ? 'all' : 'quit',
+      source: 'tray',
+      ids: activeIdsRef.current,
+    });
+  }, [trayConfirmRequest, killing, pendingConfirm]);
 
   useEffect(() => {
     const nextActiveIds = activeIdsKey ? (activeIdsKey.split(',') as ServiceId[]) : [];
@@ -138,8 +176,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     });
     setPendingConfirm((prev) => {
       if (!prev) return null;
-      if (prev.mode === 'all') {
-        if (nextActiveIds.length === 0) return null;
+      if (prev.mode === 'quit' || prev.mode === 'all') {
+        if (nextActiveIds.length === 0 && prev.source === 'topbar') return null;
         const same =
           prev.ids.length === nextActiveIds.length &&
           prev.ids.every((id, idx) => id === nextActiveIds[idx]);
@@ -190,9 +228,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           setShutdownMenuOpen(false);
           setSelectedIds([]);
         }
-        if (pendingConfirm && !killing) {
+        if (pendingConfirm && !killingRef.current) {
+          const wasTray = pendingConfirm.source === 'tray';
           setPendingConfirm(null);
           setSelectedIds([]);
+          if (wasTray) onClearTrayConfirm?.();
         }
       }
     };
@@ -202,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onEsc);
     };
-  }, [apiMenuOpen, tourMenuOpen, accountMenuOpen, shutdownMenuOpen, pendingConfirm, killing]);
+  }, [apiMenuOpen, tourMenuOpen, accountMenuOpen, shutdownMenuOpen, pendingConfirm, killing, onClearTrayConfirm]);
 
   const origin = apiBaseUrl.replace(/\/(openai\/v1|v1|anthropic)\/?$/, '');
   const resolvedOpenaiUrl = openaiBaseUrl || `${origin}/openai/v1`;
@@ -227,14 +267,36 @@ export const TopBar: React.FC<TopBarProps> = ({
     );
   };
 
+  const dismissConfirm = () => {
+    if (killingRef.current) return;
+    const wasTray = pendingConfirm?.source === 'tray';
+    setPendingConfirm(null);
+    setSelectedIds([]);
+    if (wasTray) onClearTrayConfirm?.();
+  };
+
   const handleConfirmShutdown = async () => {
-    if (!pendingConfirm || pendingConfirm.ids.length === 0) return;
+    if (killingRef.current || !pendingConfirm) return;
+    if (
+      pendingConfirm.mode !== 'quit' &&
+      pendingConfirm.ids.length === 0 &&
+      pendingConfirm.source !== 'tray'
+    ) {
+      return;
+    }
+    killingRef.current = true;
     setKilling(true);
     try {
-      await onStopServices(pendingConfirm.ids, pendingConfirm.mode === 'all');
+      if (pendingConfirm.mode === 'quit') {
+        await onConfirmTrayQuit?.();
+      } else {
+        await onStopServices(pendingConfirm.ids, pendingConfirm.mode === 'all');
+      }
       setPendingConfirm(null);
       setSelectedIds([]);
+      if (pendingConfirm.source === 'tray') onClearTrayConfirm?.();
     } finally {
+      killingRef.current = false;
       setKilling(false);
     }
   };
@@ -834,7 +896,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onClick={() => {
                     setSelectedIds([]);
                     setShutdownMenuOpen(false);
-                    setPendingConfirm({ mode: 'all', ids: activeIds });
+                    setPendingConfirm({ mode: 'all', source: 'topbar', ids: activeIds });
                   }}
                 >
                   <PowerOff size={13} />
@@ -851,7 +913,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     onClick={() => {
                       if (selectedIds.length === 0) return;
                       setShutdownMenuOpen(false);
-                      setPendingConfirm({ mode: 'selected', ids: selectedIds });
+                      setPendingConfirm({ mode: 'selected', source: 'topbar', ids: selectedIds });
                     }}
                   >
                     <PowerOff size={13} />
@@ -868,85 +930,108 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {pendingConfirm && pendingConfirm.ids.length > 0 && (
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            if (!killing) {
-              setPendingConfirm(null);
-              setSelectedIds([]);
-            }
-          }}
-        >
-          <div
-            className="modal-card"
-            ref={confirmDialogRef}
-            tabIndex={-1}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="shutdown-confirm-title"
-            data-testid="shutdown-confirm-dialog"
-            style={{ maxWidth: 440 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h3
-                id="shutdown-confirm-title"
-                style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#f87171' }}
+      {pendingConfirm &&
+        (pendingConfirm.ids.length > 0 || pendingConfirm.source === 'tray') && (() => {
+          const isQuitMode = pendingConfirm.mode === 'quit';
+          const isTrayKillAll =
+            pendingConfirm.source === 'tray' && pendingConfirm.mode === 'all';
+          const bodyText = isQuitMode
+            ? t.topbar.trayQuitConfirmBody
+            : isTrayKillAll
+              ? t.topbar.trayKillAllBody
+              : t.topbar.shutdownConfirmBody;
+          const warningText = isQuitMode
+            ? t.topbar.trayQuitConfirmWarning
+            : isTrayKillAll
+              ? t.topbar.trayKillAllWarning
+              : null;
+
+          return (
+            <div className="modal-backdrop" onClick={dismissConfirm}>
+              <div
+                className="modal-card"
+                ref={confirmDialogRef}
+                tabIndex={-1}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="shutdown-confirm-title"
+                data-testid={isQuitMode ? 'tray-quit-confirm-dialog' : 'shutdown-confirm-dialog'}
+                style={{ maxWidth: 460 }}
+                onClick={(e) => e.stopPropagation()}
               >
-                <PowerOff size={17} aria-hidden="true" />
-                {t.topbar.shutdownConfirmTitle}
-              </h3>
+                <div className="modal-header">
+                  <h3
+                    id="shutdown-confirm-title"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#f87171' }}
+                  >
+                    {isQuitMode ? (
+                      <AlertTriangle size={17} aria-hidden="true" />
+                    ) : (
+                      <PowerOff size={17} aria-hidden="true" />
+                    )}
+                    {isQuitMode ? t.topbar.trayQuitConfirmTitle : t.topbar.shutdownConfirmTitle}
+                  </h3>
+                </div>
+                <div className="modal-body">
+                  {warningText && (
+                    <div className="tray-confirm-warning" data-testid="tray-confirm-warning">
+                      <AlertTriangle size={16} aria-hidden="true" />
+                      <span>{warningText}</span>
+                    </div>
+                  )}
+                  <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>{bodyText}</p>
+                  {pendingConfirm.ids.length > 0 && (
+                    <ul className="shutdown-confirm-list" data-testid="shutdown-confirm-list">
+                      {pendingConfirm.ids.map((sid) => {
+                        const svc = services[sid];
+                        const res =
+                          svc?.resources ?? svc?.system_resources ?? svc?.vm_resources ?? null;
+                        const gpuLabel = (res?.gpu_model || res?.gpu_name || '').trim();
+                        return (
+                          <li key={sid} className="shutdown-confirm-item">
+                            <span className="shutdown-confirm-title">
+                              {t.services[sid].title}
+                            </span>
+                            {(gpuLabel || svc?.session_name) && (
+                              <span className="shutdown-confirm-meta">
+                                {[gpuLabel, svc?.session_name].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid={isQuitMode ? 'cancel-tray-quit' : 'cancel-shutdown'}
+                    disabled={killing}
+                    onClick={dismissConfirm}
+                  >
+                    {t.topbar.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    data-testid={isQuitMode ? 'confirm-tray-quit' : 'confirm-shutdown'}
+                    disabled={killing}
+                    onClick={handleConfirmShutdown}
+                  >
+                    {isQuitMode ? (
+                      <AlertTriangle size={14} aria-hidden="true" />
+                    ) : (
+                      <PowerOff size={14} aria-hidden="true" />
+                    )}
+                    {isQuitMode ? t.topbar.trayQuitConfirmBtn : t.topbar.shutdownConfirmBtn}
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="modal-body">
-              <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                {t.topbar.shutdownConfirmBody}
-              </p>
-              <ul className="shutdown-confirm-list" data-testid="shutdown-confirm-list">
-                {pendingConfirm.ids.map((sid) => {
-                  const svc = services[sid];
-                  const res = svc?.resources ?? svc?.system_resources ?? svc?.vm_resources ?? null;
-                  const gpuLabel = (res?.gpu_model || res?.gpu_name || '').trim();
-                  return (
-                    <li key={sid} className="shutdown-confirm-item">
-                      <span className="shutdown-confirm-title">{t.services[sid].title}</span>
-                      {(gpuLabel || svc?.session_name) && (
-                        <span className="shutdown-confirm-meta">
-                          {[gpuLabel, svc?.session_name].filter(Boolean).join(' · ')}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn"
-                data-testid="cancel-shutdown"
-                disabled={killing}
-                onClick={() => {
-                  setPendingConfirm(null);
-                  setSelectedIds([]);
-                }}
-              >
-                {t.topbar.cancel}
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                data-testid="confirm-shutdown"
-                disabled={killing}
-                onClick={handleConfirmShutdown}
-              >
-                <PowerOff size={14} />
-                {t.topbar.shutdownConfirmBtn}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
     </>
   );
 };

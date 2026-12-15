@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { openExternalUrl } from '../api/tauri';
 import type {
+  DriveAuthAutoDetect,
   DriveConnectionState,
   DriveStatus,
   GpuType,
@@ -72,6 +73,7 @@ interface ServiceCardProps {
   useDriveCache?: boolean;
   driveStatus?: DriveStatus;
   driveAuthUrl?: string | null;
+  driveAuthAutoDetect?: DriveAuthAutoDetect | null;
   onConfirmDriveAuth?: () => Promise<DriveConnectionState | void>;
   onConfigChange: (patch: Partial<ServiceConfig>) => void;
   onStart: () => void;
@@ -169,6 +171,7 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
   useDriveCache,
   driveStatus = 'disabled',
   driveAuthUrl,
+  driveAuthAutoDetect,
   onConfirmDriveAuth,
   onConfigChange,
   onStart,
@@ -643,6 +646,12 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
         (isStarting || progress?.stage === 'mounting_drive') && (
           <div className="drive-auth-box" data-testid={`service-drive-auth-${serviceId}`}>
             <p className="drive-auth-prompt">{t.drive.authRequiredBody}</p>
+            {driveAuthAutoDetect === 'checking' && (
+              <p className="drive-inline-hint">{t.drive.authAutoChecking}</p>
+            )}
+            {driveAuthAutoDetect === 'manual_only' && (
+              <p className="drive-inline-hint">{t.drive.authManualFallback}</p>
+            )}
             <div className="drive-auth-actions">
               <a
                 href={driveAuthUrl}

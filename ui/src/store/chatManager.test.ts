@@ -169,7 +169,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('sends temperature/max_tokens and excludes failed 502 turns on subsequent requests', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Multi-turn');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Multi-turn');
     await chatManager.updateThreadMeta(thread.id, {
       system_prompt: 'Answer plainly.',
       temperature: 0.4,
@@ -216,7 +216,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       text: 'Remember code 42.',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
       apiKey: 'secret-key',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
       supportsVision: true,
     });
 
@@ -225,7 +225,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       text: 'Acknowledge code 42.',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
       apiKey: 'secret-key',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
       supportsVision: true,
     });
 
@@ -234,7 +234,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       text: 'What is my code?',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
       apiKey: 'secret-key',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
       supportsVision: true,
     });
 
@@ -252,7 +252,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('marks aborted streams with m.error so partial aborted replies do not pollute future turns', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Abort test');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Abort test');
 
     const fetchMock = vi
       .fn()
@@ -278,7 +278,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'First interrupted question',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     chatManager.abortStream(thread.id);
@@ -293,7 +293,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Second clean question',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const body2 = JSON.parse(fetchMock.mock.calls[1][1].body as string);
@@ -306,7 +306,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('marks mid-stream SSE error chunks with m.error and excludes partial output from future turns', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'SSE Error');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'SSE Error');
 
     const fetchMock = vi
       .fn()
@@ -334,7 +334,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Trigger mid-stream OOM',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const afterOom = chatManager.getSnapshot().threads.find((t) => t.id === thread.id)!;
@@ -347,7 +347,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Follow-up after OOM',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const body2 = JSON.parse(fetchMock.mock.calls[1][1].body as string);
@@ -362,7 +362,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('sets m.error when stream abort races the final chunk before reader closes cleanly', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'End-of-stream abort');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'End-of-stream abort');
     const encoder = new TextEncoder();
     let step = 0;
 
@@ -392,7 +392,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Race final chunk abort',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const updated = chatManager.getSnapshot().threads.find((t) => t.id === thread.id)!;
@@ -403,7 +403,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
 
   it('assigns unique message IDs within the same millisecond without overwriting prior turns (Edge Bug A)', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Same ms IDs');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Same ms IDs');
 
     const fetchMock = vi
       .fn()
@@ -427,14 +427,14 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Turn 1',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     await chatManager.sendMessage({
       threadId: thread.id,
       text: 'Turn 2',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const updated = chatManager.getSnapshot().threads.find((t) => t.id === thread.id)!;
@@ -450,7 +450,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('flushes final SSE buffer line without trailing newline at EOF (Edge Bug B)', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'EOF flush');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'EOF flush');
 
     const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response(
@@ -467,7 +467,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Trigger EOF error without newline',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const updated = chatManager.getSnapshot().threads.find((t) => t.id === thread.id)!;
@@ -477,7 +477,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('does not wipe Turn 2 streaming state when aborted Turn 1 settles asynchronously (Edge Bug C)', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Abort resend race');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Abort resend race');
 
     let resolveTurn2!: (resp: Response) => void;
     const turn2Promise = new Promise<Response>((resolve) => {
@@ -501,7 +501,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Turn 1 slow abort',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     chatManager.abortStream(thread.id);
@@ -510,7 +510,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Turn 2 immediate resend',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     await turn1;
@@ -535,8 +535,8 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
     expect(assistants[1].error).toBeNull();
   });
   it('does not resurrect a deleted thread when its aborted stream persists in finally', async () => {
-    const keep = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Keep me');
-    const doomed = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Delete me');
+    const keep = await chatManager.createNewThread('qwen25-vl-7b', 'Keep me');
+    const doomed = await chatManager.createNewThread('qwen25-vl-7b', 'Delete me');
 
     const fetchMock = vi.fn().mockImplementationOnce(
       (_url: string, init: RequestInit) =>
@@ -552,10 +552,10 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: doomed.id,
       text: 'Streaming when deleted',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
-    await chatManager.deleteThread(doomed.id, 'qwen25-vl-7b-abliterated', 'Untitled');
+    await chatManager.deleteThread(doomed.id, 'qwen25-vl-7b', 'Untitled');
     await pending;
 
     // Persisted store (what list_chats returns on next launch) must not contain the deleted chat.
@@ -566,7 +566,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
   });
 
   it('keeps streamed reasoning when the stream is aborted mid-read', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Abort reasoning');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Abort reasoning');
     const encoder = new TextEncoder();
     let streamCtrl!: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({
@@ -594,7 +594,7 @@ describe('chatManager multi-turn persistence and error/abort handling', () => {
       threadId: thread.id,
       text: 'Think then abort',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
     await vi.waitFor(() => {
       const t = chatManager.getSnapshot().threads.find((x) => x.id === thread.id)!;

@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_PATH="$ROOT_DIR/src-tauri/target/release/colab-dashboard"
 UI_DIST="$ROOT_DIR/ui/dist"
+export COLAB_DASHBOARD_LOCAL_CATALOG="${COLAB_DASHBOARD_LOCAL_CATALOG:-$ROOT_DIR/colab-workers/models_catalog.local.json}"
 FINGERPRINT_FILE="$ROOT_DIR/src-tauri/target/release/.build-fingerprint"
 PROC_ROOT="${COLAB_DASHBOARD_PROC_ROOT:-/proc}"
 

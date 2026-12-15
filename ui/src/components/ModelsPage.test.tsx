@@ -12,6 +12,7 @@ import type {
   ServiceRuntimeState,
 } from '../types/api';
 
+const openUrl = vi.fn();
 const inspectHfModelMock = vi.fn();
 const browseDriveModelsMock = vi.fn();
 const inspectDriveModelMock = vi.fn();
@@ -20,6 +21,7 @@ vi.mock('../api/tauri', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/tauri')>();
   return {
     ...actual,
+    openExternalUrl: (url: string) => openUrl(url),
     inspectHfModel: (...args: unknown[]) => inspectHfModelMock(...args),
     browseDriveModels: (...args: unknown[]) => browseDriveModelsMock(...args),
     inspectDriveModel: (...args: unknown[]) => inspectDriveModelMock(...args),
@@ -122,6 +124,23 @@ const baseCatalog: ModelEntry[] = [
 ];
 
 describe('ModelsPage', () => {
+  it.each(['tr', 'en'] as const)('shows publication terms only for Bilge models (%s)', async language => {
+    const t = translations[language];
+    const catalog = [baseCatalog[0], ...['Bilge-9B-base', 'Bilge-gemma3-27b-translate'].map(name => ({
+      ...baseCatalog[0], id: name, name, hf_repo: 'BILGEM-AI/' + name,
+    }))];
+    render(<ModelsPage config={makeConfig({ language })} catalog={catalog} services={makeServices()}
+      t={t} onAddCustomModel={vi.fn()} onRemoveCustomModel={vi.fn()} onSelectModelForService={vi.fn()}
+      onOpenDriveSettings={vi.fn()} onOpenHfSettings={vi.fn()} />);
+    const [other, base, translate] = catalog.map(entry => within(screen.getByTestId('model-row-' + entry.id)));
+    expect(other.queryByRole('note')).toBeNull();
+    expect(base.getByRole('note')).toHaveTextContent(t.models.bilgeWarning);
+    expect(base.getByRole('note')).not.toHaveTextContent(t.models.bilgeGemma);
+    expect(translate.getByRole('note')).toHaveTextContent(t.models.bilgeGemma);
+    await userEvent.click(base.getByRole('button', { name: t.models.bilgeTerms }));
+    expect(openUrl).toHaveBeenCalledWith('https://bilge.gov.tr/license');
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -267,7 +286,6 @@ describe('ModelsPage', () => {
         return {
           current_subpath: '',
           vm_path: '/content/drive/MyDrive',
-          rclone_installed: true,
           desktop_auth_configured: true,
           exists: true,
           entries: [{ name: 'voices', is_dir: true, size_bytes: null, mod_time: null }],
@@ -276,7 +294,6 @@ describe('ModelsPage', () => {
       return {
         current_subpath: 'voices',
         vm_path: '/content/drive/MyDrive/voices',
-        rclone_installed: true,
         desktop_auth_configured: true,
         exists: true,
         entries: [
@@ -368,7 +385,6 @@ describe('ModelsPage', () => {
     browseDriveModelsMock.mockResolvedValue({
       current_subpath: '',
       vm_path: '/content/drive/MyDrive',
-      rclone_installed: true,
       desktop_auth_configured: false,
       exists: false,
       entries: [],
@@ -468,5 +484,118 @@ describe('ModelsPage', () => {
     // Remove custom model
     await user.click(screen.getByRole('button', { name: translations.en.models.removeAction }));
     expect(onRemove).toHaveBeenCalledWith('custom-qwen-drive');
+  });
+
+  it('surfaces no suitable single GPU warning separately from format compatibility in EN', async () => {
+    const user = userEvent.setup();
+    inspectHfModelMock.mockResolvedValue({
+      source: 'hugging_face',
+      service: 'qwen_vl',
+      valid: true,
+      normalized_ref: 'example/DeepSeek-V4.1-Flash-1017',
+      drive_path: null,
+      detected_format: 'transformers_safetensors',
+      suggested_name: 'DeepSeek-V4.1-Flash-1017',
+      recommended_gpu: null,
+      architecture: 'DeepseekV3ForCausalLM',
+      estimated_vram_gb: 593.7,
+      total_size_bytes: 510_000_000_000,
+      file_count: 104,
+      supports_vision: false,
+      requires_hf_token: false,
+      rejection_code: null,
+      rejection_reason: null,
+      sample_files: ['config.json', 'model-00001-of-00100.safetensors'],
+    } satisfies ModelInspectionResult);
+
+    render(
+      <ModelsPage
+        config={makeConfig({ language: 'en' })}
+        catalog={baseCatalog}
+        services={makeServices()}
+        t={translations.en}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onSelectModelForService={vi.fn()}
+        onOpenDriveSettings={vi.fn()}
+        onOpenHfSettings={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('models-toggle-wizard'));
+    await user.click(screen.getByTestId('wizard-next-btn'));
+    await user.type(
+      screen.getByLabelText(translations.en.models.wizard.hfRepoLabel),
+      'example/DeepSeek-V4.1-Flash-1017'
+    );
+    await user.click(screen.getByTestId('wizard-validate-btn'));
+
+    const formatBox = await screen.findByTestId('wizard-validation-result');
+    expect(formatBox).toHaveTextContent(translations.en.models.wizard.validatedOk);
+    expect(formatBox).toHaveTextContent(translations.en.models.formats.transformers_safetensors);
+    expect(formatBox).not.toHaveTextContent('No suitable single Colab GPU');
+
+    const gpuWarning = screen.getByTestId('wizard-gpu-fit-warning');
+    expect(gpuWarning).toHaveTextContent('No suitable single Colab GPU');
+    expect(gpuWarning).toHaveTextContent('593.7');
+    expect(gpuWarning).toHaveTextContent('G4 96 GB');
+    expect(formatBox).toHaveTextContent('DeepseekV3ForCausalLM');
+    expect(screen.getByTestId('wizard-next-btn')).toBeDisabled();
+  });
+
+  it('surfaces no suitable single GPU warning separately from format compatibility in TR', async () => {
+    const user = userEvent.setup();
+    inspectHfModelMock.mockResolvedValue({
+      source: 'hugging_face',
+      service: 'qwen_vl',
+      valid: true,
+      normalized_ref: 'example/DeepSeek-V4.1-Flash-FP8',
+      drive_path: null,
+      detected_format: 'transformers_safetensors',
+      suggested_name: 'DeepSeek-V4.1-Flash-FP8',
+      recommended_gpu: null,
+      architecture: 'DeepseekV3ForCausalLM',
+      estimated_vram_gb: 593.7,
+      total_size_bytes: 510_000_000_000,
+      file_count: 102,
+      supports_vision: false,
+      requires_hf_token: false,
+      rejection_code: null,
+      rejection_reason: null,
+      sample_files: ['config.json', 'model-00001-of-00100.safetensors'],
+    } satisfies ModelInspectionResult);
+
+    render(
+      <ModelsPage
+        config={makeConfig({ language: 'tr' })}
+        catalog={baseCatalog}
+        services={makeServices()}
+        t={translations.tr}
+        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onSelectModelForService={vi.fn()}
+        onOpenDriveSettings={vi.fn()}
+        onOpenHfSettings={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId('models-toggle-wizard'));
+    await user.click(screen.getByTestId('wizard-next-btn'));
+    await user.type(
+      screen.getByLabelText(translations.tr.models.wizard.hfRepoLabel),
+      'example/DeepSeek-V4.1-Flash-FP8'
+    );
+    await user.click(screen.getByTestId('wizard-validate-btn'));
+
+    const formatBox = await screen.findByTestId('wizard-validation-result');
+    expect(formatBox).toHaveTextContent(translations.tr.models.wizard.validatedOk);
+    expect(formatBox).toHaveTextContent(translations.tr.models.formats.transformers_safetensors);
+    expect(formatBox).not.toHaveTextContent("Uygun tek Colab GPU'su yok");
+
+    const gpuWarning = screen.getByTestId('wizard-gpu-fit-warning');
+    expect(gpuWarning).toHaveTextContent("Uygun tek Colab GPU'su yok");
+    expect(gpuWarning).toHaveTextContent('G4 96 GB');
+    expect(formatBox).toHaveTextContent('DeepseekV3ForCausalLM');
+    expect(screen.getByTestId('wizard-next-btn')).toBeDisabled();
   });
 });

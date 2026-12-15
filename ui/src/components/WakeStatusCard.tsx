@@ -148,6 +148,16 @@ export const WakeStatusCard: React.FC<WakeStatusCardProps> = ({
       {driveState?.drive_status === 'auth_required' && driveState.drive_auth_url && (
         <div className="drive-auth-box" data-testid="wake-drive-auth-box">
           <p className="drive-auth-prompt">{t.drive.authRequiredBody}</p>
+          {driveState.drive_auth_auto_detect === 'checking' && (
+            <p className="drive-inline-hint" data-testid="wake-drive-auth-auto-checking">
+              {t.drive.authAutoChecking}
+            </p>
+          )}
+          {driveState.drive_auth_auto_detect === 'manual_only' && (
+            <p className="drive-inline-hint" data-testid="wake-drive-auth-manual-fallback">
+              {t.drive.authManualFallback}
+            </p>
+          )}
           <a
             href={driveState.drive_auth_url}
             onClick={(e) => {

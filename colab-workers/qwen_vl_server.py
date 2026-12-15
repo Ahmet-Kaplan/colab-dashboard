@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenAI-compatible FastAPI worker for uncensored Multimodal Chat/Vision models on Google Colab.
+"""OpenAI-compatible FastAPI worker for Multimodal Chat/Vision models on Google Colab.
 
 Endpoints:
   - GET  /health
@@ -7,7 +7,7 @@ Endpoints:
   - POST /v1/chat/completions  (supports text, base64/URL images, tools, and SSE streaming)
 
 Environment / CLI configuration:
-  - MODEL_REPO / --model     Hugging Face repo ID (default: huihui-ai/Huihui-Qwen3.8-27B-abliterated)
+  - MODEL_REPO / --model     Hugging Face repo ID (default: Qwen/Qwen3.8-27B)
   - HF_HOME    / --cache-dir Optional Google Drive or local Hugging Face cache directory
   - HF_TOKEN                 Optional Hugging Face access token for gated repos
   - QUANTIZE   / --quantize  auto | 4bit | 8bit | none (default: auto)
@@ -993,6 +993,7 @@ class ModelRuntime:
                     if is_custom_model:
                         if _cs is None:
                             raise RuntimeError("Safe model validator (cache_staging) is required for custom models.")
+                        dl_kwargs["allow_patterns"] = _cs.custom_hf_allow_patterns("qwen_vl")
                         dl_kwargs["ignore_patterns"] = list(_cs.CUSTOM_HF_IGNORE_PATTERNS)
                     tqdm_cls = _make_colab_tqdm(
                         lambda pct, desc: self._set_progress("downloading", pct, desc)
@@ -1182,6 +1183,8 @@ class ModelRuntime:
                         pass
                     dl_kwargs["force_download"] = True
                     local_dir = snapshot_download(**dl_kwargs)
+                    if is_custom_model and _cs is not None:
+                        _cs.validate_safe_model_path(local_dir, "qwen_vl", strict_no_unsafe_weights=False)
                     self._set_progress("downloading", 100.0, self.model_repo)
                     _load_weights_from_dir(local_dir)
 
@@ -2000,7 +2003,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="OpenAI-compatible Multimodal Chat/Vision Colab worker")
     parser.add_argument(
         "--model",
-        default=os.environ.get("MODEL_REPO", "huihui-ai/Huihui-Qwen3.8-27B-abliterated"),
+        default=os.environ.get("MODEL_REPO", "Qwen/Qwen3.8-27B"),
     )
     parser.add_argument("--quantize", default=os.environ.get("QUANTIZE", "auto"))
     parser.add_argument("--cache-dir", default=os.environ.get("HF_HOME", ""))

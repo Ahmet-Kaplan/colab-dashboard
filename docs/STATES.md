@@ -8,18 +8,26 @@ Both tab lists support Left, Right, Home and End. The API key starts masked and 
 
 When the saved configuration changes, the page merges only the fields that changed since the previous snapshot. For example, connecting Drive can update `use_drive_cache` while keeping an unsaved token in the draft.
 
-The live connection is independent of the current step. Connecting can enable caching immediately. Confirming a browser grant resumes the pending mount. The UI displays the status reported by the backend.
+The runtime connection is independent of the current step. Connecting a runtime can enable caching immediately. The settings panel and global banner share the [backend authorization state](API_CONTRACT.md#google-drive). Either automatic detection or manual confirmation resumes the pending mount. Both paths require mount verification.
 
 | Status | Meaning |
 | --- | --- |
 | `disabled` | Drive caching is off. |
 | `configured` | Caching is enabled. A verified mount is still pending. |
 | `mounting` | A mount or verification is in progress. |
-| `auth_required` | The user can open the Google link and confirm access. |
+| `auth_required` | Google approval is pending. The UI shows whether automatic detection is available and keeps manual confirmation available. |
 | `mounted` | The backend verified Drive on the runtime. |
 | `error` | The connection failed. The user can retry. |
 
-A saved permanent login and an active mount are separate facts. See [backend configuration](backend-config.md#permanent-drive-login-on-the-vm-drive_rclone_on_vm) for the mount policy.
+The Google Drive step keeps the inspection result and busy state locally. Desktop Drive can connect or disconnect with caching on or off. During browser authorization the user can cancel the wait and retry. A cancelled or failed attempt preserves any previously saved login. Reading the saved cache folder can update shared storage figures without changing the mount status. See [Drive access](backend-config.md#google-drive-access) for the mount policy.
+
+The top bar can include assignments from other Colab sessions. The settings hint refers to services managed by this dashboard. A VM count alone does not establish whether a Drive mount is available.
+
+## Drive cache page
+
+The page loads an [inventory snapshot](API_CONTRACT.md#drive-cache-inventory-and-removal) on entry and refresh. When desktop authorization is missing, the page links to Google Drive setup. An empty folder is a separate state. Search, filters, sorting and file details operate on the snapshot. A partial repository can reflect an interrupted transfer, so the status gives no live progress estimate.
+
+Confirmation applies to one eligible repository. Cancel leaves the snapshot unchanged. On confirmation, send the selected slug and snapshot scope together, block repeat submissions and refresh after success. If the backend rejects a stale selection, refresh before confirming again.
 
 ## Service startup, Hugging Face preflight, and error recovery
 
@@ -28,14 +36,22 @@ Every service start (Dashboard, existing-machine deploy, API auto-wake, MCP) run
 - Missing or blank `hf_token` on a `requires_hf_token` model fails locally with zero remote calls or CU billing.
 - While the network preflight runs for a non-running service, `status` is `starting` with `progress.stage = checking_access` (indeterminate, no `0/8` step counter); the Stop action remains enabled and cancelling (`stop_service`) or switching the active account aborts preflight immediately without invoking `colab stop` or allocating a VM.
 - Already `running` services keep their state, VM, and tunnel untouched if a preflight check fails; non-running services transition cleanly to `error` with `progress.stage = error` (`stage_index = 0`) and never render stale loading progress.
-- Switching `selected_model_id` or saving a non-empty `hf_token` clears stale recoverable errors back to `sleeping` (`progress.stage = idle`), while always preserving running-VM stop warnings (`VM_STOP_FAILED`, `KILL_ALL_PARTIAL`, `DUPLICATE_STOP_FAILED`).
+- Changing `selected_model_id` clears recoverable errors back to `sleeping` (`progress.stage = idle`). Saving a different, non-blank `hf_token` clears token errors (including `HF_TOKEN_SCOPE_INSUFFICIENT`), `HF_ACCESS_DENIED` and `HF_PREFLIGHT_FAILED`. Both actions preserve running-VM stop warnings (`VM_STOP_FAILED`, `KILL_ALL_PARTIAL`, `DUPLICATE_STOP_FAILED`).
+- If you change permissions on Hugging Face and keep the same token, start the service again to recheck access.
 - Clicking **Open Hugging Face settings** from a service error switches directly to Settings → Model access → **Hugging Face** and focuses the token field.
 
 ## Models page, wizard, and TTS language selection state
 
-- [ModelsPage](../ui/src/components/ModelsPage.tsx) organizes models under service tabs (`Chat`, `Image`, `TTS`) with one flat list per service and source filters (`All`, `Hugging Face`, `Google Drive`). Opening the add wizard preselects the active service tab and active source filter; progression is gated on static safe-format inspection (`inspect_hf_model` or `inspect_drive_model`) matching the current service, source, and location (not live GPU execution).
+- [ModelsPage](../ui/src/components/ModelsPage.tsx) organizes models under service tabs (`Chat`, `Image`, `TTS`) with one flat list per service and source filters (`All`, `Hugging Face`, `Google Drive`). Opening the add wizard preselects the active service tab and active source filter. The inspection must match the current service, source and location. The wizard displays the declared architecture when available. A valid result with `recommended_gpu: null` keeps the user on Location & Validation and blocks Details and Save. See the [inspection contract](API_CONTRACT.md#custom-models-hugging-face--google-drive).
 - Editing an existing custom model opens an wizard at the Details step preserving its `id` so saving replaces it in place, with location re-validation required only if the user chooses to change the repo or Drive path. Custom TTS models (VITS/Piper) may optionally save one target language; when omitted, their language remains `unspecified` and is never guessed as Turkish.
 - Saving a custom model persists via `add_custom_model` and refreshes the shared catalog; if the active-selection checkbox is checked, the service switches to the new model immediately via `update_config`. Failures keep inputs intact for retry. Removing a custom model that is currently selected on a service automatically resets that service to its default catalog model and clears its saved GPU entry.
 - **TTS language & model state**: `config.services.tts_tr.selected_model_id` remains the single source of truth across Dashboard, Models, and TTS Studio. In `Models → TTS`, the language control acts as a filter; selecting a matching TTS model passes that language as a session preference to TTS Studio.
 - In [TtsPlayground](../ui/src/components/TtsPlayground.tsx), changing the Language picker never silently mutates `selected_model_id` and never starts a VM. If the currently selected model supports the chosen language, it stays selected (retaining existing runtime behavior for built-in models); if it does not, the Studio model picker clears to an unselected state and disables synthesis (including Quick Launch auto-synthesis) until the user explicitly selects a compatible model.
 - A shared pure helper in [ttsLanguages](../ui/src/lib/ttsLanguages.ts) classifies TTS models via stable MMS/Piper catalog IDs into single-language + per-language-weight checkpoints above shared-weight multilingual engines, with `unspecified` custom models in a separate group.
+
+## System tray
+
+Both **Stop all VMs** and **Quit** bring the main window forward for confirmation. If the window or listener is unavailable, neither action runs. Cancelling or dismissing the prompt leaves the app, connections and VMs running.
+
+- Confirming **Stop all VMs** starts the [shutdown sequence](../src-tauri/src/colab/tunnel.rs). The dashboard cancels pending Drive authorization and machine requests, stops its services and checks for remaining `colabdash-` sessions.
+- Confirming **Quit** exits the app and closes local tunnels. In-flight requests can fail and remote VMs can keep consuming credits without local monitoring.

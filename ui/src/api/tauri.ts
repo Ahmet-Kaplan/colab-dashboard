@@ -1,10 +1,13 @@
 export {
   buildAuthHeaders,
+  confirmTrayQuit,
   isTauriEnv,
   openExternalUrl,
   openMainDashboard,
   subscribeToBackendEvents,
   type BackendEventHandlers,
+  type TrayConfirmRequest,
+  type TrayDestructiveAction,
 } from './client';
 export { BackendError, errorCodeOf, type BackendErrorCode } from './backendError';
 export {
@@ -24,13 +27,16 @@ export {
   browseDriveModels,
   checkColabSetup,
   clearLogs,
+  cancelDesktopDriveAuth,
   clearPersistentDrive,
   confirmDriveAuth,
   connectDrive,
   getCatalog,
   getConfig,
   getDashboardState,
+  getDriveCacheInventory,
   getLogs,
+  inspectDriveCache,
   inspectDriveModel,
   inspectHfModel,
   killAllVms,
@@ -43,6 +49,7 @@ export {
   startServiceWithOptions,
   stopService,
   stopServices,
+  trashDriveCacheRepo,
   updateConfig,
 } from './services';
 export { diffConfig, type ConfigPatch } from './configPatch';

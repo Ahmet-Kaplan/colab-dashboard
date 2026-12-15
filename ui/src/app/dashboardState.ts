@@ -130,6 +130,10 @@ export function applyDriveState(
       drive.drive_persistent_configured ?? prev.drive_persistent_configured ?? false,
     drive_client_reauth_needed:
       drive.drive_client_reauth_needed ?? prev.drive_client_reauth_needed ?? false,
+    drive_auth_auto_detect:
+      drive.drive_status === 'auth_required'
+        ? (drive.drive_auth_auto_detect ?? prev.drive_auth_auto_detect ?? null)
+        : null,
   };
 }
 
@@ -146,5 +150,7 @@ export function driveConnectionOf(state: DashboardState): DriveConnectionState {
     drive_cache_used_gb: state.drive_cache_used_gb ?? null,
     drive_persistent_configured: state.drive_persistent_configured ?? false,
     drive_client_reauth_needed: state.drive_client_reauth_needed ?? false,
+    drive_auth_auto_detect:
+      state.drive_status === 'auth_required' ? (state.drive_auth_auto_detect ?? null) : null,
   };
 }

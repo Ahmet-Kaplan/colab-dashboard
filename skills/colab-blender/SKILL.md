@@ -2,7 +2,7 @@
 name: colab-blender
 description: Run headless Blender (bpy) on a Colab GPU through the Colab Dashboard CLI. Use when the user wants to model, script, preview, render (Cycles), batch-render to Google Drive, or export 3D scenes (glb, obj, fbx, stl, blend) and a local Blender or GPU is not available. Covers the start/stop lifecycle, the iterative modeling loop, Blender 5.2 and 4.5 safe Python patterns, Drive batch recipes and exit codes.
 metadata:
-  version: "1.0.2"
+  version: "1.0.3"
 ---
 
 # colab-blender
@@ -20,8 +20,8 @@ CLI used below: `{{COLAB_BLENDER_CMD}}`
 - Authentication: the CLI reads `COLAB_BLENDER_API_KEY` first, then a 0600 key file next to the
   app config. This is a dedicated Blender key, not the OpenAI/Anthropic API key. Never put a
   key on the command line, in a script, in a commit or in a log. There is no `--api-key` flag.
-- `exec` runs arbitrary Python as root on the VM, and the VM has the user's whole Google Drive
-  mounted read-write. Treat every script as having full Drive access. Never run code you did
+- `exec` runs arbitrary Python as root on the VM, and can access the user's whole Google Drive
+  read-write when mounted. Treat every script as having full Drive access. Never run code you did
   not write or read, and never paste secrets into scripts.
 - Closing the dashboard app does NOT stop the VM. A running VM keeps spending compute units
   until you run `stop` (or the idle timeout stops it). A later `start` re-attaches to the
@@ -279,17 +279,19 @@ with the same Blender version. To hand a model to other tools prefer `export -o 
 
 ## 4. Google Drive: files and batch rendering
 
-Paths that start with `drive:` map to the VM's mounted Drive (`MyDrive`). Drive is mounted
-only when the app has a saved rclone login for Drive. If it is not mounted, any `drive:` command
-exits 7 with "Google Drive is not mounted"; tell the user to enable Drive in the app instead of
-retrying.
+Paths that start with `drive:` map to the VM's mounted Drive (`MyDrive`). Check
+`drive_mounted` in `status --json`. The runtime uses Colab's native Drive mount.
+Automatic mode requests it when caching is enabled and otherwise reuses a verified
+mount if available. `services.blender.mount_drive` can request a mount even with caching off
+(`true`) or skip mounting (`false`). Desktop Drive authorization stays on the computer. If a `drive:` command
+exits 7 because Drive is absent, check the runtime mount before retrying.
 
 ```bash
 {{COLAB_BLENDER_CMD}} save drive:projects/car/scene.blend
 {{COLAB_BLENDER_CMD}} open drive:projects/car/scene.blend
 {{COLAB_BLENDER_CMD}} ls projects/car --root drive                      # no `drive:` prefix here
 {{COLAB_BLENDER_CMD}} pull projects/car/out/preview.png ./preview.png --root drive
-{{COLAB_BLENDER_CMD}} flush            # force Drive upload and verify it
+{{COLAB_BLENDER_CMD}} flush            # check the Drive sync state
 ```
 
 - Only `save`, `open` and `batch` take `drive:` paths. `ls` and `pull` name a Drive file with
@@ -299,10 +301,9 @@ retrying.
   64 MiB (larger exits 2). To put a local `.blend` on Drive: `push scene.blend`, `open scene.blend`
   (this replaces the current scene), then `save drive:projects/car/scene.blend`. Put big or lasting assets on Drive from the
   user's own machine and open them with a `drive:` path.
-- `save drive:` is not durable until the upload is verified. Run `flush` before you rely on
-  it or stop the VM. `status --json` shows `drive_sync_state`: `synced`, `pending` or
-  `unverified`. With the Drive client used for notebooks, sync is always `unverified`, so the
-  scene stays marked dirty and `stop` takes a rescue copy.
+- After `save drive:`, run `flush` and check `drive_sync_state` in `status --json`.
+  The notebook client cannot confirm remote upload. If sync is `unverified`, the scene
+  stays dirty and `stop` takes a rescue copy.
 - Workspace (`save <name>` without `drive:`) lives on the VM disk and disappears when the VM stops.
 
 ### Batch render to Drive
@@ -345,7 +346,7 @@ active job and exits 130.
 | 4 | Server-side timeout (`timed_out`) | Raise `--timeout SECS` or split the work into smaller jobs. |
 | 5 | Gateway unreachable (app not running) | Ask the user to start Colab Dashboard. |
 | 6 | Service not ready (not running, starting, loading, queue full; retryable), or a refused start (`start failed: ...`, "Blender GPU mismatch"; not retryable as is) | `status --json`; if sleeping run `start`; if starting wait and retry. For a refused start follow the printed lines (section 1). |
-| 7 | Drive missing or Drive I/O error (412, `drive_io_error`, `drive_sync_timeout`) | Report to the user (Drive needs "Connect Drive" in the app's settings, then a restart of the service). Save locally with `export` + `pull` instead. |
+| 7 | Drive missing or Drive I/O error (412, `drive_io_error`, `drive_sync_timeout`) | Check `drive_mounted` and the runtime approval prompt. Save locally with `export` and `pull` if needed. |
 | 8 | VM or job lost (`instance_id` changed, job 404, `lost`) | Run `start` (it re-attaches to a live VM when possible), then `status --json` for `restored_from`, then `scene`. If the scene is empty or wrong, `restore latest`, then re-verify with `preview`. Rerun the lost job. |
 | 75 | Job, `start` or `stop` still running (`--wait` exceeded, stop over 260 s) | `job <id> --wait N` to reconnect, or `status` after a start or stop. Not a failure. |
 | 130 | Cancelled with Ctrl+C | The job was cancelled; decide whether to resume. |
@@ -357,7 +358,7 @@ those, then continue.
 ## 6. Security checklist
 
 - Key only via environment or 0600 file, never argv, never echoed, never committed.
-- `exec` and `batch` run as root on the VM with the full Drive mounted. Only run code you
+- `exec` and `batch` run as root on the VM with full access to any mounted Drive. Only run code you
   wrote. Never copy credential files, tokens or Drive contents out through scripts.
 - Use `--trust-blend-scripts` only for trusted `.blend` files.
 - Do not send the Blender key anywhere except the local Colab Dashboard (`127.0.0.1`).

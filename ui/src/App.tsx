@@ -15,10 +15,12 @@ import { formatUserError } from './i18n/errorMessages';
 import {
   approveFallbackGpu,
   completeTourSection,
+  confirmTrayQuit,
   dismissOnboarding,
   getCachedUpdateStatus,
   isTauriEnv,
   resetTutorials,
+  type TrayConfirmRequest,
 } from './api/tauri';
 import { TopBar } from './components/TopBar';
 import { QuickLaunchBar } from './components/QuickLaunchBar';
@@ -31,6 +33,7 @@ import type { LogFilter } from './components/ConsolePanel';
 import { SnippetsDrawer } from './components/SnippetsDrawer';
 import {
   ChatPlayground,
+  DriveCachePage,
   FluxPlayground,
   MachinesPage,
   ModelsPage,
@@ -149,6 +152,7 @@ export const App: React.FC = () => {
   const [onboardingLocalDismissed, setOnboardingLocalDismissed] = useState(false);
   const [onboardingForcedOpen, setOnboardingForcedOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [pendingTrayConfirm, setPendingTrayConfirm] = useState<TrayConfirmRequest | null>(null);
   const promptedSectionsRef = useRef<Set<TourSectionId>>(new Set());
 
   // Initial load
@@ -178,6 +182,10 @@ export const App: React.FC = () => {
   // Tauri live event subscriptions
   useBackendEvents({
     onNavigateTab: (tab) => {
+      if (tab === 'drive_cache') {
+        navigate('driveCache');
+        return;
+      }
       if (
         tab === 'dashboard' ||
         tab === 'chat' ||
@@ -185,6 +193,7 @@ export const App: React.FC = () => {
         tab === 'tts' ||
         tab === 'machines' ||
         tab === 'models' ||
+        tab === 'driveCache' ||
         tab === 'router' ||
         tab === 'mcp' ||
         tab === 'logs' ||
@@ -233,6 +242,10 @@ export const App: React.FC = () => {
     },
     onUpdateProgress: (progress) => {
       feeds.updateProgress.set(progress);
+    },
+    onTrayConfirmAction: (request) => {
+      if (!request || (request.action !== 'kill_all' && request.action !== 'quit')) return;
+      setPendingTrayConfirm((prev) => prev ?? request);
     },
   });
 
@@ -549,6 +562,16 @@ export const App: React.FC = () => {
           onResetAllTours={handleResetAllTours}
           onSkipAllTips={handleSkipAllTips}
           onOpenOnboarding={handleOpenOnboarding}
+          trayConfirmRequest={pendingTrayConfirm}
+          onClearTrayConfirm={() => setPendingTrayConfirm(null)}
+          onConfirmTrayQuit={async () => {
+            try {
+              await confirmTrayQuit();
+            } catch (e) {
+              showToast(formatUserError(e, t), 'error');
+              throw e;
+            }
+          }}
         />
 
         <DriveAuthBanner
@@ -630,6 +653,7 @@ export const App: React.FC = () => {
                     useDriveCache={state.config.use_drive_cache}
                     driveStatus={driveState.drive_status}
                     driveAuthUrl={driveState.drive_auth_url}
+                    driveAuthAutoDetect={driveState.drive_auth_auto_detect}
                     onConfirmDriveAuth={handleConfirmDriveAuth}
                     onConfigChange={(patch) => handleServiceConfigPatch(sid, patch)}
                     onStart={() => handleStartService(sid)}
@@ -748,6 +772,18 @@ export const App: React.FC = () => {
               />
             )}
 
+            {view === 'driveCache' && (
+              <DriveCachePage
+                key={JSON.stringify([activeAccountId, state.config.drive_cache_path, driveState?.drive_persistent_configured])}
+                config={state.config}
+                driveState={driveState}
+                activeAccountId={activeAccountId}
+                t={t}
+                onOpenDriveSettings={() => openSettings('access')}
+                onToast={showToast}
+              />
+            )}
+
             {view === 'router' && (
               <RouterPage
                 config={state.config}
@@ -798,6 +834,7 @@ export const App: React.FC = () => {
                 onAddCustomModel={handleAddCustomModel}
                 onRemoveCustomModel={handleRemoveCustomModel}
                 onOpenModelsPage={() => navigate('models')}
+                onOpenDriveCachePage={() => navigate('driveCache')}
                 onResetAllTours={handleResetAllTours}
                 onOpenOnboarding={handleOpenOnboarding}
                 onConnectDrive={handleConnectDrive}

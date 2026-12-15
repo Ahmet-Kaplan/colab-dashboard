@@ -39,3 +39,6 @@ accounts.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Development-only catalog and editor backups
+/colab-workers/models_catalog.local.json*

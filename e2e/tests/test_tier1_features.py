@@ -120,7 +120,7 @@ def test_t1_r1_02_qwen_vl_non_streaming_and_sse_streaming(
     assert httpx.get(f"{wp.base_url}/health", timeout=3.0).json()["loaded"] is True
 
     # Non-streaming text + image
-    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b-abliterated")
+    qwen_model = resolve_default_model_id("qwen_vl", "qwen25-vl-7b")
     r_non = httpx.post(
         f"{dash.api_base}/v1/chat/completions",
         json={

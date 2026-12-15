@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenAI-compatible FastAPI worker for uncensored image generation (Krea 2, Qwen-Image 2.1, FLUX, MOSS, Z-Image, Chroma) on Google Colab.
+"""OpenAI-compatible FastAPI worker for image generation (Krea 2, Qwen-Image 2.1, FLUX, MOSS, Z-Image, Chroma) on Google Colab.
 
 Endpoints:
   - GET  /health
@@ -8,7 +8,7 @@ Endpoints:
 
 Environment / CLI configuration:
   - MODEL_REPO / --model     Hugging Face repo ID (default: unsloth/Krea-2-Turbo)
-  - LORA_REPO  / --lora      Optional Hugging Face LoRA repo (defaults to Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora for Krea-2; pass 'none' to disable)
+  - LORA_REPO  / --lora      Optional Hugging Face LoRA repo (disabled by default)
   - HF_HOME    / --cache-dir Optional Google Drive or local Hugging Face cache directory
   - HF_TOKEN                 Required only for gated Hugging Face repos
   - QUANTIZE   / --quantize  auto | 4bit | none (default: auto)
@@ -99,7 +99,6 @@ from PIL import Image
 from pydantic import BaseModel, Field
 from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig, T5EncoderModel
 
-DEFAULT_KREA2_REFUSAL_LORA = "Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"
 QWEN_IMAGE_21_BASE_REPO = "Qwen/Qwen-Image-2.1"
 QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16 = "qwen-image-2.1-step90000-BF16"
 QWEN_IMAGE_21_OMNI_SUBFOLDER_FP8 = "qwen-image-2.1-step90000-FP8-torchao"
@@ -115,7 +114,7 @@ def _is_krea2_repo(model_repo: str) -> bool:
 
 def _is_qwen_image_21_omni_repo(model_repo: str) -> bool:
     lower = (model_repo or "").lower()
-    return "qwen-image-2.1-uncensored-omni" in lower
+    return "qwen-image-2.1" in lower and "omni" in lower
 
 
 def _is_flux_pipeline_dir(target_dir: str) -> bool:
@@ -473,8 +472,6 @@ class FluxRuntime:
             self.default_lora: Optional[str] = None
         elif cleaned_lora:
             self.default_lora = cleaned_lora
-        elif _is_krea2_repo(model_repo):
-            self.default_lora = DEFAULT_KREA2_REFUSAL_LORA
         else:
             self.default_lora = None
         self.cache_dir = (cache_dir or "").strip() or None
@@ -566,8 +563,7 @@ class FluxRuntime:
         return (
             "flux.1" in lower
             or "flux-1" in lower
-            or "flux-uncensored" in lower
-            or "flux_uncensored" in lower
+            or ("flux" in lower and "merged" in lower)
         )
 
     def _is_prequantized(self) -> bool:
@@ -593,9 +589,9 @@ class FluxRuntime:
             return 4, 0.0
         if "qwen-image-2.1" in lower or "qwen_image_2.1" in lower or "qwen-image-21" in lower:
             return 35, 5.0
-        if "flux-uncensored" in lower or "flux_uncensored" in lower:
+        if "flux" in lower and "merged" in lower:
             return 28, 3.5
-        if "moss-image" in lower or "krea-2-raw" in lower or "krea_2_raw" in lower:
+        if "moss-image" in lower or ("krea" in lower and "raw" in lower):
             return 28, 4.5
         if "chroma" in lower or "qwen-image" in lower:
             return 28, 4.0
@@ -746,6 +742,7 @@ class FluxRuntime:
                     if is_custom_model:
                         if _cs is None:
                             raise RuntimeError("Safe model validator is required for custom models.")
+                        dl_kwargs["allow_patterns"] = _cs.custom_hf_allow_patterns("flux")
                         dl_kwargs["ignore_patterns"] = list(dl_kwargs.get("ignore_patterns", [])) + list(_cs.CUSTOM_HF_IGNORE_PATTERNS)
                     tqdm_cls = _make_colab_tqdm(
                         lambda pct, desc: self._set_progress("downloading", pct, desc)
@@ -832,7 +829,7 @@ class FluxRuntime:
                                 "QwenImage21Pipeline requires diffusers>=0.43.0"
                             )
                         logger.info(
-                            "Loading Qwen-Image 2.1 Uncensored Omni transformer (%s) with base %s",
+                            "Loading Qwen-Image 2.1 Omni transformer (%s) with base %s",
                             omni_subfolder,
                             QWEN_IMAGE_21_BASE_REPO,
                         )
@@ -971,6 +968,8 @@ class FluxRuntime:
                         pass
                     dl_kwargs["force_download"] = True
                     local_dir = snapshot_download(**dl_kwargs)
+                    if is_custom_model and _cs is not None:
+                        _cs.validate_safe_model_path(local_dir, "flux", strict_no_unsafe_weights=False)
                     if base_dl_kwargs is not None:
                         if base_local_dir:
                             try:

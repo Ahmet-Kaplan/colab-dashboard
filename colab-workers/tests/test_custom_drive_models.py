@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import sys
@@ -235,8 +236,16 @@ def test_qwen_worker_custom_hf_enforces_safetensors_and_no_remote_code(
         rt.load()
 
     assert rt.loaded is True
+    allow = snap_mock.call_args.kwargs.get("allow_patterns") or []
     ignore = snap_mock.call_args.kwargs.get("ignore_patterns") or []
+    assert "*.safetensors" in allow
+    assert "*.json" in allow
+    assert "*.jinja" in allow
+    assert not any(fnmatch.fnmatch("encoding/encoding.py", p) for p in allow)
+    assert not any(fnmatch.fnmatch("inference/run.sh", p) for p in allow)
+    assert not any(fnmatch.fnmatch("pytorch_model.bin", p) for p in allow)
     assert "*.py" in ignore
+    assert "*.sh" in ignore
     assert "*.bin" in ignore
     assert "*.pkl" in ignore
     assert auto_cfg_mock.call_args.kwargs["trust_remote_code"] is False
@@ -393,3 +402,111 @@ def test_tts_worker_loads_drive_piper_onnx_and_vits_safetensors(
         )
         assert ct2 == "audio/wav"
         assert wav2[:4] == b"RIFF"
+
+
+def test_custom_hf_positive_allowlists_exclude_helper_scripts_and_unsafe_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import flux_server
+    import tts_turkish_server
+
+    qwen_allow = cache_staging.custom_hf_allow_patterns("qwen_vl")
+    for safe_path in (
+        "config.json",
+        "model-00001-of-00100.safetensors",
+        "model.safetensors.index.json",
+        "tokenizer.json",
+        "chat_template.jinja",
+        "merges.txt",
+        "tokenizer.model",
+    ):
+        assert any(fnmatch.fnmatch(safe_path, pat) for pat in qwen_allow), f"expected safe {safe_path}"
+
+    for blocked_path in (
+        "encoding/encoding.py",
+        "inference/run.sh",
+        "modeling_custom.py",
+        "pytorch_model.bin",
+        "weights.pt",
+        "checkpoint.ckpt",
+        "data.pkl",
+        "native.so",
+        "model.gguf",
+    ):
+        assert not any(fnmatch.fnmatch(blocked_path, pat) for pat in qwen_allow), (
+            f"must not allow {blocked_path}"
+        )
+
+    tts_allow = cache_staging.custom_hf_allow_patterns("tts_tr")
+    assert any(fnmatch.fnmatch("voices/tr_TR-custom.onnx", pat) for pat in tts_allow)
+    assert any(fnmatch.fnmatch("voices/tr_TR-custom.onnx.json", pat) for pat in tts_allow)
+    assert not any(fnmatch.fnmatch("encoding/encoding.py", pat) for pat in tts_allow)
+    assert not any(fnmatch.fnmatch("inference/run.sh", pat) for pat in tts_allow)
+
+    with pytest.raises(ValueError, match="not supported"):
+        cache_staging.custom_hf_allow_patterns("blender")
+
+    # Drive directory with accompanying encoding/encoding.py or inference/run.sh is STILL blocked.
+    drive_dir = tmp_path / "drive_with_scripts"
+    (drive_dir / "encoding").mkdir(parents=True)
+    (drive_dir / "config.json").write_text(json.dumps({"model_type": "deepseek_v3"}), encoding="utf-8")
+    (drive_dir / "model.safetensors").write_bytes(b"safe")
+    (drive_dir / "encoding" / "encoding.py").write_text("print('hi')\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Arbitrary code file"):
+        cache_staging.validate_safe_model_path(str(drive_dir), "qwen_vl", strict_no_unsafe_weights=True)
+
+    # Flux custom HF passes positive allow_patterns and enforces use_safetensors + trust_remote_code=False.
+    flux_hf_dir = tmp_path / "flux_hf"
+    (flux_hf_dir / "transformer").mkdir(parents=True)
+    (flux_hf_dir / "model_index.json").write_text(
+        json.dumps({"_class_name": "FluxPipeline"}), encoding="utf-8"
+    )
+    (flux_hf_dir / "transformer" / "diffusion_pytorch_model.safetensors").write_bytes(b"safe")
+
+    monkeypatch.setenv("MODEL_SOURCE", "hugging_face")
+    monkeypatch.delenv("MODEL_DRIVE_PATH", raising=False)
+    monkeypatch.setenv("MODEL_IS_CUSTOM", "1")
+
+    flux_snap = MagicMock(return_value=str(flux_hf_dir))
+    fake_cls = MagicMock()
+    fake_cls.from_pretrained.return_value = MagicMock()
+    with (
+        patch.object(flux_server, "snapshot_download", flux_snap),
+        patch.object(flux_server, "DiffusionPipeline", fake_cls),
+        patch.object(flux_server, "FluxPipeline", fake_cls),
+        patch.object(flux_server.FluxRuntime, "_select_offload_strategy", return_value="cpu"),
+    ):
+        rt = flux_server.FluxRuntime(model_repo="org/custom-flux", quantize="none")
+        rt.load()
+
+    flux_allow = flux_snap.call_args.kwargs.get("allow_patterns") or []
+    assert "*.safetensors" in flux_allow
+    assert "*.json" in flux_allow
+    assert not any(fnmatch.fnmatch("inference/run.sh", p) for p in flux_allow)
+    assert fake_cls.from_pretrained.call_args.kwargs["use_safetensors"] is True
+    assert fake_cls.from_pretrained.call_args.kwargs["trust_remote_code"] is False
+
+    # TTS custom HF passes positive allow_patterns (including *.onnx) and never downloads .py/.sh.
+    tts_hf_dir = tmp_path / "tts_hf"
+    tts_hf_dir.mkdir()
+    (tts_hf_dir / "tr_TR-voice.onnx").write_bytes(b"onnx")
+    (tts_hf_dir / "tr_TR-voice.onnx.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setenv("MODEL_ID", "custom-tts-hf")
+    tts_snap = MagicMock(return_value=str(tts_hf_dir))
+    fake_hf_hub = types.ModuleType("huggingface_hub")
+    fake_hf_hub.snapshot_download = tts_snap  # type: ignore[attr-defined]
+    fake_piper_mod = types.ModuleType("piper")
+    fake_piper_mod.PiperVoice = types.SimpleNamespace(load=MagicMock(return_value=MagicMock()))  # type: ignore[attr-defined]
+
+    with (
+        patch.dict(sys.modules, {"huggingface_hub": fake_hf_hub, "piper": fake_piper_mod}),
+        patch.object(tts_turkish_server, "_ensure_engine_package", lambda _eng: None),
+    ):
+        mgr = tts_turkish_server.TurkishTTSManager(default_model="org/custom-tts")
+        mgr.preload_default()
+
+    tts_dl_allow = tts_snap.call_args.kwargs.get("allow_patterns") or []
+    assert "*.onnx" in tts_dl_allow
+    assert "*.safetensors" in tts_dl_allow
+    assert not any(fnmatch.fnmatch("encoding/encoding.py", p) for p in tts_dl_allow)

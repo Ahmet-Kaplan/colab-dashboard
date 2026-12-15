@@ -57,7 +57,7 @@ function makeRuntime(): ServiceRuntimeState {
     service: 'qwen_vl',
     status: 'running',
     session_name: 'colabdash-qwen_vl',
-    active_model_id: 'qwen25-vl-7b-abliterated',
+    active_model_id: 'qwen25-vl-7b',
     local_port: 18001,
     started_at: '2026-11-29T09:00:00Z',
     last_activity_at: '2026-11-29T09:00:00Z',
@@ -69,10 +69,10 @@ function makeRuntime(): ServiceRuntimeState {
 function makeModels(): ModelEntry[] {
   return [
     {
-      id: 'qwen25-vl-7b-abliterated',
+      id: 'qwen25-vl-7b',
       service: 'qwen_vl',
-      name: 'Qwen 2.5 VL 7B Abliterated',
-      hf_repo: 'huihui-ai/Qwen2.5-VL-7B-Instruct-abliterated',
+      name: 'Qwen 2.5 VL 7B',
+      hf_repo: 'Qwen/Qwen2.5-VL-7B-Instruct',
       recommended_gpu: 'T4',
       vram_gb: 8,
       description_en: 'Vision model',
@@ -88,7 +88,7 @@ function makeModels(): ModelEntry[] {
       id: 'qwen25-7b-text',
       service: 'qwen_vl',
       name: 'Qwen 2.5 7B Text Only',
-      hf_repo: 'huihui-ai/Qwen2.5-7B-Instruct-abliterated',
+      hf_repo: 'Qwen/Qwen2.5-7B-Instruct',
       recommended_gpu: 'T4',
       vram_gb: 6,
       description_en: 'Text model',
@@ -211,7 +211,7 @@ describe('ChatPlayground', () => {
   });
 
   it('adds error class to errored assistant bubbles while preserving div.chat-bubble.assistant', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Error Bubble');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Error Bubble');
     const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response('upstream failed', { status: 502 })
     );
@@ -221,7 +221,7 @@ describe('ChatPlayground', () => {
       threadId: thread.id,
       text: 'Trigger error',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     const { container } = render(
@@ -230,7 +230,7 @@ describe('ChatPlayground', () => {
         autoWake={true}
         runtime={makeRuntime()}
         models={makeModels()}
-        selectedModelId="qwen25-vl-7b-abliterated"
+        selectedModelId="qwen25-vl-7b"
         t={t}
         onStartService={vi.fn()}
       />
@@ -243,7 +243,7 @@ describe('ChatPlayground', () => {
   });
 
   it('shows m.error fallback on aborted empty bubbles and does not render streaming text on them during later turns', async () => {
-    const thread = await chatManager.createNewThread('qwen25-vl-7b-abliterated', 'Aborted Empty Bubble');
+    const thread = await chatManager.createNewThread('qwen25-vl-7b', 'Aborted Empty Bubble');
     let resolveTurn2!: (resp: Response) => void;
     const turn2Promise = new Promise<Response>((resolve) => {
       resolveTurn2 = resolve;
@@ -266,7 +266,7 @@ describe('ChatPlayground', () => {
       threadId: thread.id,
       text: 'First prompt',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
     chatManager.abortStream(thread.id);
     await turn1;
@@ -277,7 +277,7 @@ describe('ChatPlayground', () => {
         autoWake={true}
         runtime={makeRuntime()}
         models={makeModels()}
-        selectedModelId="qwen25-vl-7b-abliterated"
+        selectedModelId="qwen25-vl-7b"
         t={t}
         onStartService={vi.fn()}
       />
@@ -292,7 +292,7 @@ describe('ChatPlayground', () => {
       threadId: thread.id,
       text: 'Second prompt',
       apiBaseUrl: 'http://127.0.0.1:8765/v1',
-      fallbackModelId: 'qwen25-vl-7b-abliterated',
+      fallbackModelId: 'qwen25-vl-7b',
     });
 
     await waitFor(() => {
