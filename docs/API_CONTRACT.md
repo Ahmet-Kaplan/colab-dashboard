@@ -82,3 +82,17 @@ Tauri commands for the dedicated Models page:
 - `browse_drive_models({ subpath? }) -> DriveBrowseResult`: Lists user folders and files under `MyDrive` using the existing local desktop rclone login (`current_subpath`, `vm_path`, `rclone_installed`, `desktop_auth_configured`, `exists`, `entries`).
 - `inspect_drive_model({ service, path }) -> ModelInspectionResult`: Inspects a Drive folder or Piper `.onnx` file via local rclone (`--recursive --max-depth 3`, plus sibling `.onnx.json` check for single `.onnx` files), enforcing the same safe-format and no-code/no-pickle validation.
 - `add_custom_model({ model }) -> ModelEntry[]` & `remove_custom_model({ modelId }) -> ModelEntry[]`: Validate, normalize, and persist custom models (`upsert` by `id`); removing an active custom model resets the affected service back to its default catalog model.
+
+## Image Generation (`POST /v1/images/generations` & MCP `colab_generate_image`)
+
+Both `POST /v1/images/generations` (worker `colab-workers/flux_server.py`) and MCP `colab_generate_image` accept optional conditioning fields alongside `prompt`, `model_id`, `gpu`, `size`, `steps`, `guidance_scale`, `seed`, `lora_repo`, `lora_scale`, and `output_path`:
+
+| Field | Type and meaning |
+| --- | --- |
+| `negative_prompt` | Optional string (trimmed; blank omitted). Forwarded when supported by the loaded pipeline. |
+| `reference_images` | Optional array of up to `4` base64-encoded or `data:<mime>;base64,...` image strings (max `10 MiB` decoded each) for image-to-image / editing pipelines. |
+| `reference_image_paths` | MCP-only optional array of local file paths (read and base64-encoded automatically; combined limit with `reference_images` is `4` images, `10 MiB` each). |
+
+- MCP `colab_generate_image` validates `negative_prompt`, `reference_images`, and `reference_image_paths` **before** waking a Colab GPU VM; invalid or oversized inputs fail immediately without billing CU.
+- `replay_recipe` records `negative_prompt` and `reference_image_count` (never raw base64 payloads).
+- Both the main API router (`build_api_router_on`) and the dedicated MCP router (`build_mcp_router`) enforce a `64 MiB` `DefaultBodyLimit` so multi-image MCP calls do not hit Axum's default `2 MiB` limit.
