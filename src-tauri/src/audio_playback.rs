@@ -527,9 +527,15 @@ mod tests {
         let dirs = collect_gst_plugin_dirs(|k| env_map.get(k).cloned(), None);
         assert_eq!(dirs.first(), Some(&tmp));
 
-        assert!(!has_gst_plugin_so_in_dirs("libgstautodetect.so", &dirs));
-        std::fs::write(tmp.join("libgstautodetect.so"), b"stub").unwrap();
-        assert!(has_gst_plugin_so_in_dirs("libgstautodetect.so", &dirs));
+        // System plugin directories follow the configured directory. The host may
+        // already have gst-plugins-good installed, so test absence only in our fixture.
+        let fixture = std::slice::from_ref(&tmp);
+        for &(_, filename) in REQUIRED_GSTREAMER_ELEMENTS {
+            assert!(!has_gst_plugin_so_in_dirs(filename, fixture));
+            std::fs::write(tmp.join(filename), b"stub").unwrap();
+            assert!(has_gst_plugin_so_in_dirs(filename, fixture));
+            assert!(has_gst_plugin_so_in_dirs(filename, &dirs));
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

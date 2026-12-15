@@ -4,7 +4,7 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
-## v0.5.0 (2026-12-15)
+## v0.5.1 (2026-12-15)
 
 ### English
 
