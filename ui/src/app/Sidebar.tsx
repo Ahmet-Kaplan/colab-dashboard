@@ -25,7 +25,6 @@ interface SidebarProps {
   view: ViewId;
   services: DashboardState['services'];
   activeAssignments: number;
-  customModelsCount?: number;
   mcpRecords: ValueStore<McpCallRecord[]>;
   t: Translations;
   onNavigate: (view: ViewId) => void;
@@ -37,7 +36,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   view,
   services,
   activeAssignments,
-  customModelsCount = 0,
   mcpRecords,
   t,
   onNavigate,
@@ -123,9 +121,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <Boxes size={16} />
         <span>{t.nav.models}</span>
-        {customModelsCount > 0 && (
-          <span className="nav-count">{customModelsCount}</span>
-        )}
       </button>
 
       <button

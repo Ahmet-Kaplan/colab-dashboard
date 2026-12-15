@@ -74,7 +74,7 @@ The app manages four independent Colab GPU workers over SSH tunnels:
 
 1. **Uncensored Multimodal Chat & Vision (`qwen_vl`)** — `/openai/v1/chat/completions`, `/v1/chat/completions`, and `/anthropic/v1/messages` with SSE streaming, tool calling, and base64/URL image inputs. Defaults to the official `Qwen/Qwen3.8-27B` on A100 (uncensored fine-tunes such as `huihui-ai/Huihui-Qwen3.8-27B-abliterated` are opt-in), with Gemma-4 and Qwen3-VL options for L4/T4.
 2. **Uncensored Image Generation (`flux`)** — `/openai/v1/images/generations` and `/v1/images/generations` with safety checker disabled, 4-bit NF4 support, automatic default LoRA, and per-request Hugging Face LoRA loading. Defaults to `unsloth/Krea-2-Turbo` as released on A100 (the `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` variant is opt-in), alongside `chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized`, `shauray/FLUX-UNCENSORED-merged`, `unsloth/Krea-2-Raw`, `OzzyGT/Krea_2_Turbo_bnb_nf4`, `MOSS-Image-SFT`, `Z-Image-Turbo`, `FLUX.2-dev-bnb-4bit`, `Chroma1-HD`, `FLUX.2-klein-4B`, and `FLUX.1-dev-bnb-4bit`.
-3. **Multi-Model Turkish TTS (`tts_tr`)** — `/openai/v1/audio/speech` and `/v1/audio/speech` with WAV/MP3 output and zero-shot voice cloning on Chatterbox Multilingual, Coqui XTTS-v2, and F5-TTS Turkish, plus Meta MMS-TTS and Piper ONNX.
+3. **Text to Speech (`tts_tr`)** — `/openai/v1/audio/speech` and `/v1/audio/speech` with WAV/MP3 output and zero-shot voice cloning on Chatterbox Multilingual, Coqui XTTS-v2, and F5-TTS Turkish, plus Meta MMS-TTS and Piper ONNX.
 4. **Headless Blender GPU Pipeline (`blender`)** — a persistent `bpy` session on a Colab GPU, driven by the `colab-dashboard blender` / `colab-blender` CLI and an installable agent skill (Claude Code, Codex, Antigravity). Run Python, preview, render with Cycles (OPTIX/CUDA), export `glb`/`obj`/`fbx`/`stl`/`blend`, and batch-render frames to Google Drive. Defaults to Blender 5.2 LTS on L4 (T4 fallback), with 4.5 LTS as backup. It has its own API key and is not exposed through the OpenAI/Anthropic routes. See [docs/blender.md](docs/blender.md).
 
 Worker Python dependencies are installed on the Colab VM from the per-service files in `colab-workers/requirements/` (exact `==` pins for packages Colab does not ship, version ranges for the preinstalled torch stack, which is never reinstalled).
@@ -172,6 +172,19 @@ flowchart LR
 ---
 
 ## Verified Model Catalog (`colab-workers/models_catalog.json`)
+
+In **Models**, choose a service, then filter by source or search by name or path.
+**Add Model** starts with that service and source. Hugging Face accepts a repository
+ID. Google Drive lets you browse My Drive with the configured local rclone account.
+Editing a saved model opens its details. Changing the location requires a new file check.
+
+For **Text to Speech**, filter by language to see dedicated voices first. MMS and Piper
+load different weights per language. For example, selecting German resolves MMS to
+`facebook/mms-tts-deu`. A multilingual engine such as XTTS uses the same weights across
+languages. Set the language of an added VITS or Piper checkpoint in Details, or leave
+it unspecified. Selecting a model from a filtered list carries its language into the
+studio for this session.
+
 
 | Service | Model ID | Hugging Face repo | Rec. GPU | VRAM | Notes |
 | --- | --- | --- | --- | --- | --- |

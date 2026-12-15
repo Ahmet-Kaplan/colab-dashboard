@@ -75,6 +75,7 @@ export { TOAST_DURATION_MS } from './app/useToast';
 
 export const App: React.FC = () => {
   const [view, setView] = useState<ViewId>('dashboard');
+  const [speechLanguage, setSpeechLanguage] = useState<string>();
   const viewRef = useRef<ViewId>(view);
   viewRef.current = view;
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest | null>(null);
@@ -516,7 +517,6 @@ export const App: React.FC = () => {
         services={state.services}
         activeAssignments={state.usage.active_assignments}
         mcpRecords={feeds.mcpRecords}
-        customModelsCount={state.config.custom_models.length}
         t={t}
         onNavigate={navigate}
         onOpenSnippets={() => setSnippetsOpen(true)}
@@ -703,6 +703,8 @@ export const App: React.FC = () => {
 
             {view === 'tts' && (
               <TtsPlayground
+                speechLanguage={speechLanguage}
+                onSpeechLanguageChange={setSpeechLanguage}
                 apiBaseUrl={state.openai_base_url ?? state.api_base_url}
                 apiKey={state.config.api_key}
                 autoWake={state.config.auto_wake}
@@ -727,6 +729,8 @@ export const App: React.FC = () => {
 
             {view === 'models' && (
               <ModelsPage
+                speechLanguage={speechLanguage}
+                onSpeechLanguageChange={setSpeechLanguage}
                 config={state.config}
                 catalog={state.catalog}
                 services={{

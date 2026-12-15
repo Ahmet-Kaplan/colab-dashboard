@@ -137,12 +137,12 @@ export const TOUR_STEPS: Record<TourSectionId, TourStep[]> = {
       id: 'tts-model',
       target: 'tts-model-select',
       title: {
-        tr: 'Çoklu Türkçe TTS modeli',
-        en: 'Multi-model Turkish TTS',
+        tr: 'Dil ve ses modeli',
+        en: 'Language and speech model',
       },
       body: {
-        tr: 'Chatterbox, XTTS-v2, F5-TTS, MMS-TTS veya Piper modelleri arasında geçiş yapabilirsiniz.',
-        en: 'Switch between Chatterbox, XTTS-v2, F5-TTS, MMS-TTS, and Piper models from this list.',
+        tr: 'Önce dili seçin. Listede o dile özgü modelleri ve dili destekleyen çok dilli modelleri görebilirsiniz.',
+        en: 'Choose a language first. The list shows language-specific models followed by multilingual models that support it.',
       },
     },
     {
@@ -239,12 +239,12 @@ export const TOUR_STEPS: Record<TourSectionId, TourStep[]> = {
       id: 'settings-custom-models',
       target: 'settings-custom-models',
       title: {
-        tr: 'Özel Hugging Face modelleri',
-        en: 'Custom Hugging Face models',
+        tr: 'Modeller',
+        en: 'Models',
       },
       body: {
-        tr: 'Katalog dışındaki herhangi bir Hugging Face repo ID\'sini ekleyip servis kartlarında seçebilirsiniz.',
-        en: 'Add any Hugging Face repo ID outside the default catalog to use it in service cards.',
+        tr: 'Her servis için bir model seçin veya Hugging Face ve Google Drive üzerinden model ekleyin.',
+        en: 'Choose a model for each service or add one from Hugging Face or Google Drive.',
       },
     },
   ],

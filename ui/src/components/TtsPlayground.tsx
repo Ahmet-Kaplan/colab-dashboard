@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Loader2, Mic, Play, Square, Upload, Volume2, X } from 'lucide-react';
 import type {
   AudioPlaybackCapabilities,
@@ -20,7 +20,10 @@ import { WakeStatusCard } from './WakeStatusCard';
 import { formatClockTime } from '../lib/datetime';
 import { formatUserError } from '../i18n/errorMessages';
 import {
-  formatTtsLanguageLabel,
+  groupTtsModels,
+  ttsModelName,
+  ttsLanguageOptions,
+  ttsVariant,
   getDefaultLanguageForModel,
   getDefaultVoiceForModelLanguage,
   getEngineVoicesForLanguage,
@@ -88,6 +91,8 @@ interface TtsPlaygroundProps {
   t: Translations;
   onStartService: () => void;
   /** Remembers the picked model as the service's selected model (saved in the app config). */
+  speechLanguage?: string;
+  onSpeechLanguageChange?: (code: string) => void;
   onSelectModel?: (modelId: string) => void;
 }
 
@@ -138,9 +143,13 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
   t,
   onStartService,
   onSelectModel,
+  speechLanguage,
+  onSpeechLanguageChange,
 }) => {
   const initialModel = models.find((m) => m.id === selectedModelId) ?? models[0];
-  const initialLanguage = getDefaultLanguageForModel(initialModel);
+  const initialLanguage = speechLanguage !== undefined &&
+    getSupportedLanguagesForModel(initialModel).includes(speechLanguage)
+      ? speechLanguage : getDefaultLanguageForModel(initialModel);
   const initialVoice = getDefaultVoiceForModelLanguage(initialModel, initialLanguage);
 
   const [modelId, setModelId] = useState(selectedModelId);
@@ -148,7 +157,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
   const [voice, setVoice] = useState(initialVoice);
   const [format, setFormat] = useState<'wav' | 'mp3'>('wav');
   const [text, setText] = useState(
-    () => getPresetsForLanguage(initialLanguage, t.tts.presets)[0] ?? t.tts.presets[0] ?? ''
+    () => initialLanguage ? getPresetsForLanguage(initialLanguage, [])[0] ?? '' : ''
   );
   const [refAudioName, setRefAudioName] = useState<string | null>(null);
   const [refAudioB64, setRefAudioB64] = useState<string | null>(null);
@@ -192,78 +201,53 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
   }, []);
 
   const uiLang: LanguageCode = t.locale.toLowerCase().startsWith('tr') ? 'tr' : 'en';
-  const activeModel = models.find((m) => m.id === modelId);
-  const fixedLanguage = activeModel?.is_custom && !activeModel.supported_languages?.length;
-  const supportedLanguages = useMemo(
-    () => getSupportedLanguagesForModel(activeModel),
-    [activeModel]
-  );
-  const engineVoices = useMemo(
-    () => getEngineVoicesForLanguage(activeModel, language),
-    [activeModel, language]
-  );
-  const activePresets = useMemo(
-    () => getPresetsForLanguage(language, t.tts.presets),
-    [language, t.tts.presets]
-  );
+  const selected = models.find(m => m.id === modelId);
+  const activeModel = selected && getSupportedLanguagesForModel(selected).includes(language)
+    ? selected : undefined;
+  const fixedLanguage = !language;
+  const engineVoices = getEngineVoicesForLanguage(activeModel, language);
+  const activePresets = language ? getPresetsForLanguage(language, []) : [];
+  const languageOptions = ttsLanguageOptions(models, uiLang, t.models.unknownLanguage)
+    .map(option => ({ ...option, badge: option.value.toUpperCase() }));
+  const modelOptions = groupTtsModels(models, language).map(({model, group}) => ({
+    value: model.id,
+    label: ttsModelName(model, language),
+    group: t.models[group],
+    badge: model.supports_voice_clone ? t.tts.cloneSupported : model.recommended_gpu,
+  }));
 
+  // Catalog polling must not reset a pending language choice or a typed voice.
+  const lastSelectedId = useRef(selectedModelId);
   useEffect(() => {
+    if (lastSelectedId.current === selectedModelId) return;
+    lastSelectedId.current = selectedModelId;
+    if (selectedModelId === modelId) return;
+    const next = models.find(m => m.id === selectedModelId);
+    const lang = getSupportedLanguagesForModel(next).includes(language)
+      ? language : getDefaultLanguageForModel(next);
     setModelId(selectedModelId);
-    const nextModel = models.find((x) => x.id === selectedModelId);
-    const nextSupported = getSupportedLanguagesForModel(nextModel);
-    setLanguage((prevLang) => {
-      const resolvedLang = nextSupported.includes(prevLang)
-        ? prevLang
-        : getDefaultLanguageForModel(nextModel);
-      const nextVoices = getEngineVoicesForLanguage(nextModel, resolvedLang);
-      setVoice((prevVoice) =>
-        nextVoices.includes(prevVoice)
-          ? prevVoice
-          : getDefaultVoiceForModelLanguage(nextModel, resolvedLang)
-      );
-      return resolvedLang;
-    });
-  }, [selectedModelId, models]);
-
-  const modelOptions: DarkSelectOption[] = models.map((m) => ({
-    value: m.id,
-    label: m.name,
-    badge: m.supports_voice_clone ? 'Clone' : m.recommended_gpu,
-  }));
-
-  const languageOptions: DarkSelectOption[] = supportedLanguages.map((code) => ({
-    value: code,
-    label: formatTtsLanguageLabel(code, uiLang),
-    badge: code.toUpperCase(),
-  }));
+    setLanguage(lang);
+    setVoice(getDefaultVoiceForModelLanguage(next, lang));
+  }, [selectedModelId, models, modelId, language]);
 
   const handleModelSelect = (nextId: string) => {
+    const next = models.find(m => m.id === nextId);
+    if (!next || !getSupportedLanguagesForModel(next).includes(language)) return;
     setModelId(nextId);
+    setVoice(getDefaultVoiceForModelLanguage(next, language));
     setError(null);
+    onSpeechLanguageChange?.(language);
     onSelectModel?.(nextId);
-    const nextModel = models.find((x) => x.id === nextId);
-    const nextSupported = getSupportedLanguagesForModel(nextModel);
-    const resolvedLang = nextSupported.includes(language)
-      ? language
-      : getDefaultLanguageForModel(nextModel);
-    setLanguage(resolvedLang);
-    setVoice(getDefaultVoiceForModelLanguage(nextModel, resolvedLang));
-    if (resolvedLang !== language && isBuiltInPresetText(text, t.tts.presets)) {
-      const nextPresets = getPresetsForLanguage(resolvedLang, t.tts.presets);
-      if (nextPresets[0]) setText(nextPresets[0]);
-    }
   };
 
   const handleLanguageSelect = (nextLang: string) => {
     setLanguage(nextLang);
     setError(null);
-    const nextVoices = getEngineVoicesForLanguage(activeModel, nextLang);
-    if (!nextVoices.includes(voice)) {
-      setVoice(nextVoices[0] ?? getDefaultVoiceForModelLanguage(activeModel, nextLang));
-    }
+    const compatible = selected && getSupportedLanguagesForModel(selected).includes(nextLang);
+    setVoice(compatible ? getDefaultVoiceForModelLanguage(selected, nextLang) : '');
+    if (compatible) onSpeechLanguageChange?.(nextLang);
     if (isBuiltInPresetText(text, t.tts.presets)) {
-      const nextPresets = getPresetsForLanguage(nextLang, t.tts.presets);
-      if (nextPresets[0]) setText(nextPresets[0]);
+      setText(nextLang ? getPresetsForLanguage(nextLang, [])[0] ?? '' : '');
     }
   };
 
@@ -288,7 +272,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
       setText(overrideText);
     }
 
-    if (!supportedLanguages.includes(language)) {
+    if (!activeModel) {
       setError(t.tts.unsupportedLanguage);
       return;
     }
@@ -315,7 +299,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
           input: activeText,
           response_format: format,
         };
-        if (refAudioB64) {
+        if (refAudioB64 && activeModel.supports_voice_clone) {
           body.reference_audio_b64 = refAudioB64;
           if (refText.trim()) {
             body.reference_text = refText.trim();
@@ -414,33 +398,34 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
 
       <div className="playground-layout">
         <div className="card" style={{ height: 'fit-content' }}>
-          <div className="field" data-tour="tts-model-select">
-            <label>{t.tts.modelLabel}</label>
+          <div className="field" data-testid="tts-language-select">
+            <label>{t.tts.languageLabel}</label>
             <DarkSelect
-              value={modelId}
-              options={modelOptions}
-              onChange={handleModelSelect}
-              ariaLabel={t.tts.modelLabel}
+              value={language}
+              options={languageOptions}
+              onChange={handleLanguageSelect}
+              ariaLabel={t.tts.languageLabel}
             />
           </div>
 
-          {!fixedLanguage && (
-            <div className="field" data-testid="tts-language-select">
-              <label>{t.tts.languageLabel}</label>
-              <DarkSelect
-                value={language}
-                options={languageOptions}
-                onChange={handleLanguageSelect}
-                ariaLabel={t.tts.languageLabel}
-              />
-            </div>
-          )}
+          <div className="field" data-tour="tts-model-select">
+            <label>{t.tts.modelLabel}</label>
+            <DarkSelect
+              value={activeModel?.id ?? ''}
+              options={modelOptions}
+              onChange={handleModelSelect}
+              placeholder={t.models.pickModel}
+              ariaLabel={t.tts.modelLabel}
+            />
+          </div>
 
           <div className="row-2">
             <div className="field">
               <label>{t.tts.voiceLabel}</label>
               <input
                 aria-label={t.tts.voiceLabel}
+                disabled={!activeModel}
+                readOnly={!!activeModel && !!ttsVariant(activeModel, language)}
                 list="tts-voice-presets"
                 className="input"
                 value={voice}
@@ -476,7 +461,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
             />
           </div>
 
-          <div className="field">
+          {activePresets.length > 0 && <div className="field">
             <label>{t.tts.presetsLabel}</label>
             <div className="preset-chips">
               {activePresets.map((preset, idx) => (
@@ -490,7 +475,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           <div className="field" data-tour="tts-clone-upload">
             <label>
@@ -558,7 +543,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
             type="button"
             className="btn btn-primary"
             style={{ height: 40 }}
-            disabled={synthesizing || !text.trim()}
+            disabled={!activeModel || synthesizing || !text.trim()}
             onClick={() => void handleSynthesize()}
           >
             {synthesizing ? <Loader2 size={15} className="spin" /> : <Volume2 size={15} />}

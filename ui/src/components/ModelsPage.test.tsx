@@ -319,9 +319,12 @@ describe('ModelsPage', () => {
       />
     );
 
+    await user.click(screen.getByTestId('catalog-tts_tr'));
+    await user.click(screen.getByRole('button', {name: 'Google Drive'}));
+    expect(screen.getByTestId('models-empty-state')).toHaveTextContent(translations.en.models.emptyDrive);
     await user.click(screen.getByTestId('models-toggle-wizard'));
-    await user.click(screen.getByTestId('wizard-service-tts_tr'));
-    await user.click(screen.getByTestId('wizard-source-google_drive'));
+    expect(screen.getByTestId('wizard-service-tts_tr')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('wizard-source-google_drive')).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByTestId('wizard-next-btn'));
 
     // Browse into "voices" folder and validate the .onnx file
@@ -340,6 +343,10 @@ describe('ModelsPage', () => {
     expect(validation).toHaveTextContent(translations.en.models.formats.piper_onnx);
 
     await user.click(screen.getByTestId('wizard-next-btn'));
+    const language = screen.getByRole('button', {name: translations.en.models.modelLanguage});
+    expect(language).toHaveTextContent(translations.en.models.unknownLanguage);
+    await user.click(language);
+    await user.click(screen.getByRole('option', {name: 'Turkish'}));
     await user.click(screen.getByTestId('wizard-next-btn'));
     await user.click(screen.getByTestId('wizard-save-btn'));
 
@@ -349,6 +356,8 @@ describe('ModelsPage', () => {
     expect(saved.drive_path).toBe('/content/drive/MyDrive/voices/tr_TR-custom.onnx');
     expect(saved.hf_repo).toBe('drive:voices/tr_TR-custom.onnx');
     expect(saved.model_format).toBe('piper_onnx');
+    expect(saved.default_language).toBe('tr');
+    expect(saved.supported_languages).toEqual(['tr']);
     expect(saved.requires_hf_token).toBe(false);
     expect(onSelect).toHaveBeenCalledWith('tts_tr', saved.id, saved);
   });
@@ -430,7 +439,13 @@ describe('ModelsPage', () => {
       />
     );
 
-    const row = screen.getByTestId('custom-model-row-custom-qwen-drive');
+    expect(screen.queryByText('Custom Models')).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-row-qwen38-27b')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Hugging Face' }));
+    expect(screen.queryByText('Drive Qwen')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Google Drive' }));
+    expect(screen.queryByTestId('model-row-qwen38-27b')).toBeNull();
+    const row = screen.getByTestId('model-row-custom-qwen-drive');
     expect(row).toHaveTextContent('Drive Qwen');
     expect(row).toHaveTextContent('/content/drive/MyDrive/models/qwen');
 
@@ -451,7 +466,7 @@ describe('ModelsPage', () => {
     );
 
     // Remove custom model
-    await user.click(within(row).getByRole('button', { name: translations.en.models.removeAction }));
+    await user.click(screen.getByRole('button', { name: translations.en.models.removeAction }));
     expect(onRemove).toHaveBeenCalledWith('custom-qwen-drive');
   });
 });

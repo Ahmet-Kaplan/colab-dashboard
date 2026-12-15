@@ -4,6 +4,40 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
+## v0.5.0 (2026-12-15)
+
+### English
+
+- **Models** brings the full catalog into one list per service. Search by name or path,
+  filter by Hugging Face or Google Drive, and add a model from the current view.
+  The wizard checks supported file formats before saving. It accepts Transformers and
+  Diffusers safetensors, VITS safetensors and Piper ONNX voices.
+- **Text to Speech** starts with language selection. Find dedicated checkpoints such as
+  F5-TTS Turkish, language-specific MMS and Piper voices, and multilingual engines in the
+  same view. Changing language never starts a VM or silently switches models. If the
+  selected model is incompatible, pick a matching one before generating audio.
+- **New speech options** include Kokoro-82M, Qwen3-TTS 1.7B CustomVoice and F5-TTS v1 Base.
+  The image catalog adds Qwen-Image 2.1 Uncensored Omni, FLUX.1-dev Uncensored and Krea 2 Raw.
+- **Linux** uses a native player when missing GStreamer plugins could crash the speech
+  preview. Downloads remain available without a player. The source launcher now shows
+  startup and build progress and focuses an existing up-to-date window.
+
+### Türkçe
+
+- **Modeller** sayfasında her servisin tek bir listesi var. Ada veya konuma göre arayın,
+  Hugging Face ya da Google Drive ile filtreleyin ve aynı ekrandan model ekleyin.
+  Sihirbaz kaydetmeden önce dosya biçimini denetler. Transformers, Diffusers ve VITS
+  için safetensors, Piper için ONNX desteklenir.
+- **Seslendirme** ekranında önce dili seçin. F5-TTS Turkish gibi tek dil için eğitilmiş
+  modelleri, MMS ve Piper’ın o dile ait seçeneklerini ve çok dilli modelleri birlikte görün.
+  Dili değiştirmek sanal makine başlatmaz veya modeli kendiliğinden değiştirmez.
+  Mevcut model uyumsuzsa ses üretmeden önce uygun bir model seçin.
+- **Ses kataloğuna** Kokoro-82M, Qwen3-TTS 1.7B CustomVoice ve F5-TTS v1 Base eklendi.
+  Görsel kataloğunda Qwen-Image 2.1 Uncensored Omni, FLUX.1-dev Uncensored ve Krea 2 Raw var.
+- **Linux’ta** eksik GStreamer eklentilerinin ses önizlemesini çökertmesini önlemek için
+  sistem oynatıcısı kullanılır. Oynatıcı yoksa dosyayı indirebilirsiniz. Kaynak koddan
+  başlatırken açılış ve derleme ilerlemesi gösterilir. Güncel uygulama açıksa öne gelir.
+
 ## v0.4.0 (2026-12-14)
 
 ### English

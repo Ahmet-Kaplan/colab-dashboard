@@ -52,20 +52,19 @@ describe('TtsPlayground multilingual & per-engine language picker', () => {
     expect(langTrigger).toHaveTextContent('TR');
     expect(screen.getByLabelText(t.tts.voiceLabel)).toHaveValue('Claribel Dervla');
 
-    // Switch to Kokoro-82M (does not support 'tr') -> switches language to 'en' and voice to 'af_heart'
     await user.click(screen.getByRole('button', { name: t.tts.modelLabel }));
+    expect(screen.queryByRole('option', { name: /Kokoro-82M/i })).toBeNull();
+    expect(screen.getByRole('option', {name: /F5-TTS Turkish/i})).toBeVisible();
+    expect(screen.getByRole('option', {name: /mms-tts-tur/i})).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(langTrigger);
+    await user.click(screen.getByRole('option', { name: /English *EN$/i }));
+    await user.click(screen.getByRole('button', { name: t.tts.modelLabel }));
+    expect(screen.queryByRole('option', {name: /F5-TTS Turkish/i})).toBeNull();
     await user.click(screen.getByRole('option', { name: /Kokoro-82M/i }));
-
     expect(onSelectModel).toHaveBeenCalledWith('kokoro-82m');
-    expect(screen.getByRole('button', { name: t.tts.languageLabel })).toHaveTextContent('English');
     expect(screen.getByLabelText(t.tts.voiceLabel)).toHaveValue('af_heart');
-
-    // Language list for Kokoro-82M exposes its 7 verified languages and excludes Turkish
-    await user.click(screen.getByRole('button', { name: t.tts.languageLabel }));
-    const kokoroOptions = screen.getAllByRole('option');
-    expect(kokoroOptions).toHaveLength(7);
-    expect(screen.queryByRole('option', { name: /Turkish/i })).toBeNull();
-
+    await user.click(langTrigger);
     // Selecting French updates voice automatically to ff_siwis
     await user.click(screen.getByRole('option', { name: /French/i }));
     expect(screen.getByLabelText(t.tts.voiceLabel)).toHaveValue('ff_siwis');
@@ -95,16 +94,32 @@ describe('TtsPlayground multilingual & per-engine language picker', () => {
       />
     );
 
-    // Single-language engine exposes only Turkish in Turkish UI copy
-    await user.click(screen.getByRole('button', { name: t.tts.languageLabel }));
-    const f5Options = screen.getAllByRole('option');
-    expect(f5Options).toHaveLength(1);
-    expect(f5Options[0]).toHaveTextContent('Türkçe');
-    await user.click(f5Options[0]);
-
+    expect(screen.getByRole('button', {name: t.tts.languageLabel})).toHaveTextContent('Türkçe');
     await user.click(screen.getByRole('button', { name: t.tts.synthesize }));
     expect(screen.getByRole('alert')).toHaveTextContent(t.tts.refAudioRequired);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit compatible selection after changing away from a Turkish checkpoint', async () => {
+    const user = userEvent.setup();
+    const t = translations.en;
+    const onSelect = vi.fn();
+    const start = vi.fn();
+    const props = { apiBaseUrl: '/v1', runtime: RUNNING_RUNTIME, models: TTS_MODELS,
+      selectedModelId: 'f5-tts-turkish', t, autoWake: true, onSelectModel: onSelect, onStartService: start };
+    const { rerender } = render(<TtsPlayground {...props} />);
+    await user.click(screen.getByRole('button', { name: t.tts.languageLabel }));
+    await user.click(screen.getByRole('option', { name: /German/i }));
+    rerender(<TtsPlayground {...props} models={[...TTS_MODELS]} />);
+    expect(screen.getByRole('button', {name: t.tts.synthesize})).toBeDisabled();
+    expect(screen.getByText(t.models.pickModel)).toBeVisible();
+    expect(start).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: t.tts.modelLabel }));
+    expect(screen.getByRole('option', { name: /de_DE-thorsten-medium/ })).toBeVisible();
+    await user.click(screen.getByRole('option', { name: /mms-tts-deu/ }));
+    expect(onSelect).toHaveBeenCalledWith('mms-tts-tur');
+    expect(screen.getByLabelText(t.tts.voiceLabel)).toHaveValue('mms-deu');
   });
 
   it('sends selected language and voice to /audio/speech in Tauri mode and shows language in clip history', async () => {

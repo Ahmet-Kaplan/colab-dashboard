@@ -46,11 +46,19 @@ export interface Translations {
     addModel: string;
     editModel: string;
     closeWizard: string;
-    activeModelsTitle: string;
-    customModelsTitle: string;
-    filterAll: string;
+    search: string;
     emptyTitle: string;
-    emptyAction: string;
+    emptyDrive: string;
+    clear: string;
+    locked: string;
+    allLanguages: string;
+    unknownLanguage: string;
+    languageSpecific: string;
+    multilingual: string;
+    pickModel: string;
+    modelLanguage: string;
+    variant: string;
+    filterAll: string;
     useModel: string;
     activeBadge: string;
     editAction: string;
@@ -642,7 +650,6 @@ export interface Translations {
     dailyCuLimit: string;
     sessionCuLimit: string;
     unlimitedPlaceholder: string;
-    customModelsSection: string;
     serviceLabel: string;
     modelNameLabel: string;
     modelNamePlaceholder: string;
@@ -650,9 +657,7 @@ export interface Translations {
     gpuLabel: string;
     addModel: string;
     removeModel: string;
-    noCustomModels: string;
     openModelsPage: string;
-    modelsCountSummary: string;
     languageLabel: string;
     replayTutorial: string;
     mcpSection: string;
@@ -945,7 +950,7 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'Kontrol Paneli',
       chat: 'Sohbet & Görüş',
       flux: 'Görsel Stüdyosu',
-      tts: 'Çok Dilli TTS',
+      tts: 'Seslendirme',
       router: 'Router & API',
       mcp: 'MCP',
       logs: 'Günlükler',
@@ -960,11 +965,19 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Model Ekle',
       editModel: 'Modeli Düzenle',
       closeWizard: 'Kapat',
-      activeModelsTitle: 'Servis Seçimi',
-      customModelsTitle: 'Özel Modeller',
+      search: 'Model veya konum ara',
+      emptyTitle: 'Eşleşen model yok.',
+      emptyDrive: 'Bu servis için Google Drive’dan eklenmiş model yok.',
+      clear: 'Filtreleri temizle',
+      locked: 'Modeli değiştirmek için servisi durdurun.',
+      allLanguages: 'Tüm diller',
+      unknownLanguage: 'Dil belirtilmemiş',
+      languageSpecific: 'Dile özgü',
+      multilingual: 'Çok dilli',
+      pickModel: 'Bu dil için bir model seçin',
+      modelLanguage: 'Modelin dili',
+      variant: 'Dile göre ayrı model',
       filterAll: 'Tümü',
-      emptyTitle: 'Henüz özel model eklenmedi.',
-      emptyAction: 'İlk Modeli Ekle',
       useModel: 'Seç',
       activeBadge: 'Seçili',
       editAction: 'Düzenle',
@@ -1226,7 +1239,7 @@ export const translations: Record<Language, Translations> = {
       openAccountSettings: 'Hesap ayarlarını aç',
       qwen_vl: { title: 'Sohbet & Görüş' },
       flux: { title: 'Görsel Stüdyosu' },
-      tts_tr: { title: 'Çok Dilli TTS' },
+      tts_tr: { title: 'Seslendirme' },
       blender: { title: 'Blender 3D' },
       model: 'Model',
       gpu: 'GPU',
@@ -1297,7 +1310,7 @@ export const translations: Record<Language, Translations> = {
       copied: 'Kopyalandı',
       chatTab: 'Sohbet',
       fluxTab: 'Görsel',
-      ttsTab: 'Çok Dilli TTS',
+      ttsTab: 'Seslendirme',
       codexTab: 'Codex',
       claudeTab: 'Claude Code',
       codexEnvLabel: 'Ortam Değişkenleri (Bash)',
@@ -1346,7 +1359,7 @@ export const translations: Record<Language, Translations> = {
         dashboard: 'Kontrol Paneli',
         chat: 'Sohbet & Görüş',
         flux: 'Görsel Stüdyosu',
-        tts: 'Çok Dilli TTS',
+        tts: 'Seslendirme',
         mcp: 'MCP',
         logs: 'Günlükler',
         settings: 'Ayarlar',
@@ -1457,7 +1470,7 @@ export const translations: Record<Language, Translations> = {
       fileReadError: '{name} dosyası okunamadı.',
     },
     tts: {
-      title: 'Çok Dilli TTS',
+      title: 'Seslendirme',
       modelLabel: 'Model',
       languageLabel: 'Dil',
       voiceLabel: 'Ses',
@@ -1590,7 +1603,6 @@ export const translations: Record<Language, Translations> = {
       dailyCuLimit: 'Günlük CU Limiti',
       sessionCuLimit: 'Oturum CU Limiti',
       unlimitedPlaceholder: 'Limitsiz',
-      customModelsSection: 'Özel Hugging Face Modelleri',
       serviceLabel: 'Servis',
       modelNameLabel: 'Ad',
       modelNamePlaceholder: 'Örn: Modelim',
@@ -1598,9 +1610,7 @@ export const translations: Record<Language, Translations> = {
       gpuLabel: 'GPU',
       addModel: 'Ekle',
       removeModel: 'Sil',
-      noCustomModels: 'Özel model eklenmedi.',
       openModelsPage: 'Modelleri Aç',
-      modelsCountSummary: '{count} özel model kayıtlı.',
       languageLabel: 'Dil',
       replayTutorial: 'Rehberi Sıfırla',
       mcpSection: 'MCP Sunucusu',
@@ -1718,7 +1728,7 @@ export const translations: Record<Language, Translations> = {
       tabs: {
         flux: 'Görsel Üret',
         qwen_vl: 'Sohbet Et',
-        tts_tr: 'Çok Dilli TTS',
+        tts_tr: 'Seslendirme',
       },
       placeholders: {
         flux: 'Bir görsel tarifi yazın (örn. sinematik İstanbul akşamı)...',
@@ -1909,7 +1919,7 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'Dashboard',
       chat: 'Chat & Vision',
       flux: 'Image Studio',
-      tts: 'Multilingual TTS',
+      tts: 'Text to Speech',
       router: 'Router & API',
       mcp: 'MCP',
       logs: 'Logs',
@@ -1924,13 +1934,21 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Add Model',
       editModel: 'Edit Model',
       closeWizard: 'Close',
-      activeModelsTitle: 'Active Service Models',
-      customModelsTitle: 'Custom Models',
+      search: 'Search models or paths',
+      emptyTitle: 'No matching models.',
+      emptyDrive: 'No Google Drive models for this service.',
+      clear: 'Clear filters',
+      locked: 'Stop the service to change models.',
+      allLanguages: 'All languages',
+      unknownLanguage: 'Language unspecified',
+      languageSpecific: 'Language-specific',
+      multilingual: 'Multilingual',
+      pickModel: 'Choose a model for this language',
+      modelLanguage: 'Model language',
+      variant: 'Separate model per language',
       filterAll: 'All',
-      emptyTitle: 'No custom models added yet.',
-      emptyAction: 'Add First Model',
       useModel: 'Use',
-      activeBadge: 'Active',
+      activeBadge: 'Selected',
       editAction: 'Edit',
       removeAction: 'Remove',
       sourceHf: 'Hugging Face',
@@ -2190,7 +2208,7 @@ export const translations: Record<Language, Translations> = {
       openAccountSettings: 'Open account settings',
       qwen_vl: { title: 'Chat & Vision' },
       flux: { title: 'Image Studio' },
-      tts_tr: { title: 'Multilingual TTS' },
+      tts_tr: { title: 'Text to Speech' },
       blender: { title: 'Blender 3D' },
       model: 'Model',
       gpu: 'GPU',
@@ -2261,7 +2279,7 @@ export const translations: Record<Language, Translations> = {
       copied: 'Copied',
       chatTab: 'Chat',
       fluxTab: 'Image',
-      ttsTab: 'Multilingual TTS',
+      ttsTab: 'Text to Speech',
       codexTab: 'Codex',
       claudeTab: 'Claude Code',
       codexEnvLabel: 'Environment (Bash)',
@@ -2310,7 +2328,7 @@ export const translations: Record<Language, Translations> = {
         dashboard: 'Dashboard',
         chat: 'Chat & Vision',
         flux: 'Image Studio',
-        tts: 'Multilingual TTS',
+        tts: 'Text to Speech',
         mcp: 'MCP',
         logs: 'Logs',
         settings: 'Settings',
@@ -2421,7 +2439,7 @@ export const translations: Record<Language, Translations> = {
       fileReadError: 'Could not read {name}.',
     },
     tts: {
-      title: 'Multilingual TTS',
+      title: 'Text to Speech',
       modelLabel: 'Model',
       languageLabel: 'Language',
       voiceLabel: 'Voice',
@@ -2554,7 +2572,6 @@ export const translations: Record<Language, Translations> = {
       dailyCuLimit: 'Daily CU Limit',
       sessionCuLimit: 'Session CU Limit',
       unlimitedPlaceholder: 'Unlimited',
-      customModelsSection: 'Custom Hugging Face Models',
       serviceLabel: 'Service',
       modelNameLabel: 'Name',
       modelNamePlaceholder: 'e.g. My Model',
@@ -2562,9 +2579,7 @@ export const translations: Record<Language, Translations> = {
       gpuLabel: 'GPU',
       addModel: 'Add',
       removeModel: 'Remove',
-      noCustomModels: 'No custom models added.',
       openModelsPage: 'Open Models',
-      modelsCountSummary: '{count} custom model(s) saved.',
       languageLabel: 'Language',
       replayTutorial: 'Reset All Tours',
       mcpSection: 'MCP Server',
@@ -2682,7 +2697,7 @@ export const translations: Record<Language, Translations> = {
       tabs: {
         flux: 'Image Gen',
         qwen_vl: 'Chat',
-        tts_tr: 'Multilingual TTS',
+        tts_tr: 'Text to Speech',
       },
       placeholders: {
         flux: 'Describe an image to generate...',

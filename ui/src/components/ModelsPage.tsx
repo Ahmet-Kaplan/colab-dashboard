@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   Volume2,
@@ -39,18 +40,30 @@ import type { Translations } from '../i18n/translations';
 import { browseDriveModels, inspectDriveModel, inspectHfModel } from '../api/tauri';
 import { formatUserError } from '../i18n/errorMessages';
 import { formatNumber } from '../lib/format';
-import { DarkSelect, type DarkSelectOption } from './DarkSelect';
+import { DarkSelect } from './DarkSelect';
+import {
+  formatTtsLanguageLabel,
+  getSupportedLanguagesForModel,
+  groupTtsModels,
+  TTS_LANGUAGE_LABELS,
+  ttsLanguageOptions,
+  ttsModelName,
+  ttsScope,
+  ttsVariant,
+} from '../lib/ttsLanguages';
 import { GPU_OPTIONS } from './settings/shared';
 
 const WIZARD_STEPS = ['service', 'source', 'details', 'review'] as const;
 type WizardStep = (typeof WIZARD_STEPS)[number];
 
-type FilterId = 'all' | InferenceServiceId;
+type SourceFilter = 'all' | ModelSource;
 
 interface ModelsPageProps {
   config: AppConfig;
   catalog: ModelEntry[];
   services: Record<InferenceServiceId, ServiceRuntimeState>;
+  speechLanguage?: string;
+  onSpeechLanguageChange?: (code: string) => void;
   driveState?: DriveConnectionState;
   t: Translations;
   onAddCustomModel: (model: ModelEntry) => Promise<void>;
@@ -135,6 +148,9 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   config,
   catalog,
   services,
+  driveState,
+  speechLanguage,
+  onSpeechLanguageChange,
   t,
   onAddCustomModel,
   onRemoveCustomModel,
@@ -145,7 +161,12 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   const m = t.models;
   const w = t.models.wizard;
 
-  const [filter, setFilter] = useState<FilterId>('all');
+  const [tab, setTab] = useState<InferenceServiceId>('qwen_vl');
+  const [filter, setFilter] = useState<SourceFilter>('all');
+  const [query, setQuery] = useState('');
+  const [lang, setLang] = useState('all');
+  const [modelLanguage, setModelLanguage] = useState('');
+  const uiLang = t.locale.startsWith('tr') ? 'tr' : 'en';
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [step, setStep] = useState<WizardStep>('service');
@@ -184,32 +205,21 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   const isValidatedCurrent =
     inspection != null && inspection.valid && validatedInputKey === currentInputKey;
 
-  const customModels = useMemo(
-    () =>
-      config.custom_models.filter((entry) =>
-        (INFERENCE_SERVICE_IDS as readonly string[]).includes(entry.service)
-      ),
-    [config.custom_models]
+  const isSpeech = tab === 'tts_tr';
+  const language = isSpeech && lang !== 'all' ? lang : undefined;
+  const serviceModels = catalog.filter(entry => entry.service === tab);
+  const selectedId = config.services[tab].selected_model_id;
+  const locked = ['running','starting','stopping'].includes(services[tab].status);
+  const needle = query.trim().toLowerCase();
+  const matches = serviceModels.filter(entry =>
+    (filter === 'all' || modelSourceOf(entry) === filter) &&
+    [entry.name, entry.hf_repo, modelLocationDisplay(entry), ttsVariant(entry, language ?? '')]
+      .some(value => value?.toLowerCase().includes(needle))
   );
-
-  const filteredCustomModels = useMemo(
-    () => (filter === 'all' ? customModels : customModels.filter((item) => item.service === filter)),
-    [customModels, filter]
-  );
-
-  const catalogByService = useMemo(() => {
-    const grouped: Record<InferenceServiceId, ModelEntry[]> = {
-      qwen_vl: [],
-      flux: [],
-      tts_tr: [],
-    };
-    for (const entry of catalog) {
-      if ((INFERENCE_SERVICE_IDS as readonly string[]).includes(entry.service)) {
-        grouped[entry.service as InferenceServiceId].push(entry);
-      }
-    }
-    return grouped;
-  }, [catalog]);
+  const rows = isSpeech ? groupTtsModels(matches, language)
+    : matches.map(model => ({model, group: null}));
+  const emptyDrive = filter === 'google_drive' && !needle && language === undefined;
+  const sourceLabels = { all: m.filterAll, hugging_face: m.sourceHf, google_drive: m.sourceDrive };
 
   const loadDriveFolder = useCallback(
     async (subpath: string) => {
@@ -234,22 +244,23 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
   );
 
   useEffect(() => {
-    if (wizardOpen && step === 'source' && source === 'google_drive' && browseResult === null && !browseLoading) {
+    if (wizardOpen && step === 'source' && source === 'google_drive' && browseResult === null && !browseError && !browseLoading) {
       void loadDriveFolder(browseSubpath);
     }
-  }, [wizardOpen, step, source, browseResult, browseLoading, browseSubpath, loadDriveFolder]);
+  }, [wizardOpen, step, source, browseResult, browseError, browseLoading, browseSubpath, loadDriveFolder]);
 
   const resetWizard = (nextOpen = false) => {
     setWizardOpen(nextOpen);
     setEditingId(null);
     setStep('service');
-    setService('qwen_vl');
-    setSource('hugging_face');
+    setService(tab);
+    setSource(filter === 'google_drive' ? 'google_drive' : 'hugging_face');
+    setModelLanguage('');
     setHfRepo('');
     setDrivePath('');
     setDisplayName('');
-    setRecommendedGpu('L4');
-    setVramGb('16');
+    setRecommendedGpu(tab === 'flux' ? 'A100' : isSpeech ? 'T4' : 'L4');
+    setVramGb(tab === 'flux' ? '24' : isSpeech ? '4' : '16');
     setSupportsVision(false);
     setSupportsImageRef(false);
     setDefaultVoice('');
@@ -275,6 +286,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
     setEditingId(entry.id);
     setStep('details');
     setService(svc);
+    setModelLanguage(entry.default_language ?? entry.supported_languages?.[0] ?? '');
     setSource(src);
     setHfRepo(src === 'hugging_face' ? entry.hf_repo : '');
     setDrivePath(src === 'google_drive' ? loc : '');
@@ -439,6 +451,10 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
         max_reference_images: service === 'flux' && supportsImageRef ? 4 : 0,
         default_voice:
           service === 'tts_tr' && defaultVoice.trim() ? defaultVoice.trim() : null,
+        ...(service === 'tts_tr' && {
+          default_language: modelLanguage || null,
+          supported_languages: modelLanguage ? [modelLanguage] : [],
+        }),
         default_lora: null,
         requires_hf_token: source === 'hugging_face' ? requiresHfToken : false,
         custom_allowed: true,
@@ -447,8 +463,13 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
       await onAddCustomModel(entry);
       if (selectOnSave) {
+        if (service === 'tts_tr') onSpeechLanguageChange?.(modelLanguage);
         onSelectModelForService(service, entry.id, entry);
       }
+      setTab(service);
+      setQuery('');
+      setLang('all');
+      if (filter !== 'all') setFilter(source);
       resetWizard(false);
     } catch {
       // Parent toast surfaces the sanitized error; keep wizard inputs intact for retry.
@@ -472,7 +493,7 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
       <div className="section-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Boxes size={20} style={{ color: 'var(--accent-hover)' }} aria-hidden="true" />
-          <h2>{m.title}</h2>
+          <h2>{wizardOpen ? (editingId ? m.editModel : m.addModel) : m.title}</h2>
         </div>
 
         <button
@@ -997,6 +1018,18 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
 
               {service === 'tts_tr' && (
                 <div className="field">
+                  <label>{m.modelLanguage}</label>
+                  <DarkSelect
+                    value={modelLanguage}
+                    onChange={setModelLanguage}
+                    ariaLabel={m.modelLanguage}
+                    options={[
+                      { value: '', label: m.unknownLanguage },
+                      ...Object.keys(TTS_LANGUAGE_LABELS).map(code => ({
+                        value: code, label: formatTtsLanguageLabel(code, uiLang),
+                      })).sort((a, b) => a.label.localeCompare(b.label, uiLang)),
+                    ]}
+                  />
                   <label htmlFor="models-default-voice-input">{w.defaultVoice}</label>
                   <input
                     id="models-default-voice-input"
@@ -1137,149 +1170,116 @@ export const ModelsPage: React.FC<ModelsPageProps> = ({
         </section>
       )}
 
-      {/* Active Service Selection Strip */}
-      <section className="card" aria-label={m.activeModelsTitle}>
-        <h3 style={{ fontSize: 15 }}>{m.activeModelsTitle}</h3>
-        <div className="models-service-strip">
-          {INFERENCE_SERVICE_IDS.map((sid) => {
-            const svcModels = catalogByService[sid];
-            const selectedId = config.services[sid]?.selected_model_id ?? '';
-            const status = services[sid]?.status ?? 'sleeping';
-            const locked = status === 'running' || status === 'starting' || status === 'stopping';
-            const options: DarkSelectOption[] = svcModels.map((entry) => ({
-              value: entry.id,
-              label: entry.name,
-              badge:
-                modelSourceOf(entry) === 'google_drive'
-                  ? `${m.sourceDrive} · ${entry.recommended_gpu}`
-                  : entry.recommended_gpu,
-            }));
-            return (
-              <div key={sid} className="models-service-slot" data-testid={`models-service-slot-${sid}`}>
-                <div className="models-service-slot-head">
-                  {serviceIcon(sid, 15)}
-                  <span>{t.services[sid].title}</span>
-                </div>
-                <DarkSelect
-                  value={selectedId}
-                  options={options}
-                  disabled={locked || options.length === 0}
-                  ariaLabel={t.services[sid].title}
-                  onChange={(val) => onSelectModelForService(sid, val)}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Custom Models Management List */}
-      <section className="card" aria-label={m.customModelsTitle}>
-        <div className="models-list-header">
-          <h3 style={{ fontSize: 15 }}>{m.customModelsTitle}</h3>
-          <div className="models-filter-tabs" role="tablist" aria-label={m.customModelsTitle}>
-            {(['all', ...INFERENCE_SERVICE_IDS] as FilterId[]).map((fid) => {
-              const count =
-                fid === 'all'
-                  ? customModels.length
-                  : customModels.filter((item) => item.service === fid).length;
-              const label = fid === 'all' ? m.filterAll : t.services[fid].title;
-              return (
-                <button
-                  key={fid}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === fid}
-                  className={`models-filter-btn ${filter === fid ? 'active' : ''}`}
-                  onClick={() => setFilter(fid)}
-                >
-                  <span>{label}</span>
-                  <span className="models-filter-count">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {filteredCustomModels.length === 0 ? (
-          <div className="models-empty-state" data-testid="models-empty-state">
-            <span>{m.emptyTitle}</span>
-            {!wizardOpen && (
-              <button type="button" className="btn btn-primary" onClick={openAddWizard}>
-                <Plus size={14} aria-hidden="true" />
-                {m.emptyAction}
+      {!wizardOpen && (
+        <>
+          <div className="catalog-services" role="group" aria-label={w.chooseService}>
+            {INFERENCE_SERVICE_IDS.map(sid => (
+              <button key={sid} type="button" aria-pressed={tab === sid}
+                data-testid={`catalog-${sid}`}
+                onClick={() => { setTab(sid); setQuery(''); }}>
+                {serviceIcon(sid)}
+                {t.services[sid].title}
               </button>
-            )}
+            ))}
           </div>
-        ) : (
-          <div className="models-list" data-testid="models-custom-list">
-            {filteredCustomModels.map((entry) => {
-              const svc = entry.service as InferenceServiceId;
-              const src = modelSourceOf(entry);
-              const isSelected = config.services[svc]?.selected_model_id === entry.id;
-              const status = services[svc]?.status ?? 'sleeping';
-              const locked = status === 'running' || status === 'starting' || status === 'stopping';
-              return (
-                <div
-                  key={entry.id}
-                  className={`custom-model-row models-item-row ${isSelected ? 'is-selected' : ''}`}
-                  data-testid={`custom-model-row-${entry.id}`}
-                >
-                  <div className="models-item-main">
-                    <div className="models-item-title-row">
-                      <strong>{entry.name}</strong>
-                      <span className="compact-tags">
-                        {isSelected && <span className="meta-tag ok">{m.activeBadge}</span>}
-                        <span className="meta-tag">{t.services[svc].title}</span>
-                        <span className="meta-tag">
-                          {src === 'google_drive' ? m.sourceDrive : m.sourceHf}
-                        </span>
-                        {entry.model_format && (
-                          <span className="meta-tag">{formatLabel(entry.model_format, t)}</span>
-                        )}
-                        <span className="meta-tag">
-                          {entry.recommended_gpu} · ~{entry.vram_gb}GB
-                        </span>
-                      </span>
-                    </div>
-                    <div className="models-item-path mono">{modelLocationDisplay(entry)}</div>
-                  </div>
 
-                  <div className="models-item-actions">
-                    {!isSelected && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={locked}
-                        onClick={() => onSelectModelForService(svc, entry.id)}
-                      >
-                        <Check size={13} aria-hidden="true" />
-                        {m.useModel}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => openEditWizard(entry)}
-                    >
-                      <Pencil size={13} aria-hidden="true" />
-                      {m.editAction}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-soft"
-                      onClick={() => void onRemoveCustomModel(entry.id).catch(() => {})}
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                      {m.removeAction}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="catalog-tools">
+            <div className="catalog-sources" role="group" aria-label={w.chooseSource}>
+              {(['all', 'hugging_face', 'google_drive'] as const).map(id => (
+                <button key={id} type="button" aria-pressed={filter === id}
+                  onClick={() => setFilter(id)}>
+                  {sourceLabels[id]}
+                </button>
+              ))}
+            </div>
+            {isSpeech && (
+              <DarkSelect value={lang} ariaLabel={t.tts.languageLabel} onChange={setLang}
+                options={[{value: 'all', label: m.allLanguages},
+                  ...ttsLanguageOptions(serviceModels, uiLang, m.unknownLanguage)]} />
+            )}
+            <label className="catalog-search">
+              <Search size={15} aria-hidden="true" />
+              <input type="search" aria-label={m.search} placeholder={m.search}
+                value={query} onChange={event => setQuery(event.target.value)} />
+            </label>
           </div>
-        )}
-      </section>
+          {locked && <div className="catalog-note" role="status">{m.locked}</div>}
+          {rows.length === 0 ? (
+            <div className="catalog-empty" data-testid="models-empty-state">
+              <span>{emptyDrive ? m.emptyDrive : m.emptyTitle}</span>
+              {emptyDrive ? (
+                !driveState?.drive_persistent_configured && (
+                  <button className="btn btn-sm" onClick={onOpenDriveSettings}>{w.openDriveSettings}</button>
+                )
+              ) : (
+                <button className="btn btn-sm" onClick={() => {
+                  setFilter('all'); setQuery(''); setLang('all');
+                }}>{m.clear}</button>
+              )}
+            </div>
+          ) : (
+            <div className="catalog-list">
+              {rows.map(({model: entry, group}, index) => {
+                const isDrive = modelSourceOf(entry) === 'google_drive';
+                const editable = config.custom_models.some(item => item.id === entry.id);
+                const scope = isSpeech ? ttsScope(entry) : null;
+                const code = language ?? '';
+                const isSelected = selectedId === entry.id &&
+                  (!isSpeech || language === undefined ||
+                    language === (speechLanguage ?? entry.default_language ?? getSupportedLanguagesForModel(entry)[0]));
+                const location = scope === 'variant'
+                  ? ttsVariant(entry, code) ?? (entry.id === 'mms-tts-tur' ? 'facebook/mms-tts-*' : entry.hf_repo)
+                  : modelLocationDisplay(entry);
+                return (
+                  <React.Fragment key={entry.id}>
+                    {group && group !== rows[index - 1]?.group && (
+                      <h3 className="catalog-group">{m[group]}</h3>
+                    )}
+                    <div className={`catalog-row${isSelected ? ' selected' : ''}`}
+                      data-testid={`model-row-${entry.id}`}>
+                      <div className="catalog-name">
+                        <strong>{isSpeech ? ttsModelName(entry, code) : entry.name}</strong>
+                        <div className="catalog-location" title={location}>
+                          {isDrive ? <HardDrive size={14} /> : <Cloud size={14} />}
+                          <span className="sr-only">{isDrive ? m.sourceDrive : m.sourceHf}</span>
+                          <span className="mono">{location}</span>
+                          {entry.requires_hf_token && <KeyRound size={13} aria-label={w.requiresHfToken} />}
+                        </div>
+                      </div>
+                      <div className="catalog-spec">
+                        {scope === 'languageSpecific' && language === undefined &&
+                          <span>{formatTtsLanguageLabel(getSupportedLanguagesForModel(entry)[0], uiLang)}</span>}
+                        <span>{entry.recommended_gpu} · {entry.vram_gb} GB</span>
+                      </div>
+                      <div className="catalog-actions">
+                        {editable && <>
+                          <button className="btn btn-sm btn-ghost" title={m.editAction}
+                            aria-label={m.editAction} onClick={() => openEditWizard(entry)}>
+                            <Pencil size={15} />
+                          </button>
+                          <button className="btn btn-sm btn-ghost" title={m.removeAction}
+                            aria-label={m.removeAction} onClick={() => void onRemoveCustomModel(entry.id).catch(() => {})}>
+                            <Trash2 size={15} />
+                          </button>
+                        </>}
+                        {isSelected ? (
+                          <span className="catalog-selected"><Check size={15} />{m.activeBadge}</span>
+                        ) : (
+                          <button className="btn btn-sm catalog-use" disabled={locked}
+                            onClick={() => {
+                              if (language !== undefined) onSpeechLanguageChange?.(language);
+                              onSelectModelForService(tab, entry.id);
+                            }}>{m.useModel}</button>
+                        )}
+                      </div>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

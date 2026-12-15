@@ -624,7 +624,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         hidden={section !== 'models'}
       >
         <ModelsSection
-          config={config}
           t={t}
           onOpenModelsPage={onOpenModelsPage}
         />

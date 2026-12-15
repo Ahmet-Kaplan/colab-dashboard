@@ -242,7 +242,7 @@ export function getSupportedLanguagesForModel(model: ModelEntry | undefined): st
   if (model?.supported_languages && model.supported_languages.length > 0) {
     return model.supported_languages;
   }
-  const fallback = model?.default_language?.trim().toLowerCase() || 'tr';
+  const fallback = model?.default_language?.trim().toLowerCase() || (model?.is_custom ? '' : 'tr');
   return [fallback];
 }
 
@@ -268,6 +268,7 @@ export function getEngineVoicesForLanguage(
   model: ModelEntry | undefined,
   language: string
 ): string[] {
+  if (model?.is_custom) return [model.default_voice || 'default'];
   const key = modelKey(model);
   const lang = language.trim().toLowerCase();
   if (key.includes('kokoro')) {
@@ -313,4 +314,48 @@ export function isBuiltInPresetText(text: string, fallbackPresets: string[]): bo
   return Object.values(TTS_LANGUAGE_PRESETS).some((list) =>
     list.some((p) => p.trim() === trimmed)
   );
+}
+
+// These catalog IDs are stable API aliases. Each language loads a different
+// checkpoint, unlike engines that synthesize multiple languages with one model.
+export function ttsScope(model: ModelEntry) {
+  if (!model.is_custom && ['mms-tts-tur', 'piper-tr-dfki'].includes(model.id)) return 'variant';
+  const count = getSupportedLanguagesForModel(model).filter(Boolean).length;
+  return count === 0 ? 'unknownLanguage' : count === 1 ? 'languageSpecific' : 'multilingual';
+}
+
+export function ttsVariant(model: ModelEntry, lang: string): string | undefined {
+  if (!lang || model.is_custom) return undefined;
+  if (model.id === 'mms-tts-tur' && MMS_VOICE_BY_LANG[lang]) {
+    return 'facebook/mms-tts-' + MMS_VOICE_BY_LANG[lang].slice(4);
+  }
+  if (model.id === 'piper-tr-dfki') return PIPER_VOICES_BY_LANG[lang];
+}
+
+export function ttsModelName(model: ModelEntry, lang: string) {
+  const variant = ttsVariant(model, lang);
+  if (!variant) return model.name;
+  return model.id === 'mms-tts-tur'
+    ? 'Meta MMS · ' + variant.replace('facebook/', '')
+    : 'Piper · ' + variant;
+}
+
+export function ttsLanguageOptions(models: ModelEntry[], locale: LanguageCode, unknownLabel: string) {
+  return [...new Set(models.flatMap(getSupportedLanguagesForModel))]
+    .map(value => ({
+      value,
+      label: value ? formatTtsLanguageLabel(value, locale) : unknownLabel,
+    }))
+    .sort((a,b) => Number(!a.value) - Number(!b.value) || a.label.localeCompare(b.label, locale));
+}
+
+export function groupTtsModels(models: ModelEntry[], language?: string) {
+  const groups = ['languageSpecific', 'variant', 'multilingual', 'unknownLanguage'] as const;
+  return groups.flatMap(scope => {
+    const group = language && scope === 'variant' ? 'languageSpecific' : scope;
+    return models
+      .filter(m => ttsScope(m) === scope &&
+        (language === undefined || getSupportedLanguagesForModel(m).includes(language)))
+      .map(model => ({ model, group }));
+  });
 }

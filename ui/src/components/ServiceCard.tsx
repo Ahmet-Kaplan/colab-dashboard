@@ -1,3 +1,4 @@
+import { groupTtsModels, getDefaultLanguageForModel, formatTtsLanguageLabel } from '../lib/ttsLanguages';
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -269,11 +270,16 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
       )
     : null;
 
-  const modelOptions: DarkSelectOption[] = models.map((m) => ({
-    value: m.id,
-    label: m.name,
-    badge: m.recommended_gpu,
-  }));
+  const modelOptions: DarkSelectOption[] = serviceId === 'tts_tr'
+    ? groupTtsModels(models).map(({model, group}) => ({
+        value: model.id,
+        label: model.name,
+        group: t.models[group],
+        badge: group === 'languageSpecific'
+          ? formatTtsLanguageLabel(getDefaultLanguageForModel(model), t.locale.startsWith('tr') ? 'tr' : 'en')
+          : model.recommended_gpu,
+      }))
+    : models.map(m => ({ value: m.id, label: m.name, badge: m.recommended_gpu }));
 
   const iconBoxClass = ICON_BOX_CLASS[serviceId];
   const isBlender = serviceId === 'blender';
