@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenAI-compatible FastAPI worker for uncensored image generation (Krea 2, FLUX, MOSS, Z-Image, Chroma) on Google Colab.
+"""OpenAI-compatible FastAPI worker for uncensored image generation (Krea 2, Qwen-Image 2.1, FLUX, MOSS, Z-Image, Chroma) on Google Colab.
 
 Endpoints:
   - GET  /health
@@ -85,6 +85,11 @@ try:
     from diffusers import DiffusionPipeline
 except ImportError:
     DiffusionPipeline = None  # type: ignore[assignment,misc]
+try:
+    from diffusers import QwenImage21Pipeline, QwenImage21Transformer2DModel
+except ImportError:
+    QwenImage21Pipeline = None  # type: ignore[assignment,misc]
+    QwenImage21Transformer2DModel = None  # type: ignore[assignment,misc]
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -95,6 +100,10 @@ from pydantic import BaseModel, Field
 from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig, T5EncoderModel
 
 DEFAULT_KREA2_REFUSAL_LORA = "Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"
+QWEN_IMAGE_21_BASE_REPO = "Qwen/Qwen-Image-2.1"
+QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16 = "qwen-image-2.1-step90000-BF16"
+QWEN_IMAGE_21_OMNI_SUBFOLDER_FP8 = "qwen-image-2.1-step90000-FP8-torchao"
+QWEN_IMAGE_21_OMNI_SUBFOLDER_NF4 = "qwen-image-2.1-step90000-NF4-bnb"
 MAX_REFERENCE_IMAGES = 4
 MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 
@@ -102,6 +111,23 @@ MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB per image
 def _is_krea2_repo(model_repo: str) -> bool:
     lower = (model_repo or "").lower()
     return "krea-2" in lower or "krea_2" in lower or "krea2" in lower
+
+
+def _is_qwen_image_21_omni_repo(model_repo: str) -> bool:
+    lower = (model_repo or "").lower()
+    return "qwen-image-2.1-uncensored-omni" in lower
+
+
+def _is_flux_pipeline_dir(target_dir: str) -> bool:
+    index_path = os.path.join(target_dir, "model_index.json")
+    if not os.path.isfile(index_path):
+        return False
+    try:
+        with open(index_path, "r", encoding="utf-8") as fh:
+            meta = json.load(fh)
+        return isinstance(meta, dict) and meta.get("_class_name") == "FluxPipeline"
+    except Exception:
+        return False
 
 try:
     from tqdm.auto import tqdm as _BaseTqdm
@@ -537,11 +563,27 @@ class FluxRuntime:
 
     def _is_flux1(self) -> bool:
         lower = self.model_repo.lower()
-        return "flux.1" in lower or "flux-1" in lower
+        return (
+            "flux.1" in lower
+            or "flux-1" in lower
+            or "flux-uncensored" in lower
+            or "flux_uncensored" in lower
+        )
 
     def _is_prequantized(self) -> bool:
         lower = self.model_repo.lower()
         return "bnb-4bit" in lower or "nf4" in lower
+
+    def _select_qwen_image_21_omni_subfolder(self) -> str:
+        if self.quantize == "4bit":
+            return QWEN_IMAGE_21_OMNI_SUBFOLDER_NF4
+        if self.quantize == "none":
+            return QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
+        if torch.cuda.is_available() and 0.0 < self.vram_gb < 20.0:
+            return QWEN_IMAGE_21_OMNI_SUBFOLDER_NF4
+        if torch.cuda.is_available() and 20.0 <= self.vram_gb < 36.0:
+            return QWEN_IMAGE_21_OMNI_SUBFOLDER_FP8
+        return QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
 
     def _default_steps_and_guidance(self) -> Tuple[int, float]:
         lower = self.model_repo.lower()
@@ -549,6 +591,10 @@ class FluxRuntime:
             return 8, 0.0
         if "flux.2-klein" in lower or "flux-2-klein" in lower or "schnell" in lower:
             return 4, 0.0
+        if "qwen-image-2.1" in lower or "qwen_image_2.1" in lower or "qwen-image-21" in lower:
+            return 35, 5.0
+        if "flux-uncensored" in lower or "flux_uncensored" in lower:
+            return 28, 3.5
         if "moss-image" in lower or "krea-2-raw" in lower or "krea_2_raw" in lower:
             return 28, 4.5
         if "chroma" in lower or "qwen-image" in lower:
@@ -625,71 +671,198 @@ class FluxRuntime:
             )
 
             try:
-                self._set_progress("downloading", 0.0, self.model_repo)
+                import cache_staging as _cs
+            except ImportError:
+                _cs = None
+
+            is_drive_model = (
+                _cs.is_drive_model_request(self.model_repo)
+                if _cs is not None
+                else (
+                    (os.environ.get("MODEL_SOURCE") or "").strip().lower() == "google_drive"
+                    or bool((os.environ.get("MODEL_DRIVE_PATH") or "").strip())
+                    or self.model_repo.startswith("drive:")
+                    or self.model_repo.startswith("/content/drive/MyDrive/")
+                )
+            )
+            is_custom_model = (
+                _cs.is_custom_model_request()
+                if _cs is not None
+                else (os.environ.get("MODEL_IS_CUSTOM") or "").strip().lower() in ("1", "true", "yes")
+            )
+            strict_safe = is_drive_model or is_custom_model
+
+            try:
                 backing_drive = getattr(self, "_backing_drive_dir", None)
                 eff_root = self.cache_dir or os.environ.get("HF_HOME")
-                staged_hit = False
-                if backing_drive and eff_root:
-                    try:
-                        import cache_staging
-
-                        staged_hit = cache_staging.stage_from_drive_if_valid(
-                            self.model_repo, eff_root, backing_drive
-                        )
-                        if self.default_lora:
-                            cache_staging.stage_from_drive_if_valid(
-                                self.default_lora, eff_root, backing_drive
-                            )
-                    except ImportError:
-                        pass
-
                 dl_kwargs: Dict[str, Any] = {"repo_id": self.model_repo, "token": token}
-                if hub_cache is not None:
-                    dl_kwargs["cache_dir"] = hub_cache
-                if staged_hit:
-                    dl_kwargs["local_files_only"] = True
-                if _is_krea2_repo(self.model_repo):
-                    dl_kwargs["ignore_patterns"] = ["turbo.safetensors", "raw.safetensors", "*.gguf"]
-                tqdm_cls = _make_colab_tqdm(
-                    lambda pct, desc: self._set_progress("downloading", pct, desc)
-                )
-                if tqdm_cls is not None:
-                    dl_kwargs["tqdm_class"] = tqdm_cls
-                watcher_stop = None
-                if hub_cache and os.environ.get("HF_HUB_ENABLE_HF_TRANSFER") == "1":
-                    try:
-                        import cache_staging
 
-                        watcher_stop = cache_staging.start_dir_progress_watcher(
-                            hub_cache,
-                            None,
-                            lambda pct, desc: self._set_progress("downloading", pct, desc),
-                            label=self.model_repo,
-                        )
-                    except ImportError:
-                        pass
-                try:
+                is_qwen_omni = False
+                base_local_dir = base_dl_kwargs = None
+                if is_drive_model:
+                    if _cs is None:
+                        raise RuntimeError("Safe model validator (cache_staging) is required for Google Drive models.")
+                    self._set_progress("loading_model", 5.0, f"Verifying Drive model: {self.model_repo}")
+                    local_dir = _cs.resolve_safe_drive_model_path(self.model_repo)
+                    _cs.validate_safe_model_path(local_dir, "flux", strict_no_unsafe_weights=True)
+                    self._set_progress("downloading", 100.0, self.model_repo)
+                else:
+                    self._set_progress("downloading", 0.0, self.model_repo)
+                    is_qwen_omni = _is_qwen_image_21_omni_repo(self.model_repo)
+                    omni_subfolder = (
+                        self._select_qwen_image_21_omni_subfolder() if is_qwen_omni else None
+                    )
+                    backing_drive = getattr(self, "_backing_drive_dir", None)
+                    eff_root = self.cache_dir or os.environ.get("HF_HOME")
+                    staged_hit = False
+                    base_staged_hit = False
+                    if backing_drive and eff_root:
+                        try:
+                            import cache_staging
+
+                            staged_hit = cache_staging.stage_from_drive_if_valid(
+                                self.model_repo, eff_root, backing_drive
+                            )
+                            if is_qwen_omni:
+                                base_staged_hit = cache_staging.stage_from_drive_if_valid(
+                                    QWEN_IMAGE_21_BASE_REPO, eff_root, backing_drive
+                                )
+                            if self.default_lora:
+                                cache_staging.stage_from_drive_if_valid(
+                                    self.default_lora, eff_root, backing_drive
+                                )
+                        except ImportError:
+                            pass
+
+                    dl_kwargs: Dict[str, Any] = {"repo_id": self.model_repo, "token": token}
+                    if hub_cache is not None:
+                        dl_kwargs["cache_dir"] = hub_cache
+                    if staged_hit:
+                        dl_kwargs["local_files_only"] = True
+                    if is_qwen_omni and omni_subfolder:
+                        dl_kwargs["allow_patterns"] = [f"{omni_subfolder}/*"]
+                    elif _is_krea2_repo(self.model_repo):
+                        dl_kwargs["ignore_patterns"] = ["turbo.safetensors", "raw.safetensors", "*.gguf"]
+                    if is_custom_model:
+                        if _cs is None:
+                            raise RuntimeError("Safe model validator is required for custom models.")
+                        dl_kwargs["ignore_patterns"] = list(dl_kwargs.get("ignore_patterns", [])) + list(_cs.CUSTOM_HF_IGNORE_PATTERNS)
+                    tqdm_cls = _make_colab_tqdm(
+                        lambda pct, desc: self._set_progress("downloading", pct, desc)
+                    )
+                    if tqdm_cls is not None:
+                        dl_kwargs["tqdm_class"] = tqdm_cls
+                    base_dl_kwargs: Optional[Dict[str, Any]] = None
+                    if is_qwen_omni:
+                        base_dl_kwargs = {
+                            "repo_id": QWEN_IMAGE_21_BASE_REPO,
+                            "token": token,
+                            "ignore_patterns": ["transformer/*", "assets/*"],
+                        }
+                        if hub_cache is not None:
+                            base_dl_kwargs["cache_dir"] = hub_cache
+                        if base_staged_hit:
+                            base_dl_kwargs["local_files_only"] = True
+                        if tqdm_cls is not None:
+                            base_dl_kwargs["tqdm_class"] = tqdm_cls
+                    watcher_stop = None
+                    if hub_cache and os.environ.get("HF_HUB_ENABLE_HF_TRANSFER") == "1":
+                        try:
+                            import cache_staging
+
+                            watcher_stop = cache_staging.start_dir_progress_watcher(
+                                hub_cache,
+                                None,
+                                lambda pct, desc: self._set_progress("downloading", pct, desc),
+                                label=self.model_repo,
+                            )
+                        except ImportError:
+                            pass
+                    base_local_dir: Optional[str] = None
                     try:
-                        local_dir = snapshot_download(**dl_kwargs)
-                    except Exception:
-                        if dl_kwargs.pop("local_files_only", None):
+                        try:
                             local_dir = snapshot_download(**dl_kwargs)
-                        else:
-                            raise
-                finally:
-                    if watcher_stop is not None:
-                        watcher_stop.set()
-                self._set_progress("downloading", 100.0, self.model_repo)
+                        except Exception:
+                            if dl_kwargs.pop("local_files_only", None):
+                                local_dir = snapshot_download(**dl_kwargs)
+                            else:
+                                raise
+                        if base_dl_kwargs is not None:
+                            self._set_progress("downloading", 50.0, QWEN_IMAGE_21_BASE_REPO)
+                            try:
+                                base_local_dir = snapshot_download(**base_dl_kwargs)
+                            except Exception:
+                                if base_dl_kwargs.pop("local_files_only", None):
+                                    base_local_dir = snapshot_download(**base_dl_kwargs)
+                                else:
+                                    raise
+                    finally:
+                        if watcher_stop is not None:
+                            watcher_stop.set()
+                    self._set_progress("downloading", 100.0, self.model_repo)
+
+                    if is_custom_model:
+                        _cs.validate_safe_model_path(local_dir, "flux", strict_no_unsafe_weights=False)
+                    self._set_progress("downloading", 100.0, self.model_repo)
 
                 self._set_progress("loading_model", 15.0, self.model_repo)
+                is_flux1 = self._is_flux1() or _is_flux_pipeline_dir(local_dir)
                 use_4bit = (
-                    not self._is_prequantized()
-                    and self._is_flux1()
+                    not is_qwen_omni
+                    and not self._is_prequantized()
+                    and is_flux1
                     and torch.cuda.is_available()
                     and (self.quantize == "4bit" or (self.quantize == "auto" and self.vram_gb < 28.0))
                 )
 
-                def _load_pipeline_from_dir(target_dir: str) -> Any:
+                def _load_pipeline_from_dir(target_dir: str, target_base_dir: Optional[str] = None) -> Any:
+                    eff_token = None if is_drive_model else token
+                    if is_qwen_omni:
+                        if QwenImage21Transformer2DModel is None:
+                            raise RuntimeError(
+                                "QwenImage21Transformer2DModel requires diffusers>=0.43.0"
+                            )
+                        pipe_cls_omni = (
+                            QwenImage21Pipeline
+                            if QwenImage21Pipeline is not None
+                            else DiffusionPipeline
+                        )
+                        if pipe_cls_omni is None:
+                            raise RuntimeError(
+                                "QwenImage21Pipeline requires diffusers>=0.43.0"
+                            )
+                        logger.info(
+                            "Loading Qwen-Image 2.1 Uncensored Omni transformer (%s) with base %s",
+                            omni_subfolder,
+                            QWEN_IMAGE_21_BASE_REPO,
+                        )
+                        self._set_progress("loading_model", 35.0, f"transformer ({omni_subfolder})")
+                        t_kwargs_omni: Dict[str, Any] = {
+                            "subfolder": omni_subfolder,
+                            "torch_dtype": dtype,
+                            "token": token,
+                        }
+                        if hub_cache is not None:
+                            t_kwargs_omni["cache_dir"] = hub_cache
+                        transformer = QwenImage21Transformer2DModel.from_pretrained(
+                            target_dir, **t_kwargs_omni
+                        )
+                        self._set_progress(
+                            "loading_model",
+                            75.0,
+                            f"{getattr(pipe_cls_omni, '__name__', 'QwenImage21Pipeline')} ({QWEN_IMAGE_21_BASE_REPO})",
+                        )
+                        pipe_kwargs_omni: Dict[str, Any] = {
+                            "transformer": transformer,
+                            "torch_dtype": dtype,
+                            "token": token,
+                        }
+                        if hub_cache is not None:
+                            pipe_kwargs_omni["cache_dir"] = hub_cache
+                        return pipe_cls_omni.from_pretrained(
+                            target_base_dir or QWEN_IMAGE_21_BASE_REPO, **pipe_kwargs_omni
+                        )
+
                     if use_4bit:
                         logger.info("Applying on-the-fly 4-bit NF4 quantization to FLUX.1 transformer & T5 encoder")
                         t_quant = DiffusersBitsAndBytesConfig(
@@ -707,9 +880,13 @@ class FluxRuntime:
                             "subfolder": "transformer",
                             "quantization_config": t_quant,
                             "torch_dtype": dtype,
-                            "token": token,
+                            "token": eff_token,
                         }
-                        if hub_cache is not None:
+                        if strict_safe:
+                            t_kwargs["use_safetensors"] = True
+                        if is_drive_model:
+                            t_kwargs["local_files_only"] = True
+                        elif hub_cache is not None:
                             t_kwargs["cache_dir"] = hub_cache
                         transformer = FluxTransformer2DModel.from_pretrained(target_dir, **t_kwargs)
                         self._set_progress("loading_model", 65.0, "text_encoder_2 (NF4)")
@@ -717,9 +894,14 @@ class FluxRuntime:
                             "subfolder": "text_encoder_2",
                             "quantization_config": te_quant,
                             "torch_dtype": dtype,
-                            "token": token,
+                            "token": eff_token,
                         }
-                        if hub_cache is not None:
+                        if strict_safe:
+                            te_kwargs["use_safetensors"] = True
+                            te_kwargs["trust_remote_code"] = False
+                        if is_drive_model:
+                            te_kwargs["local_files_only"] = True
+                        elif hub_cache is not None:
                             te_kwargs["cache_dir"] = hub_cache
                         text_encoder_2 = T5EncoderModel.from_pretrained(target_dir, **te_kwargs)
                         self._set_progress("loading_model", 85.0, "FluxPipeline")
@@ -727,15 +909,20 @@ class FluxRuntime:
                             "transformer": transformer,
                             "text_encoder_2": text_encoder_2,
                             "torch_dtype": dtype,
-                            "token": token,
+                            "token": eff_token,
                         }
-                        if hub_cache is not None:
+                        if strict_safe:
+                            pipe_kwargs_4bit["use_safetensors"] = True
+                            pipe_kwargs_4bit["trust_remote_code"] = False
+                        if is_drive_model:
+                            pipe_kwargs_4bit["local_files_only"] = True
+                        elif hub_cache is not None:
                             pipe_kwargs_4bit["cache_dir"] = hub_cache
                         return FluxPipeline.from_pretrained(target_dir, **pipe_kwargs_4bit)
 
                     pipe_cls = (
                         FluxPipeline
-                        if self._is_flux1() or DiffusionPipeline is None
+                        if is_flux1 or DiffusionPipeline is None
                         else DiffusionPipeline
                     )
                     self._set_progress(
@@ -743,16 +930,21 @@ class FluxRuntime:
                         45.0,
                         f"{getattr(pipe_cls, '__name__', 'Pipeline')} ({self.model_repo})",
                     )
-                    pipe_kwargs: Dict[str, Any] = {"torch_dtype": dtype, "token": token}
-                    if hub_cache is not None:
+                    pipe_kwargs: Dict[str, Any] = {"torch_dtype": dtype, "token": eff_token}
+                    if strict_safe:
+                        pipe_kwargs["use_safetensors"] = True
+                        pipe_kwargs["trust_remote_code"] = False
+                    if is_drive_model:
+                        pipe_kwargs["local_files_only"] = True
+                    elif hub_cache is not None:
                         pipe_kwargs["cache_dir"] = hub_cache
-                    if "moss-image" in self.model_repo.lower():
+                    if not strict_safe and "moss-image" in self.model_repo.lower():
                         pipe_kwargs["custom_pipeline"] = "pipeline_moss_image"
                         pipe_kwargs["trust_remote_code"] = True
                     return pipe_cls.from_pretrained(target_dir, **pipe_kwargs)
 
                 try:
-                    self.pipe = _load_pipeline_from_dir(local_dir)
+                    self.pipe = _load_pipeline_from_dir(local_dir, base_local_dir)
                 except Exception as load_exc:
                     err_lower = str(load_exc).lower()
                     corrupted = any(
@@ -765,7 +957,7 @@ class FluxRuntime:
                             "truncated",
                         )
                     )
-                    if not corrupted:
+                    if not corrupted or is_drive_model:
                         raise
                     logger.warning(
                         "Corrupted cached checkpoint detected (%s); purging %s and forcing clean re-download",
@@ -779,8 +971,16 @@ class FluxRuntime:
                         pass
                     dl_kwargs["force_download"] = True
                     local_dir = snapshot_download(**dl_kwargs)
+                    if base_dl_kwargs is not None:
+                        if base_local_dir:
+                            try:
+                                shutil.rmtree(base_local_dir, ignore_errors=True)
+                            except Exception:
+                                pass
+                        base_dl_kwargs["force_download"] = True
+                        base_local_dir = snapshot_download(**base_dl_kwargs)
                     self._set_progress("downloading", 100.0, self.model_repo)
-                    self.pipe = _load_pipeline_from_dir(local_dir)
+                    self.pipe = _load_pipeline_from_dir(local_dir, base_local_dir)
 
                 # Ensure safety checker is completely disabled
                 if hasattr(self.pipe, "safety_checker"):
@@ -821,13 +1021,10 @@ class FluxRuntime:
                     self.loaded = True
                 backing_drive = getattr(self, "_backing_drive_dir", None)
                 eff_root = self.cache_dir or os.environ.get("HF_HOME")
-                if backing_drive and eff_root:
-                    try:
-                        import cache_staging
-
-                        cache_staging.sync_to_drive_async(self.model_repo, eff_root, backing_drive)
-                    except ImportError:
-                        pass
+                if not is_drive_model and backing_drive and eff_root and _cs is not None:
+                    _cs.sync_to_drive_async(self.model_repo, eff_root, backing_drive)
+                    if is_qwen_omni:
+                        _cs.sync_to_drive_async(QWEN_IMAGE_21_BASE_REPO, eff_root, backing_drive)
                 self._set_progress("loading_model", 100.0, self.model_repo)
                 self._set_progress("ready", 100.0, self.model_repo)
                 logger.info("FLUX pipeline ready (safety_checker=disabled, strategy=%s)", strategy)
@@ -902,7 +1099,6 @@ class FluxRuntime:
                 "width": width,
                 "height": height,
                 "num_inference_steps": steps,
-                "guidance_scale": guidance,
                 "num_images_per_prompt": req.n,
                 "generator": generator,
             }
@@ -915,14 +1111,30 @@ class FluxRuntime:
                 p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()
             )
 
+            use_true_cfg = "true_cfg_scale" in sig_params and "guidance_scale" not in sig_params
+            if use_true_cfg:
+                call_kwargs["true_cfg_scale"] = guidance
+            elif not sig_params or "guidance_scale" in sig_params or has_var_kw:
+                call_kwargs["guidance_scale"] = guidance
+
+            if "use_kv_cache" in sig_params:
+                call_kwargs["use_kv_cache"] = True
+
             if req.negative_prompt and req.negative_prompt.strip():
                 if "negative_prompt" in sig_params or has_var_kw:
                     call_kwargs["negative_prompt"] = req.negative_prompt.strip()
+            elif use_true_cfg and guidance > 1.0 and ("negative_prompt" in sig_params or has_var_kw):
+                # QwenImage21Pipeline disables true CFG when negative_prompt is None/empty.
+                call_kwargs["negative_prompt"] = " "
 
             ref_images = decode_reference_images(req.reference_images)
             if ref_images:
                 if "image" in sig_params or has_var_kw:
-                    call_kwargs["image"] = ref_images if len(ref_images) > 1 else ref_images[0]
+                    if use_true_cfg and "output_resolution" in sig_params:
+                        call_kwargs["image"] = ref_images
+                        call_kwargs["output_resolution"] = max(width, height)
+                    else:
+                        call_kwargs["image"] = ref_images if len(ref_images) > 1 else ref_images[0]
                 else:
                     raise ValueError(
                         f"Model '{self.model_repo}' pipeline does not support reference images."

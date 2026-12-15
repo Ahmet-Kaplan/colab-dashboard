@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""OpenAI-compatible FastAPI multi-model Turkish TTS worker on Google Colab.
+"""OpenAI-compatible FastAPI multi-model multilingual TTS worker on Google Colab.
 
-Supported verified Turkish TTS engines (dynamically switchable per request):
-  1. chatterbox-multilingual-tr  (ResembleAI/chatterbox — native Turkish 'tr' + voice cloning)
-  2. coqui-xtts-v2-tr            (coqui/XTTS-v2 — native Turkish 'tr' + voice cloning)
-  3. f5-tts-turkish              (marduk-ra/F5-TTS-Turkish — fine-tuned Turkish + voice cloning)
-  4. mms-tts-tur                 (facebook/mms-tts-tur — Meta VITS Turkish via transformers)
-  5. piper-tr-dfki               (rhasspy/piper-voices — tr_TR-dfki-medium ONNX neural voice)
+Supported verified TTS engines (dynamically switchable per request):
+  1. chatterbox-multilingual-tr  (ResembleAI/chatterbox — 23 languages + voice cloning)
+  2. coqui-xtts-v2-tr            (coqui/XTTS-v2 — 17 languages + voice cloning)
+  3. kokoro-82m                  (hexgrad/Kokoro-82M — 7 languages/locales, 82M fast neural TTS)
+  4. qwen3-tts-1.7b              (Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice — 10 languages, 9 speakers)
+  5. f5-tts-v1-base              (SWivid/F5-TTS — English/Chinese flow-matching + voice cloning)
+  6. f5-tts-turkish              (marduk-ra/F5-TTS-Turkish — fine-tuned Turkish + voice cloning)
+  7. mms-tts-tur                 (facebook/mms-tts-* — 28 verified Meta VITS languages)
+  8. piper-tr-dfki               (rhasspy/piper-voices — 29 verified ONNX neural languages)
 
 Endpoints:
   - GET  /health
   - GET  /v1/models
   - GET  /v1/voices
-  - POST /v1/audio/speech  (returns WAV or MP3 bytes, optional reference_audio_b64 for cloning)
+  - POST /v1/audio/speech  (returns WAV or MP3 bytes, optional language and reference_audio_b64)
 """
 
 from __future__ import annotations
@@ -364,8 +367,12 @@ def collect_system_resources() -> Dict[str, Any]:
 ENGINE_PIP_PACKAGES: Dict[str, Tuple[str, Optional[str]]] = {
     "chatterbox": ("chatterbox", "chatterbox-tts"),
     "xtts_v2": ("TTS", "coqui-tts"),
+    "kokoro": ("kokoro", "kokoro"),
+    "qwen3_tts": ("qwen_tts", "qwen-tts"),
     "f5_tts_tr": ("f5_tts", "f5-tts"),
+    "f5_tts_v1": ("f5_tts", "f5-tts"),
     "piper_tr": ("piper", "piper-tts"),
+    "custom_piper": ("piper", "piper-tts"),
     "mms_tur": ("transformers", None),
 }
 
@@ -402,6 +409,16 @@ ENGINE_ALIASES: Dict[str, str] = {
     "coqui/xtts-v2": "xtts_v2",
     "xtts_v2": "xtts_v2",
     "xtts-v2": "xtts_v2",
+    "kokoro-82m": "kokoro",
+    "hexgrad/kokoro-82m": "kokoro",
+    "kokoro": "kokoro",
+    "qwen3-tts-1.7b": "qwen3_tts",
+    "qwen/qwen3-tts-12hz-1.7b-customvoice": "qwen3_tts",
+    "qwen3-tts": "qwen3_tts",
+    "qwen3_tts": "qwen3_tts",
+    "f5-tts-v1-base": "f5_tts_v1",
+    "swivid/f5-tts": "f5_tts_v1",
+    "f5_tts_v1": "f5_tts_v1",
     "f5-tts-turkish": "f5_tts_tr",
     "marduk-ra/f5-tts-turkish": "f5_tts_tr",
     "f5_tts_tr": "f5_tts_tr",
@@ -414,21 +431,310 @@ ENGINE_ALIASES: Dict[str, str] = {
     "tr_tr-dfki-medium": "piper_tr",
 }
 
+LANGUAGE_LABELS: Dict[str, Dict[str, str]] = {
+    "tr": {"en": "Turkish", "tr": "Türkçe"},
+    "en": {"en": "English", "tr": "İngilizce"},
+    "en-gb": {"en": "English (UK)", "tr": "İngilizce (Birleşik Krallık)"},
+    "de": {"en": "German", "tr": "Almanca"},
+    "fr": {"en": "French", "tr": "Fransızca"},
+    "es": {"en": "Spanish", "tr": "İspanyolca"},
+    "it": {"en": "Italian", "tr": "İtalyanca"},
+    "pt": {"en": "Portuguese", "tr": "Portekizce"},
+    "ru": {"en": "Russian", "tr": "Rusça"},
+    "ar": {"en": "Arabic", "tr": "Arapça"},
+    "zh": {"en": "Chinese", "tr": "Çince"},
+    "ja": {"en": "Japanese", "tr": "Japonca"},
+    "ko": {"en": "Korean", "tr": "Korece"},
+    "hi": {"en": "Hindi", "tr": "Hintçe"},
+    "nl": {"en": "Dutch", "tr": "Felemenkçe"},
+    "pl": {"en": "Polish", "tr": "Lehçe"},
+    "sv": {"en": "Swedish", "tr": "İsveççe"},
+    "no": {"en": "Norwegian", "tr": "Norveççe"},
+    "da": {"en": "Danish", "tr": "Danca"},
+    "fi": {"en": "Finnish", "tr": "Fince"},
+    "cs": {"en": "Czech", "tr": "Çekçe"},
+    "hu": {"en": "Hungarian", "tr": "Macarca"},
+    "ro": {"en": "Romanian", "tr": "Rumence"},
+    "uk": {"en": "Ukrainian", "tr": "Ukraynaca"},
+    "el": {"en": "Greek", "tr": "Yunanca"},
+    "he": {"en": "Hebrew", "tr": "İbranice"},
+    "fa": {"en": "Persian", "tr": "Farsça"},
+    "vi": {"en": "Vietnamese", "tr": "Vietnamca"},
+    "id": {"en": "Indonesian", "tr": "Endonezce"},
+    "th": {"en": "Thai", "tr": "Tayca"},
+    "ms": {"en": "Malay", "tr": "Malayca"},
+    "ca": {"en": "Catalan", "tr": "Katalanca"},
+    "bg": {"en": "Bulgarian", "tr": "Bulgarca"},
+    "sr": {"en": "Serbian", "tr": "Sırpça"},
+    "sk": {"en": "Slovak", "tr": "Slovakça"},
+    "sl": {"en": "Slovenian", "tr": "Slovence"},
+    "sw": {"en": "Swahili", "tr": "Svahili"},
+    "az": {"en": "Azerbaijani", "tr": "Azerice"},
+}
+
+LANGUAGE_ALIASES: Dict[str, str] = {
+    "tr-tr": "tr",
+    "tur": "tr",
+    "turkish": "tr",
+    "türkçe": "tr",
+    "en-us": "en",
+    "eng": "en",
+    "english": "en",
+    "american": "en",
+    "en-uk": "en-gb",
+    "british": "en-gb",
+    "zh-cn": "zh",
+    "zh-hans": "zh",
+    "zh-sg": "zh",
+    "cmn": "zh",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "de-de": "de",
+    "deu": "de",
+    "german": "de",
+    "fr-fr": "fr",
+    "fr-ca": "fr",
+    "fra": "fr",
+    "french": "fr",
+    "es-es": "es",
+    "es-mx": "es",
+    "spa": "es",
+    "spanish": "es",
+    "it-it": "it",
+    "ita": "it",
+    "italian": "it",
+    "pt-br": "pt",
+    "pt-pt": "pt",
+    "por": "pt",
+    "portuguese": "pt",
+    "ru-ru": "ru",
+    "rus": "ru",
+    "russian": "ru",
+    "ar-sa": "ar",
+    "ar-eg": "ar",
+    "ara": "ar",
+    "arabic": "ar",
+    "ja-jp": "ja",
+    "jpn": "ja",
+    "japanese": "ja",
+    "ko-kr": "ko",
+    "kor": "ko",
+    "korean": "ko",
+    "hi-in": "hi",
+    "hin": "hi",
+    "hindi": "hi",
+    "nl-nl": "nl",
+    "nld": "nl",
+    "dutch": "nl",
+    "pl-pl": "pl",
+    "pol": "pl",
+    "polish": "pl",
+    "nb": "no",
+    "nn": "no",
+    "no-no": "no",
+    "norwegian": "no",
+    "sv-se": "sv",
+    "swe": "sv",
+    "swedish": "sv",
+    "da-dk": "da",
+    "danish": "da",
+    "fi-fi": "fi",
+    "fin": "fi",
+    "finnish": "fi",
+    "cs-cz": "cs",
+    "czech": "cs",
+    "hu-hu": "hu",
+    "hun": "hu",
+    "hungarian": "hu",
+    "ro-ro": "ro",
+    "ron": "ro",
+    "romanian": "ro",
+    "uk-ua": "uk",
+    "ukr": "uk",
+    "ukrainian": "uk",
+    "el-gr": "el",
+    "ell": "el",
+    "greek": "el",
+    "he-il": "he",
+    "heb": "he",
+    "hebrew": "he",
+    "fa-ir": "fa",
+    "fas": "fa",
+    "persian": "fa",
+    "vi-vn": "vi",
+    "vie": "vi",
+    "vietnamese": "vi",
+    "id-id": "id",
+    "ind": "id",
+    "indonesian": "id",
+    "th-th": "th",
+    "tha": "th",
+    "thai": "th",
+    "ms-my": "ms",
+    "zlm": "ms",
+    "malay": "ms",
+    "ca-es": "ca",
+    "cat": "ca",
+    "catalan": "ca",
+    "bg-bg": "bg",
+    "bul": "bg",
+    "bulgarian": "bg",
+    "sr-rs": "sr",
+    "serbian": "sr",
+    "sk-sk": "sk",
+    "slovak": "sk",
+    "sl-si": "sl",
+    "slovenian": "sl",
+    "sw-ke": "sw",
+    "swh": "sw",
+    "swahili": "sw",
+    "az-az": "az",
+    "azj": "az",
+    "azerbaijani": "az",
+}
+
+CHATTERBOX_LANGUAGES: List[str] = [
+    "tr", "en", "ar", "da", "de", "el", "es", "fi", "fr", "he", "hi",
+    "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "ru", "sv", "sw", "zh",
+]
+
+XTTS_LANGUAGES: List[str] = [
+    "tr", "en", "es", "fr", "de", "it", "pt", "pl", "ru", "nl",
+    "cs", "ar", "zh", "hu", "ko", "ja", "hi",
+]
+XTTS_API_LANG_MAP: Dict[str, str] = {"zh": "zh-cn"}
+
+KOKORO_LANG_CONFIG: Dict[str, Dict[str, Any]] = {
+    "en": {
+        "lang_code": "a",
+        "voices": [
+            "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova",
+            "af_aoede", "am_adam", "am_michael", "am_fenrir", "am_puck",
+        ],
+    },
+    "en-gb": {
+        "lang_code": "b",
+        "voices": [
+            "bf_emma", "bf_isabella", "bf_alice", "bf_lily",
+            "bm_george", "bm_lewis", "bm_daniel", "bm_fable",
+        ],
+    },
+    "es": {"lang_code": "e", "voices": ["ef_dora", "em_alex", "em_santa"]},
+    "fr": {"lang_code": "f", "voices": ["ff_siwis"]},
+    "hi": {"lang_code": "h", "voices": ["hf_alpha", "hf_beta", "hm_omega", "hm_psi"]},
+    "it": {"lang_code": "i", "voices": ["if_sara", "im_nicola"]},
+    "pt": {"lang_code": "p", "voices": ["pf_dora", "pm_alex", "pm_santa"]},
+}
+KOKORO_LANGUAGES: List[str] = list(KOKORO_LANG_CONFIG.keys())
+KOKORO_ALL_VOICES: List[str] = [
+    v for cfg in KOKORO_LANG_CONFIG.values() for v in cfg["voices"]
+]
+
+QWEN3_TTS_LANG_MAP: Dict[str, str] = {
+    "en": "English",
+    "zh": "Chinese",
+    "de": "German",
+    "es": "Spanish",
+    "fr": "French",
+    "it": "Italian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "pt": "Portuguese",
+    "ru": "Russian",
+}
+QWEN3_TTS_LANGUAGES: List[str] = list(QWEN3_TTS_LANG_MAP.keys())
+QWEN3_TTS_SPEAKERS: List[str] = [
+    "Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ono_Anna", "Sohee",
+]
+QWEN3_TTS_SPEAKER_LOOKUP: Dict[str, str] = {s.lower(): s for s in QWEN3_TTS_SPEAKERS}
+
+F5_V1_LANGUAGES: List[str] = ["en", "zh"]
+F5_TR_LANGUAGES: List[str] = ["tr"]
+
+MMS_LANG_REPOS: Dict[str, str] = {
+    "tr": "facebook/mms-tts-tur",
+    "en": "facebook/mms-tts-eng",
+    "ar": "facebook/mms-tts-ara",
+    "az": "facebook/mms-tts-azj-script_latin",
+    "bg": "facebook/mms-tts-bul",
+    "ca": "facebook/mms-tts-cat",
+    "de": "facebook/mms-tts-deu",
+    "el": "facebook/mms-tts-ell",
+    "es": "facebook/mms-tts-spa",
+    "fa": "facebook/mms-tts-fas",
+    "fi": "facebook/mms-tts-fin",
+    "fr": "facebook/mms-tts-fra",
+    "he": "facebook/mms-tts-heb",
+    "hi": "facebook/mms-tts-hin",
+    "hu": "facebook/mms-tts-hun",
+    "id": "facebook/mms-tts-ind",
+    "ko": "facebook/mms-tts-kor",
+    "ms": "facebook/mms-tts-zlm",
+    "nl": "facebook/mms-tts-nld",
+    "pl": "facebook/mms-tts-pol",
+    "pt": "facebook/mms-tts-por",
+    "ro": "facebook/mms-tts-ron",
+    "ru": "facebook/mms-tts-rus",
+    "sv": "facebook/mms-tts-swe",
+    "sw": "facebook/mms-tts-swh",
+    "th": "facebook/mms-tts-tha",
+    "uk": "facebook/mms-tts-ukr",
+    "vi": "facebook/mms-tts-vie",
+}
+MMS_LANGUAGES: List[str] = list(MMS_LANG_REPOS.keys())
+
+PIPER_LANG_VOICES: Dict[str, Tuple[str, str, str]] = {
+    "tr": ("tr_TR-dfki-medium", "tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx", "tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx.json"),
+    "en": ("en_US-lessac-medium", "en/en_US/lessac/medium/en_US-lessac-medium.onnx", "en/en_US/lessac/medium/en_US-lessac-medium.onnx.json"),
+    "ar": ("ar_JO-kareem-medium", "ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx", "ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx.json"),
+    "bg": ("bg_BG-dimitar-medium", "bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx", "bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx.json"),
+    "ca": ("ca_ES-upc_ona-medium", "ca/ca_ES/upc_ona/medium/ca_ES-upc_ona-medium.onnx", "ca/ca_ES/upc_ona/medium/ca_ES-upc_ona-medium.onnx.json"),
+    "cs": ("cs_CZ-jirka-medium", "cs/cs_CZ/jirka/medium/cs_CZ-jirka-medium.onnx", "cs/cs_CZ/jirka/medium/cs_CZ-jirka-medium.onnx.json"),
+    "da": ("da_DK-talesyntese-medium", "da/da_DK/talesyntese/medium/da_DK-talesyntese-medium.onnx", "da/da_DK/talesyntese/medium/da_DK-talesyntese-medium.onnx.json"),
+    "de": ("de_DE-thorsten-medium", "de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx", "de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx.json"),
+    "el": ("el_GR-rapunzelina-low", "el/el_GR/rapunzelina/low/el_GR-rapunzelina-low.onnx", "el/el_GR/rapunzelina/low/el_GR-rapunzelina-low.onnx.json"),
+    "es": ("es_ES-davefx-medium", "es/es_ES/davefx/medium/es_ES-davefx-medium.onnx", "es/es_ES/davefx/medium/es_ES-davefx-medium.onnx.json"),
+    "fa": ("fa_IR-amir-medium", "fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx", "fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx.json"),
+    "fi": ("fi_FI-harri-medium", "fi/fi_FI/harri/medium/fi_FI-harri-medium.onnx", "fi/fi_FI/harri/medium/fi_FI-harri-medium.onnx.json"),
+    "fr": ("fr_FR-siwis-medium", "fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx", "fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json"),
+    "hu": ("hu_HU-anna-medium", "hu/hu_HU/anna/medium/hu_HU-anna-medium.onnx", "hu/hu_HU/anna/medium/hu_HU-anna-medium.onnx.json"),
+    "it": ("it_IT-paola-medium", "it/it_IT/paola/medium/it_IT-paola-medium.onnx", "it/it_IT/paola/medium/it_IT-paola-medium.onnx.json"),
+    "nl": ("nl_NL-mls-medium", "nl/nl_NL/mls/medium/nl_NL-mls-medium.onnx", "nl/nl_NL/mls/medium/nl_NL-mls-medium.onnx.json"),
+    "no": ("no_NO-talesyntese-medium", "no/no_NO/talesyntese/medium/no_NO-talesyntese-medium.onnx", "no/no_NO/talesyntese/medium/no_NO-talesyntese-medium.onnx.json"),
+    "pl": ("pl_PL-gosia-medium", "pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx", "pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx.json"),
+    "pt": ("pt_BR-faber-medium", "pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx", "pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json"),
+    "ro": ("ro_RO-mihai-medium", "ro/ro_RO/mihai/medium/ro_RO-mihai-medium.onnx", "ro/ro_RO/mihai/medium/ro_RO-mihai-medium.onnx.json"),
+    "ru": ("ru_RU-denis-medium", "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx", "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json"),
+    "sk": ("sk_SK-lili-medium", "sk/sk_SK/lili/medium/sk_SK-lili-medium.onnx", "sk/sk_SK/lili/medium/sk_SK-lili-medium.onnx.json"),
+    "sl": ("sl_SI-artur-medium", "sl/sl_SI/artur/medium/sl_SI-artur-medium.onnx", "sl/sl_SI/artur/medium/sl_SI-artur-medium.onnx.json"),
+    "sr": ("sr_RS-serbski_institut-medium", "sr/sr_RS/serbski_institut/medium/sr_RS-serbski_institut-medium.onnx", "sr/sr_RS/serbski_institut/medium/sr_RS-serbski_institut-medium.onnx.json"),
+    "sv": ("sv_SE-nst-medium", "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx", "sv/sv_SE/nst/medium/sv_SE-nst-medium.onnx.json"),
+    "sw": ("sw_CD-lanfrica-medium", "sw/sw_CD/lanfrica/medium/sw_CD-lanfrica-medium.onnx", "sw/sw_CD/lanfrica/medium/sw_CD-lanfrica-medium.onnx.json"),
+    "uk": ("uk_UA-ukrainian_tts-medium", "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx", "uk/uk_UA/ukrainian_tts/medium/uk_UA-ukrainian_tts-medium.onnx.json"),
+    "vi": ("vi_VN-vais1000-medium", "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx", "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx.json"),
+    "zh": ("zh_CN-huayan-medium", "zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx", "zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx.json"),
+}
+PIPER_LANGUAGES: List[str] = list(PIPER_LANG_VOICES.keys())
+
 CATALOG_MODELS: List[Dict[str, Any]] = [
     {
         "id": "chatterbox-multilingual-tr",
-        "name": "Chatterbox Multilingual (Turkish + Voice Clone)",
+        "name": "Chatterbox Multilingual (23 Languages + Voice Clone)",
         "hf_repo": "ResembleAI/chatterbox",
         "engine": "chatterbox",
         "supports_voice_clone": True,
+        "default_language": "tr",
+        "supported_languages": CHATTERBOX_LANGUAGES,
         "voices": ["default"],
     },
     {
         "id": "coqui-xtts-v2-tr",
-        "name": "Coqui XTTS-v2 (Turkish + Voice Clone)",
+        "name": "Coqui XTTS-v2 (17 Languages + Voice Clone)",
         "hf_repo": "coqui/XTTS-v2",
         "engine": "xtts_v2",
         "supports_voice_clone": True,
+        "default_language": "tr",
+        "supported_languages": XTTS_LANGUAGES,
         "voices": [
             "Claribel Dervla",
             "Daisy Studious",
@@ -441,59 +747,154 @@ CATALOG_MODELS: List[Dict[str, Any]] = [
         ],
     },
     {
+        "id": "kokoro-82m",
+        "name": "Kokoro-82M (Fast Multilingual Neural TTS)",
+        "hf_repo": "hexgrad/Kokoro-82M",
+        "engine": "kokoro",
+        "supports_voice_clone": False,
+        "default_language": "en",
+        "supported_languages": KOKORO_LANGUAGES,
+        "voices": KOKORO_ALL_VOICES,
+        "voices_by_language": {lang: cfg["voices"] for lang, cfg in KOKORO_LANG_CONFIG.items()},
+    },
+    {
+        "id": "qwen3-tts-1.7b",
+        "name": "Qwen3-TTS 1.7B CustomVoice (10 Languages)",
+        "hf_repo": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "engine": "qwen3_tts",
+        "supports_voice_clone": False,
+        "default_language": "en",
+        "supported_languages": QWEN3_TTS_LANGUAGES,
+        "voices": QWEN3_TTS_SPEAKERS,
+    },
+    {
+        "id": "f5-tts-v1-base",
+        "name": "F5-TTS v1 Base (EN/ZH + Voice Clone)",
+        "hf_repo": "SWivid/F5-TTS",
+        "engine": "f5_tts_v1",
+        "supports_voice_clone": True,
+        "default_language": "en",
+        "supported_languages": F5_V1_LANGUAGES,
+        "voices": ["default"],
+    },
+    {
         "id": "f5-tts-turkish",
         "name": "F5-TTS Turkish (Fine-Tuned + Voice Clone)",
         "hf_repo": "marduk-ra/F5-TTS-Turkish",
         "engine": "f5_tts_tr",
         "supports_voice_clone": True,
+        "default_language": "tr",
+        "supported_languages": F5_TR_LANGUAGES,
         "voices": ["default"],
     },
     {
         "id": "mms-tts-tur",
-        "name": "Meta MMS-TTS Turkish (Fast VITS)",
+        "name": "Meta MMS-TTS (28 Languages, Fast VITS)",
         "hf_repo": "facebook/mms-tts-tur",
         "engine": "mms_tur",
         "supports_voice_clone": False,
+        "default_language": "tr",
+        "supported_languages": MMS_LANGUAGES,
         "voices": ["mms-tur"],
+        "voices_by_language": {lang: [f"mms-{repo.split('mms-tts-', 1)[-1]}"] for lang, repo in MMS_LANG_REPOS.items()},
     },
     {
         "id": "piper-tr-dfki",
-        "name": "Piper Turkish (DFKI Medium ONNX)",
+        "name": "Piper Neural ONNX (29 Languages)",
         "hf_repo": "rhasspy/piper-voices",
         "engine": "piper_tr",
         "supports_voice_clone": False,
-        "voices": ["tr_TR-dfki-medium"],
+        "default_language": "tr",
+        "supported_languages": PIPER_LANGUAGES,
+        "voices": [entry[0] for entry in PIPER_LANG_VOICES.values()],
+        "voices_by_language": {lang: [entry[0]] for lang, entry in PIPER_LANG_VOICES.items()},
     },
 ]
+
+CATALOG_BY_ENGINE: Dict[str, Dict[str, Any]] = {m["engine"]: m for m in CATALOG_MODELS}
+GENERIC_VOICE_ALIASES = {"", "default", "default_tr", "alloy"}
 
 
 class SpeechRequest(BaseModel):
     model: Optional[str] = None
     input: str = Field(..., min_length=1)
     voice: Optional[str] = "default"
+    language: Optional[str] = None
     response_format: str = Field(default="wav")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     reference_audio_b64: Optional[str] = None
     reference_text: Optional[str] = None
 
 
+def _is_custom_tts_target(raw: str, default_model: str) -> bool:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return False
+    if cleaned.startswith("drive:") or cleaned.startswith("/content/drive/MyDrive/"):
+        return True
+    env_source = (os.environ.get("MODEL_SOURCE") or "").strip().lower()
+    env_custom = (os.environ.get("MODEL_IS_CUSTOM") or "").strip().lower() in ("1", "true", "yes")
+    env_drive_path = (os.environ.get("MODEL_DRIVE_PATH") or "").strip()
+    env_model_id = (os.environ.get("MODEL_ID") or "").strip().lower()
+    is_default_match = (
+        cleaned.lower() == (default_model or "").strip().lower()
+        or (bool(env_model_id) and cleaned.lower() == env_model_id)
+    )
+    if is_default_match and (env_source == "google_drive" or bool(env_drive_path) or env_custom):
+        return True
+    return False
+
+
 def resolve_engine(model_name: Optional[str], default_model: str) -> str:
-    raw = (model_name or default_model).strip().lower()
+    raw_orig = (model_name or default_model).strip()
+    if _is_custom_tts_target(raw_orig, default_model):
+        return "custom_model"
+    raw = raw_orig.lower()
     if raw in ENGINE_ALIASES:
         return ENGINE_ALIASES[raw]
+    if "kokoro" in raw:
+        return "kokoro"
+    if "qwen3-tts" in raw or "qwen3_tts" in raw or ("qwen" in raw and "tts" in raw):
+        return "qwen3_tts"
     if "chatterbox" in raw:
         return "chatterbox"
     if "xtts" in raw:
         return "xtts_v2"
     if "f5" in raw:
+        if "turk" in raw or "marduk" in raw or "_tr" in raw or "-tr" in raw:
+            return "f5_tts_tr"
+        if "v1" in raw or "base" in raw or "swivid" in raw:
+            return "f5_tts_v1"
         return "f5_tts_tr"
     if "mms" in raw:
         return "mms_tur"
     if "piper" in raw or "dfki" in raw:
         return "piper_tr"
+    supported_ids = ", ".join(m["id"] for m in CATALOG_MODELS)
+    raise ValueError(f"Unknown Turkish TTS model '{model_name}'. Supported: {supported_ids}")
+
+
+def resolve_language(engine: str, requested: Optional[str]) -> str:
+    entry = CATALOG_BY_ENGINE.get(engine)
+    if entry is None:
+        raise ValueError(f"Unsupported engine: {engine}")
+    supported: List[str] = entry["supported_languages"]
+    default_lang: str = entry["default_language"]
+    if requested is None or not requested.strip():
+        return default_lang
+    norm = requested.strip().lower().replace("_", "-")
+    if norm in supported:
+        return norm
+    aliased = LANGUAGE_ALIASES.get(norm)
+    if aliased and aliased in supported:
+        return aliased
+    # Fallback from regional tag (e.g. "en-gb" -> "en", "sv-se" -> "sv")
+    base = (aliased or norm).split("-", 1)[0]
+    if base in supported:
+        return base
     raise ValueError(
-        f"Unknown Turkish TTS model '{model_name}'. Supported: "
-        "chatterbox-multilingual-tr, coqui-xtts-v2-tr, f5-tts-turkish, mms-tts-tur, piper-tr-dfki"
+        f"Unsupported language '{requested}' for model '{entry['id']}'. "
+        f"Supported languages: {', '.join(supported)}"
     )
 
 
@@ -532,6 +933,22 @@ def decode_reference_audio(b64_data: str) -> str:
     return tmp.name
 
 
+def _default_variant_for_engine(engine: str) -> Optional[str]:
+    if engine == "mms_tur":
+        return MMS_LANG_REPOS["tr"]
+    if engine == "piper_tr":
+        return PIPER_LANG_VOICES["tr"][0]
+    return None
+
+
+def _piper_spec_for_variant(variant: Optional[str]) -> Tuple[str, str, str]:
+    if variant:
+        for spec in PIPER_LANG_VOICES.values():
+            if spec[0] == variant:
+                return spec
+    return PIPER_LANG_VOICES["tr"]
+
+
 class TurkishTTSManager:
     def __init__(
         self,
@@ -543,6 +960,8 @@ class TurkishTTSManager:
         self.lazy_mode = lazy_mode
         self.cache_dir = (cache_dir or "").strip() or None
         self.active_engine: Optional[str] = None
+        self.active_variant: Optional[str] = None
+        self.custom_format: Optional[str] = None
         self.engine_obj: Any = None
         self.device: str = "cuda" if torch.cuda.is_available() else "cpu"
         self.loaded: bool = False
@@ -595,6 +1014,7 @@ class TurkishTTSManager:
             "device": self.device,
             "default_model": self.default_model,
             "active_engine": self.active_engine,
+            "active_variant": self.active_variant,
             "available_engines": [m["id"] for m in CATALOG_MODELS],
             "resources": collect_system_resources(),
         }
@@ -624,6 +1044,8 @@ class TurkishTTSManager:
             logger.info("Unloading TTS engine: %s", self.active_engine)
             self.engine_obj = None
             self.active_engine = None
+            self.active_variant = None
+            self.custom_format = None
             with self._progress_lock:
                 self.loaded = False
             gc.collect()
@@ -663,15 +1085,28 @@ class TurkishTTSManager:
             return configure_cache_dirs(env_home)
         return None
 
-    def _load_engine_unlocked(self, engine: str) -> Any:
+    def _load_engine_unlocked(self, engine: str, variant: Optional[str] = None) -> Any:
+        default_variant = _default_variant_for_engine(engine)
+        effective_variant = variant or default_variant
         if self.active_engine == engine and self.engine_obj is not None:
-            return self.engine_obj
+            if (
+                effective_variant is None
+                or self.active_variant == effective_variant
+                or (self.active_variant is None and effective_variant == default_variant)
+            ):
+                return self.engine_obj
 
         self._unload_current()
         with self._progress_lock:
             self.error = None
         hub_cache = self._resolve_hub_cache_dir()
-        logger.info("Loading Turkish TTS engine '%s' on %s (cache_dir=%s)", engine, self.device, hub_cache)
+        logger.info(
+            "Loading TTS engine '%s' (variant=%s) on %s (cache_dir=%s)",
+            engine,
+            effective_variant,
+            self.device,
+            hub_cache,
+        )
 
         try:
             self._set_progress("loading_model", 5.0, f"Checking dependencies for {engine}")
@@ -680,10 +1115,14 @@ class TurkishTTSManager:
 
             backing_drive = getattr(self, "_backing_drive_dir", None)
             eff_root = self.cache_dir or os.environ.get("HF_HOME")
+            mms_repo = effective_variant if engine == "mms_tur" and effective_variant else MMS_LANG_REPOS["tr"]
             engine_repos = {
                 "chatterbox": ["ResembleAI/chatterbox"],
+                "kokoro": ["hexgrad/Kokoro-82M"],
+                "qwen3_tts": ["Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"],
+                "f5_tts_v1": ["SWivid/F5-TTS", "charactr/vocos-mel-24khz"],
                 "f5_tts_tr": ["marduk-ra/F5-TTS-Turkish", "charactr/vocos-mel-24khz"],
-                "mms_tur": ["facebook/mms-tts-tur"],
+                "mms_tur": [mms_repo],
                 "piper_tr": ["rhasspy/piper-voices"],
             }.get(engine, [])
             if backing_drive and eff_root:
@@ -737,11 +1176,111 @@ class TurkishTTSManager:
                 self.engine_obj = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(self.device)
                 self._set_progress("downloading", 100.0, "coqui/XTTS-v2")
 
-            elif engine == "f5_tts_tr":
+            elif engine == "kokoro":
+                from huggingface_hub import snapshot_download
+                from kokoro import KModel, KPipeline
+
+                dl_kwargs = {"repo_id": "hexgrad/Kokoro-82M"}
+                if hub_cache is not None:
+                    dl_kwargs["cache_dir"] = hub_cache
+                if tqdm_cls is not None:
+                    dl_kwargs["tqdm_class"] = tqdm_cls
+                snapshot_download(**dl_kwargs)
+                self._set_progress("downloading", 100.0, "hexgrad/Kokoro-82M")
+                self._set_progress("loading_model", 35.0, "hexgrad/Kokoro-82M")
+
+                kmodel = KModel(repo_id="hexgrad/Kokoro-82M").to(self.device).eval()
+                default_pipe = KPipeline(
+                    lang_code="a",
+                    repo_id="hexgrad/Kokoro-82M",
+                    model=kmodel,
+                )
+                self.engine_obj = {"model": kmodel, "pipelines": {"a": default_pipe}}
+
+            elif engine == "qwen3_tts":
+                from huggingface_hub import snapshot_download
+                from qwen_tts import Qwen3TTSModel
+
+                repo_id = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+                dl_kwargs = {"repo_id": repo_id}
+                if hub_cache is not None:
+                    dl_kwargs["cache_dir"] = hub_cache
+                if tqdm_cls is not None:
+                    dl_kwargs["tqdm_class"] = tqdm_cls
+                local_dir = snapshot_download(**dl_kwargs)
+                self._set_progress("downloading", 100.0, repo_id)
+                self._set_progress("loading_model", 35.0, repo_id)
+
+                load_kwargs: Dict[str, Any] = {}
+                if self.device == "cuda":
+                    load_kwargs["device_map"] = "cuda:0"
+                    bf16_ok = (
+                        hasattr(torch, "cuda")
+                        and callable(getattr(torch.cuda, "is_bf16_supported", None))
+                        and torch.cuda.is_bf16_supported()
+                    )
+                    load_kwargs["dtype"] = getattr(torch, "bfloat16", None) if bf16_ok else getattr(torch, "float16", None)
+                else:
+                    load_kwargs["device_map"] = "cpu"
+                    load_kwargs["dtype"] = getattr(torch, "float32", None)
+                if load_kwargs.get("dtype") is None:
+                    load_kwargs.pop("dtype", None)
+                self.engine_obj = Qwen3TTSModel.from_pretrained(local_dir, **load_kwargs)
+
+            elif engine == "f5_tts_v1":
                 from f5_tts.api import F5TTS
                 from huggingface_hub import hf_hub_download
 
                 hub_dl_kwargs: Dict[str, Any] = {}
+                if hub_cache is not None:
+                    hub_dl_kwargs["cache_dir"] = hub_cache
+                self._set_progress("downloading", 15.0, "F5TTS_v1_Base/model_1250000.safetensors")
+                ckpt_path = hf_hub_download(
+                    repo_id="SWivid/F5-TTS",
+                    filename="F5TTS_v1_Base/model_1250000.safetensors",
+                    **hub_dl_kwargs,
+                )
+                self._set_progress("downloading", 85.0, "F5TTS_v1_Base/vocab.txt")
+                vocab_path = hf_hub_download(
+                    repo_id="SWivid/F5-TTS",
+                    filename="F5TTS_v1_Base/vocab.txt",
+                    **hub_dl_kwargs,
+                )
+                self._set_progress("downloading", 100.0, "SWivid/F5-TTS")
+                self._set_progress("loading_model", 30.0, "SWivid/F5-TTS")
+                try:
+                    self.engine_obj = F5TTS(
+                        model="F5TTS_v1_Base",
+                        ckpt_file=ckpt_path,
+                        vocab_file=vocab_path,
+                        device=self.device,
+                    )
+                except Exception as f5_exc:
+                    err_lower = str(f5_exc).lower()
+                    if any(
+                        n in err_lower
+                        for n in ("safetensor", "truncated", "unexpected eof", "deserializing")
+                    ):
+                        ckpt_path = hf_hub_download(
+                            repo_id="SWivid/F5-TTS",
+                            filename="F5TTS_v1_Base/model_1250000.safetensors",
+                            force_download=True,
+                            **hub_dl_kwargs,
+                        )
+                        self.engine_obj = F5TTS(
+                            model="F5TTS_v1_Base",
+                            ckpt_file=ckpt_path,
+                            vocab_file=vocab_path,
+                            device=self.device,
+                        )
+                    else:
+                        raise
+
+            elif engine == "f5_tts_tr":
+                from f5_tts.api import F5TTS
+                from huggingface_hub import hf_hub_download
+
+                hub_dl_kwargs = {}
                 if hub_cache is not None:
                     hub_dl_kwargs["cache_dir"] = hub_cache
                 self._set_progress("downloading", 15.0, "f5_tts_turkish_1000000.safetensors")
@@ -788,14 +1327,14 @@ class TurkishTTSManager:
                 from huggingface_hub import snapshot_download
                 from transformers import AutoTokenizer, VitsModel
 
-                dl_kwargs = {"repo_id": "facebook/mms-tts-tur"}
+                dl_kwargs = {"repo_id": mms_repo}
                 if hub_cache is not None:
                     dl_kwargs["cache_dir"] = hub_cache
                 if tqdm_cls is not None:
                     dl_kwargs["tqdm_class"] = tqdm_cls
                 local_dir = snapshot_download(**dl_kwargs)
-                self._set_progress("downloading", 100.0, "facebook/mms-tts-tur")
-                self._set_progress("loading_model", 35.0, "facebook/mms-tts-tur")
+                self._set_progress("downloading", 100.0, mms_repo)
+                self._set_progress("loading_model", 35.0, mms_repo)
 
                 pt_kwargs: Dict[str, Any] = {}
                 if hub_cache is not None:
@@ -809,29 +1348,90 @@ class TurkishTTSManager:
                 from huggingface_hub import hf_hub_download
                 from piper import PiperVoice
 
+                voice_id, onnx_rel, json_rel = _piper_spec_for_variant(effective_variant)
                 hub_dl_kwargs = {}
                 if hub_cache is not None:
                     hub_dl_kwargs["cache_dir"] = hub_cache
-                self._set_progress("downloading", 25.0, "tr_TR-dfki-medium.onnx")
+                self._set_progress("downloading", 25.0, f"{voice_id}.onnx")
                 onnx_path = hf_hub_download(
                     repo_id="rhasspy/piper-voices",
-                    filename="tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx",
+                    filename=onnx_rel,
                     **hub_dl_kwargs,
                 )
-                self._set_progress("downloading", 85.0, "tr_TR-dfki-medium.onnx.json")
+                self._set_progress("downloading", 85.0, f"{voice_id}.onnx.json")
                 hf_hub_download(
                     repo_id="rhasspy/piper-voices",
-                    filename="tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx.json",
+                    filename=json_rel,
                     **hub_dl_kwargs,
                 )
-                self._set_progress("downloading", 100.0, "tr_TR-dfki-medium")
-                self._set_progress("loading_model", 40.0, "tr_TR-dfki-medium")
+                self._set_progress("downloading", 100.0, voice_id)
+                self._set_progress("loading_model", 40.0, voice_id)
                 self.engine_obj = PiperVoice.load(onnx_path)
+
+            elif engine == "custom_model":
+                import cache_staging as _cs
+
+                is_drive = _cs.is_drive_model_request(self.default_model)
+                token = os.environ.get("HF_TOKEN") or None
+                if is_drive:
+                    self._set_progress("loading_model", 15.0, f"Verifying Drive model: {self.default_model}")
+                    local_target = _cs.resolve_safe_drive_model_path(self.default_model)
+                    fmt, resolved_target = _cs.validate_safe_model_path(
+                        local_target, "tts_tr", strict_no_unsafe_weights=True
+                    )
+                    self._set_progress("downloading", 100.0, self.default_model)
+                else:
+                    from huggingface_hub import snapshot_download
+
+                    dl_kwargs = {
+                        "repo_id": self.default_model,
+                        "token": token,
+                        "ignore_patterns": list(_cs.CUSTOM_HF_IGNORE_PATTERNS),
+                    }
+                    if hub_cache is not None:
+                        dl_kwargs["cache_dir"] = hub_cache
+                    if tqdm_cls is not None:
+                        dl_kwargs["tqdm_class"] = tqdm_cls
+                    local_dir = snapshot_download(**dl_kwargs)
+                    fmt, resolved_target = _cs.validate_safe_model_path(
+                        local_dir, "tts_tr", strict_no_unsafe_weights=False
+                    )
+                    self._set_progress("downloading", 100.0, self.default_model)
+
+                self._set_progress("loading_model", 40.0, f"{fmt}: {self.default_model}")
+                if fmt == "piper_onnx":
+                    _ensure_engine_package("custom_piper")
+                    from piper import PiperVoice
+
+                    self.engine_obj = PiperVoice.load(resolved_target)
+                    self.custom_format = "piper_onnx"
+                elif fmt == "vits_safetensors":
+                    from transformers import AutoTokenizer, VitsModel
+
+                    pt_kwargs: Dict[str, Any] = {"trust_remote_code": False}
+                    vits_kwargs: Dict[str, Any] = {
+                        "trust_remote_code": False,
+                        "use_safetensors": True,
+                    }
+                    if is_drive:
+                        pt_kwargs["local_files_only"] = True
+                        vits_kwargs["local_files_only"] = True
+                    elif hub_cache is not None:
+                        pt_kwargs["cache_dir"] = hub_cache
+                        vits_kwargs["cache_dir"] = hub_cache
+                    tokenizer = AutoTokenizer.from_pretrained(resolved_target, **pt_kwargs)
+                    model = VitsModel.from_pretrained(resolved_target, **vits_kwargs).to(self.device)
+                    model.eval()
+                    self.engine_obj = (model, tokenizer)
+                    self.custom_format = "vits_safetensors"
+                else:
+                    raise ValueError(f"Unsupported custom TTS format: {fmt}")
 
             else:
                 raise ValueError(f"Unsupported engine: {engine}")
 
             self.active_engine = engine
+            self.active_variant = effective_variant
             with self._progress_lock:
                 self.loaded = True
             if backing_drive and eff_root:
@@ -844,7 +1444,7 @@ class TurkishTTSManager:
                     pass
             self._set_progress("loading_model", 100.0, engine)
             self._set_progress("ready", 100.0, engine)
-            logger.info("Engine '%s' loaded successfully", engine)
+            logger.info("Engine '%s' (variant=%s) loaded successfully", engine, effective_variant)
             return self.engine_obj
         except Exception as exc:
             with self._progress_lock:
@@ -853,39 +1453,132 @@ class TurkishTTSManager:
             raise
 
     def synthesize(self, req: SpeechRequest) -> Tuple[bytes, str]:
+        if not req.input.strip():
+            raise ValueError("Input text must not be empty.")
+        fmt = (req.response_format or "wav").strip().lower()
+        if fmt not in ("wav", "mp3"):
+            raise ValueError(
+                f"Unsupported response_format '{req.response_format}'. Supported: wav, mp3"
+            )
+
         engine = resolve_engine(req.model, self.default_model)
+        # Custom VITS and Piper checkpoints determine their own language.
+        language = "" if engine == "custom_model" else resolve_language(engine, req.language)
+
+        variant: Optional[str] = None
+        if engine == "mms_tur":
+            variant = MMS_LANG_REPOS[language]
+        elif engine == "piper_tr":
+            variant = PIPER_LANG_VOICES[language][0]
+
+        if engine == "f5_tts_tr" and not req.reference_audio_b64:
+            raise ValueError(
+                "F5-TTS Turkish requires 'reference_audio_b64' (3-10s Turkish reference clip) for voice cloning."
+            )
+        if engine == "f5_tts_v1" and not req.reference_audio_b64:
+            raise ValueError(
+                "F5-TTS v1 Base requires 'reference_audio_b64' (3-10s reference clip) for voice cloning."
+            )
+
+        kokoro_voice: Optional[str] = None
+        if engine == "kokoro":
+            cfg = KOKORO_LANG_CONFIG[language]
+            valid_voices = cfg["voices"]
+            raw_voice = (req.voice or "").strip()
+            if raw_voice.lower() in GENERIC_VOICE_ALIASES:
+                kokoro_voice = valid_voices[0]
+            elif raw_voice in valid_voices:
+                kokoro_voice = raw_voice
+            else:
+                raise ValueError(
+                    f"Unsupported voice '{raw_voice}' for Kokoro-82M language '{language}'. "
+                    f"Supported voices: {', '.join(valid_voices)}"
+                )
+
+        qwen3_speaker: Optional[str] = None
+        if engine == "qwen3_tts":
+            raw_voice = (req.voice or "").strip()
+            if raw_voice.lower() in GENERIC_VOICE_ALIASES:
+                qwen3_speaker = QWEN3_TTS_SPEAKERS[0]
+            elif raw_voice.lower() in QWEN3_TTS_SPEAKER_LOOKUP:
+                qwen3_speaker = QWEN3_TTS_SPEAKER_LOOKUP[raw_voice.lower()]
+            else:
+                raise ValueError(
+                    f"Unsupported speaker '{raw_voice}' for Qwen3-TTS 1.7B. "
+                    f"Supported speakers: {', '.join(QWEN3_TTS_SPEAKERS)}"
+                )
+
         ref_path: Optional[str] = None
         if req.reference_audio_b64:
             ref_path = decode_reference_audio(req.reference_audio_b64)
 
         try:
             with self._lock:
-                obj = self._load_engine_unlocked(engine)
+                obj = self._load_engine_unlocked(engine, variant=variant)
 
                 if engine == "chatterbox":
-                    gen_kwargs: Dict[str, Any] = {"language_id": "tr"}
+                    gen_kwargs: Dict[str, Any] = {"language_id": language}
                     if ref_path:
                         gen_kwargs["audio_prompt_path"] = ref_path
                     wav_tensor = obj.generate(req.input, **gen_kwargs)
                     wav_bytes = float32_to_wav_bytes(wav_tensor.detach().cpu().numpy(), int(obj.sr))
 
                 elif engine == "xtts_v2":
+                    xtts_lang = XTTS_API_LANG_MAP.get(language, language)
                     if ref_path:
-                        wav = obj.tts(text=req.input, speaker_wav=ref_path, language="tr")
+                        wav = obj.tts(text=req.input, speaker_wav=ref_path, language=xtts_lang)
                     else:
                         speaker = (
                             req.voice
                             if req.voice and req.voice not in ("default", "default_tr", "alloy", "")
                             else "Claribel Dervla"
                         )
-                        wav = obj.tts(text=req.input, speaker=speaker, language="tr")
+                        wav = obj.tts(text=req.input, speaker=speaker, language=xtts_lang)
                     wav_bytes = float32_to_wav_bytes(np.asarray(wav, dtype=np.float32), 24000)
 
-                elif engine == "f5_tts_tr":
-                    if not ref_path:
-                        raise ValueError(
-                            "F5-TTS Turkish requires 'reference_audio_b64' (3-10s Turkish reference clip) for voice cloning."
+                elif engine == "kokoro":
+                    assert kokoro_voice is not None
+                    lang_code = KOKORO_LANG_CONFIG[language]["lang_code"]
+                    pipelines = obj["pipelines"]
+                    if lang_code not in pipelines:
+                        from kokoro import KPipeline
+
+                        pipelines[lang_code] = KPipeline(
+                            lang_code=lang_code,
+                            repo_id="hexgrad/Kokoro-82M",
+                            model=obj["model"],
                         )
+                    pipe = pipelines[lang_code]
+                    chunks: List[np.ndarray] = []
+                    for item in pipe(req.input, voice=kokoro_voice, speed=req.speed):
+                        audio_chunk = item[2] if isinstance(item, tuple) and len(item) >= 3 else item
+                        if audio_chunk is None:
+                            continue
+                        if hasattr(audio_chunk, "detach"):
+                            arr = audio_chunk.detach().cpu().numpy()
+                        else:
+                            arr = np.asarray(audio_chunk, dtype=np.float32)
+                        if arr.size > 0:
+                            chunks.append(np.asarray(arr, dtype=np.float32).reshape(-1))
+                    if not chunks:
+                        raise RuntimeError("Kokoro-82M returned no audio samples")
+                    wav_bytes = float32_to_wav_bytes(np.concatenate(chunks), 24000)
+
+                elif engine == "qwen3_tts":
+                    assert qwen3_speaker is not None
+                    qwen_lang = QWEN3_TTS_LANG_MAP[language]
+                    wavs, sr = obj.generate_custom_voice(
+                        text=req.input,
+                        language=qwen_lang,
+                        speaker=qwen3_speaker,
+                    )
+                    first_wav = wavs[0] if isinstance(wavs, (list, tuple)) else wavs
+                    if hasattr(first_wav, "detach"):
+                        first_wav = first_wav.detach().cpu().numpy()
+                    wav_bytes = float32_to_wav_bytes(np.asarray(first_wav, dtype=np.float32), int(sr))
+
+                elif engine in ("f5_tts_tr", "f5_tts_v1"):
+                    assert ref_path is not None
                     wav, sr, _ = obj.infer(
                         ref_file=ref_path,
                         ref_text=req.reference_text or "",
@@ -910,6 +1603,24 @@ class TurkishTTSManager:
                             obj.synthesize(req.input, wf)
                     wav_bytes = buf.getvalue()
 
+                elif engine == "custom_model":
+                    if self.custom_format == "piper_onnx":
+                        buf = io.BytesIO()
+                        with wave.open(buf, "wb") as wf:
+                            if hasattr(obj, "synthesize_wav"):
+                                obj.synthesize_wav(req.input, wf)
+                            else:
+                                obj.synthesize(req.input, wf)
+                        wav_bytes = buf.getvalue()
+                    elif self.custom_format == "vits_safetensors":
+                        model, tokenizer = obj
+                        inputs = tokenizer(req.input, return_tensors="pt").to(self.device)
+                        with torch.inference_mode():
+                            waveform = model(**inputs).waveform[0].detach().cpu().numpy()
+                        wav_bytes = float32_to_wav_bytes(waveform, int(model.config.sampling_rate))
+                    else:
+                        raise ValueError(f"Unsupported custom TTS format: {self.custom_format}")
+
                 else:
                     raise ValueError(f"Unsupported engine: {engine}")
         except Exception:
@@ -923,7 +1634,6 @@ class TurkishTTSManager:
                 except OSError:
                     pass
 
-        fmt = req.response_format.lower()
         if fmt == "mp3":
             return wav_bytes_to_mp3(wav_bytes), "audio/mpeg"
         return wav_bytes, "audio/wav"
@@ -978,19 +1688,36 @@ def health() -> Dict[str, Any]:
 @app.get("/v1/models")
 def list_models() -> Dict[str, Any]:
     now = int(time.time())
+    data = [
+        {
+            "id": m["id"],
+            "hf_repo": m["hf_repo"],
+            "object": "model",
+            "created": now,
+            "owned_by": "colab-dashboard",
+            "supports_voice_clone": m["supports_voice_clone"],
+            "default_voice": m["voices"][0],
+            "default_language": m["default_language"],
+            "supported_languages": list(m["supported_languages"]),
+        }
+        for m in CATALOG_MODELS
+    ]
+    if manager is not None and _is_custom_tts_target(manager.default_model, manager.default_model):
+        custom_id = (os.environ.get("MODEL_ID") or manager.default_model).strip()
+        if not any(item["id"].lower() == custom_id.lower() for item in data):
+            data.append(
+                {
+                    "id": custom_id,
+                    "hf_repo": manager.default_model,
+                    "object": "model",
+                    "created": now,
+                    "owned_by": "colab-dashboard",
+                    "supports_voice_clone": False,
+                }
+            )
     return {
         "object": "list",
-        "data": [
-            {
-                "id": m["id"],
-                "hf_repo": m["hf_repo"],
-                "object": "model",
-                "created": now,
-                "owned_by": "colab-dashboard",
-                "supports_voice_clone": m["supports_voice_clone"],
-            }
-            for m in CATALOG_MODELS
-        ],
+        "data": data,
     }
 
 
@@ -1016,12 +1743,22 @@ def list_voices(model: Optional[str] = None) -> Dict[str, Any]:
     return {
         "model_id": target["id"],
         "default_voice": target["voices"][0],
+        "default_language": target["default_language"],
+        "supported_languages": list(target["supported_languages"]),
+        "languages": LANGUAGE_LABELS,
         "voices": [
             {
                 "model_id": m["id"],
                 "name": m["name"],
                 "default_voice": m["voices"][0],
-                "voices": m["voices"],
+                "voices": list(m["voices"]),
+                "default_language": m["default_language"],
+                "supported_languages": list(m["supported_languages"]),
+                **(
+                    {"voices_by_language": m["voices_by_language"]}
+                    if "voices_by_language" in m
+                    else {}
+                ),
                 "supports_voice_clone": m["supports_voice_clone"],
             }
             for m in CATALOG_MODELS

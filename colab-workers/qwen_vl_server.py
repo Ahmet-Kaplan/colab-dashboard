@@ -944,59 +944,89 @@ class ModelRuntime:
                 hub_cache,
             )
             try:
-                self._set_progress("downloading", 0.0, self.model_repo)
+                import cache_staging as _cs
+            except ImportError:
+                _cs = None
+
+            is_drive_model = (
+                _cs.is_drive_model_request(self.model_repo)
+                if _cs is not None
+                else (
+                    (os.environ.get("MODEL_SOURCE") or "").strip().lower() == "google_drive"
+                    or bool((os.environ.get("MODEL_DRIVE_PATH") or "").strip())
+                    or self.model_repo.startswith("drive:")
+                    or self.model_repo.startswith("/content/drive/MyDrive/")
+                )
+            )
+            is_custom_model = (
+                _cs.is_custom_model_request()
+                if _cs is not None
+                else (os.environ.get("MODEL_IS_CUSTOM") or "").strip().lower() in ("1", "true", "yes")
+            )
+            strict_safe = is_drive_model or is_custom_model
+            allow_remote_code = not strict_safe
+
+            try:
                 backing_drive = getattr(self, "_backing_drive_dir", None)
                 eff_root = self.cache_dir or os.environ.get("HF_HOME")
-                staged_hit = False
-                if backing_drive and eff_root:
-                    try:
-                        import cache_staging
+                dl_kwargs: Dict[str, Any] = {"repo_id": self.model_repo, "token": token}
 
-                        staged_hit = cache_staging.stage_from_drive_if_valid(
+                if is_drive_model:
+                    if _cs is None:
+                        raise RuntimeError("Safe model validator (cache_staging) is required for Google Drive models.")
+                    self._set_progress("loading_model", 5.0, f"Verifying Drive model: {self.model_repo}")
+                    local_dir = _cs.resolve_safe_drive_model_path(self.model_repo)
+                    _cs.validate_safe_model_path(local_dir, "qwen_vl", strict_no_unsafe_weights=True)
+                    self._set_progress("downloading", 100.0, self.model_repo)
+                else:
+                    self._set_progress("downloading", 0.0, self.model_repo)
+                    staged_hit = False
+                    if backing_drive and eff_root and _cs is not None:
+                        staged_hit = _cs.stage_from_drive_if_valid(
                             self.model_repo, eff_root, backing_drive
                         )
-                    except ImportError:
-                        pass
 
-                dl_kwargs: Dict[str, Any] = {"repo_id": self.model_repo, "token": token}
-                if hub_cache is not None:
-                    dl_kwargs["cache_dir"] = hub_cache
-                if staged_hit:
-                    dl_kwargs["local_files_only"] = True
-                tqdm_cls = _make_colab_tqdm(
-                    lambda pct, desc: self._set_progress("downloading", pct, desc)
-                )
-                if tqdm_cls is not None:
-                    dl_kwargs["tqdm_class"] = tqdm_cls
-                watcher_stop = None
-                if hub_cache and os.environ.get("HF_HUB_ENABLE_HF_TRANSFER") == "1":
-                    try:
-                        import cache_staging
-
-                        watcher_stop = cache_staging.start_dir_progress_watcher(
+                    if hub_cache is not None:
+                        dl_kwargs["cache_dir"] = hub_cache
+                    if staged_hit:
+                        dl_kwargs["local_files_only"] = True
+                    if is_custom_model:
+                        if _cs is None:
+                            raise RuntimeError("Safe model validator (cache_staging) is required for custom models.")
+                        dl_kwargs["ignore_patterns"] = list(_cs.CUSTOM_HF_IGNORE_PATTERNS)
+                    tqdm_cls = _make_colab_tqdm(
+                        lambda pct, desc: self._set_progress("downloading", pct, desc)
+                    )
+                    if tqdm_cls is not None:
+                        dl_kwargs["tqdm_class"] = tqdm_cls
+                    watcher_stop = None
+                    if hub_cache and os.environ.get("HF_HUB_ENABLE_HF_TRANSFER") == "1" and _cs is not None:
+                        watcher_stop = _cs.start_dir_progress_watcher(
                             hub_cache,
                             None,
                             lambda pct, desc: self._set_progress("downloading", pct, desc),
                             label=self.model_repo,
                         )
-                    except ImportError:
-                        pass
-                try:
                     try:
-                        local_dir = snapshot_download(**dl_kwargs)
-                    except Exception:
-                        if dl_kwargs.pop("local_files_only", None):
+                        try:
                             local_dir = snapshot_download(**dl_kwargs)
-                        else:
-                            raise
-                finally:
-                    if watcher_stop is not None:
-                        watcher_stop.set()
-                self._set_progress("downloading", 100.0, self.model_repo)
+                        except Exception:
+                            if dl_kwargs.pop("local_files_only", None):
+                                local_dir = snapshot_download(**dl_kwargs)
+                            else:
+                                raise
+                    finally:
+                        if watcher_stop is not None:
+                            watcher_stop.set()
+                    if is_custom_model and _cs is not None:
+                        _cs.validate_safe_model_path(local_dir, "qwen_vl", strict_no_unsafe_weights=False)
+                    self._set_progress("downloading", 100.0, self.model_repo)
 
                 self._set_progress("loading_model", 10.0, f"config & tokenizer: {self.model_repo}")
-                cfg_kwargs: Dict[str, Any] = {"trust_remote_code": True, "token": token}
-                if hub_cache is not None:
+                cfg_kwargs: Dict[str, Any] = {"trust_remote_code": allow_remote_code, "token": None if is_drive_model else token}
+                if is_drive_model:
+                    cfg_kwargs["local_files_only"] = True
+                elif hub_cache is not None:
                     cfg_kwargs["cache_dir"] = hub_cache
                 config = AutoConfig.from_pretrained(local_dir, **cfg_kwargs)
                 model_type = getattr(config, "model_type", "").lower()
@@ -1020,11 +1050,15 @@ class ModelRuntime:
                 )
 
                 load_kwargs: Dict[str, Any] = {
-                    "trust_remote_code": True,
-                    "token": token,
+                    "trust_remote_code": allow_remote_code,
+                    "token": None if is_drive_model else token,
                     "device_map": "auto" if torch.cuda.is_available() else None,
                 }
-                if hub_cache is not None:
+                if strict_safe:
+                    load_kwargs["use_safetensors"] = True
+                if is_drive_model:
+                    load_kwargs["local_files_only"] = True
+                elif hub_cache is not None:
                     load_kwargs["cache_dir"] = hub_cache
 
                 if self._should_use_4bit(self.model_repo):
@@ -1067,8 +1101,13 @@ class ModelRuntime:
                             raise RuntimeError(
                                 "transformers>=5.2.0 is required for multimodal vision-language models."
                             )
-                        proc_kwargs: Dict[str, Any] = {"trust_remote_code": True, "token": token}
-                        if hub_cache is not None:
+                        proc_kwargs: Dict[str, Any] = {
+                            "trust_remote_code": allow_remote_code,
+                            "token": None if is_drive_model else token,
+                        }
+                        if is_drive_model:
+                            proc_kwargs["local_files_only"] = True
+                        elif hub_cache is not None:
                             proc_kwargs["cache_dir"] = hub_cache
                         self.processor = AutoProcessor.from_pretrained(target_dir, **proc_kwargs)
                         self.tokenizer = getattr(self.processor, "tokenizer", None) or self.processor
@@ -1101,8 +1140,13 @@ class ModelRuntime:
                                 raise
                         self.model = loaded_model
                     else:
-                        tok_kwargs: Dict[str, Any] = {"trust_remote_code": True, "token": token}
-                        if hub_cache is not None:
+                        tok_kwargs: Dict[str, Any] = {
+                            "trust_remote_code": allow_remote_code,
+                            "token": None if is_drive_model else token,
+                        }
+                        if is_drive_model:
+                            tok_kwargs["local_files_only"] = True
+                        elif hub_cache is not None:
                             tok_kwargs["cache_dir"] = hub_cache
                         self.tokenizer = AutoTokenizer.from_pretrained(target_dir, **tok_kwargs)
                         self.model = AutoModelForCausalLM.from_pretrained(
@@ -1124,7 +1168,7 @@ class ModelRuntime:
                             "truncated",
                         )
                     )
-                    if not corrupted:
+                    if not corrupted or is_drive_model:
                         raise
                     logger.warning(
                         "Corrupted cached checkpoint detected (%s); purging %s and forcing clean re-download",
@@ -1144,13 +1188,8 @@ class ModelRuntime:
                 self.model.eval()
                 with self._progress_lock:
                     self.loaded = True
-                if backing_drive and eff_root:
-                    try:
-                        import cache_staging
-
-                        cache_staging.sync_to_drive_async(self.model_repo, eff_root, backing_drive)
-                    except ImportError:
-                        pass
+                if not is_drive_model and backing_drive and eff_root and _cs is not None:
+                    _cs.sync_to_drive_async(self.model_repo, eff_root, backing_drive)
                 self._set_progress("loading_model", 100.0, self.model_repo)
                 self._set_progress("ready", 100.0, self.model_repo)
                 logger.info("Model loaded successfully (vision=%s)", self.is_vision)

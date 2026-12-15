@@ -365,6 +365,13 @@ export const ServiceCard: React.FC<ServiceCardProps> = ({
           {selectedModel && (
             <span className="compact-tags">
               <span className="meta-tag">~{selectedModel.vram_gb}GB</span>
+              {(selectedModel.source === 'google_drive' ||
+                Boolean(selectedModel.drive_path?.trim()) ||
+                selectedModel.hf_repo.trim().startsWith('drive:')) && (
+                <span className="meta-tag" data-testid={`model-drive-tag-${serviceId}`}>
+                  {t.services.driveSourceTag}
+                </span>
+              )}
               {selectedModel.requires_hf_token && (
                 <span className="meta-tag warn">{t.services.hfTokenTag}</span>
               )}

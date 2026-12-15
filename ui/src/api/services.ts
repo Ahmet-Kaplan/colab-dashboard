@@ -2,10 +2,12 @@ import type {
   AppConfig,
   ColabSetupStatus,
   DashboardState,
+  DriveBrowseResult,
   DriveConnectionState,
   GpuType,
   LogEntry,
   ModelEntry,
+  ModelInspectionResult,
   ServiceId,
   ServiceRuntimeState,
 } from '../types/api';
@@ -418,8 +420,14 @@ export async function clearLogs(service?: ServiceId | null): Promise<void> {
 
 export async function addCustomModel(model: ModelEntry): Promise<ModelEntry[]> {
   if (!isTauriEnv()) {
-    mockState.config.custom_models.push({ ...model, is_custom: true });
-    pushMockLog(null, 'info', `Added custom model: ${model.hf_repo}`);
+    const normalized: ModelEntry = { ...model, is_custom: true };
+    const idx = mockState.config.custom_models.findIndex((m) => m.id === normalized.id);
+    if (idx >= 0) {
+      mockState.config.custom_models[idx] = normalized;
+    } else {
+      mockState.config.custom_models.push(normalized);
+    }
+    pushMockLog(model.service, 'info', `Added custom model: ${model.hf_repo}`);
     return [...MOCK_CATALOG, ...mockState.config.custom_models];
   }
   return invoke<ModelEntry[]>('add_custom_model', { model });
@@ -428,10 +436,176 @@ export async function addCustomModel(model: ModelEntry): Promise<ModelEntry[]> {
 export async function removeCustomModel(modelId: string): Promise<ModelEntry[]> {
   if (!isTauriEnv()) {
     mockState.config.custom_models = mockState.config.custom_models.filter((m) => m.id !== modelId);
+    for (const sid of SERVICE_IDS) {
+      if (mockState.config.services[sid]?.selected_model_id === modelId) {
+        const fallback = MOCK_CATALOG.find((m) => m.service === sid);
+        if (fallback) mockState.config.services[sid].selected_model_id = fallback.id;
+      }
+    }
     pushMockLog(null, 'info', `Removed custom model: ${modelId}`);
     return [...MOCK_CATALOG, ...mockState.config.custom_models];
   }
   return invoke<ModelEntry[]>('remove_custom_model', { modelId });
+}
+
+export async function inspectHfModel(
+  service: ServiceId,
+  repo: string
+): Promise<ModelInspectionResult> {
+  if (!isTauriEnv()) {
+    const trimmed = repo.trim();
+    const parts = trimmed.split('/');
+    const validId =
+      parts.length === 2 &&
+      parts.every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== '.' && p !== '..');
+    if (!validId) {
+      return {
+        source: 'hugging_face',
+        service,
+        valid: false,
+        normalized_ref: trimmed,
+        drive_path: null,
+        detected_format: null,
+        suggested_name: trimmed || 'Custom Model',
+        recommended_gpu: service === 'flux' ? 'A100' : service === 'tts_tr' ? 'T4' : 'L4',
+        estimated_vram_gb: service === 'flux' ? 24 : service === 'tts_tr' ? 4 : 16,
+        total_size_bytes: null,
+        file_count: 0,
+        supports_vision: false,
+        requires_hf_token: false,
+        rejection_code: 'invalid_hf_repo',
+        rejection_reason: `\`${trimmed}\` is not a valid Hugging Face repository id.`,
+        sample_files: [],
+      };
+    }
+    const fmt =
+      service === 'flux'
+        ? 'diffusers_safetensors'
+        : service === 'tts_tr'
+          ? 'vits_safetensors'
+          : 'transformers_safetensors';
+    return {
+      source: 'hugging_face',
+      service,
+      valid: true,
+      normalized_ref: trimmed,
+      drive_path: null,
+      detected_format: fmt,
+      suggested_name: parts[1],
+      recommended_gpu: service === 'flux' ? 'A100' : service === 'tts_tr' ? 'T4' : 'L4',
+      estimated_vram_gb: service === 'flux' ? 24 : service === 'tts_tr' ? 4 : 16,
+      total_size_bytes: service === 'tts_tr' ? 180_000_000 : 12_000_000_000,
+      file_count: 4,
+      supports_vision: service === 'qwen_vl' && /vl|vision/i.test(trimmed),
+      requires_hf_token: false,
+      rejection_code: null,
+      rejection_reason: null,
+      sample_files:
+        service === 'flux'
+          ? ['model_index.json', 'transformer/diffusion_pytorch_model.safetensors']
+          : ['config.json', 'model.safetensors'],
+    };
+  }
+  return invoke<ModelInspectionResult>('inspect_hf_model', { service, repo });
+}
+
+export async function browseDriveModels(subpath?: string | null): Promise<DriveBrowseResult> {
+  if (!isTauriEnv()) {
+    const clean = (subpath ?? '').trim().replace(/^\/+|\/+$/g, '');
+    const entries =
+      clean === ''
+        ? [
+            { name: 'models', is_dir: true, size_bytes: null, mod_time: '2026-11-28T10:00:00Z' },
+            { name: 'voices', is_dir: true, size_bytes: null, mod_time: '2026-11-28T10:00:00Z' },
+          ]
+        : clean === 'models'
+          ? [
+              { name: 'qwen-custom-vl', is_dir: true, size_bytes: null, mod_time: '2026-11-28T10:00:00Z' },
+              { name: 'flux-custom', is_dir: true, size_bytes: null, mod_time: '2026-11-28T10:00:00Z' },
+            ]
+          : clean === 'voices'
+            ? [
+                { name: 'tr_TR-custom.onnx', is_dir: false, size_bytes: 63_000_000, mod_time: '2026-11-28T10:00:00Z' },
+                { name: 'tr_TR-custom.onnx.json', is_dir: false, size_bytes: 4_096, mod_time: '2026-11-28T10:00:00Z' },
+              ]
+            : [];
+    return {
+      current_subpath: clean,
+      vm_path: clean ? `/content/drive/MyDrive/${clean}` : '/content/drive/MyDrive',
+      rclone_installed: true,
+      desktop_auth_configured: Boolean(mockState.drive.drive_persistent_configured ?? true),
+      exists: true,
+      entries,
+    };
+  }
+  return invoke<DriveBrowseResult>('browse_drive_models', { subpath: subpath ?? null });
+}
+
+export async function inspectDriveModel(
+  service: ServiceId,
+  path: string
+): Promise<ModelInspectionResult> {
+  if (!isTauriEnv()) {
+    const clean = path
+      .trim()
+      .replace(/^\/content\/drive\/MyDrive\/?/, '')
+      .replace(/^drive:/, '')
+      .replace(/^\/+|\/+$/g, '');
+    if (!clean || clean.includes('..')) {
+      return {
+        source: 'google_drive',
+        service,
+        valid: false,
+        normalized_ref: path.trim(),
+        drive_path: null,
+        detected_format: null,
+        suggested_name: 'Custom Model',
+        recommended_gpu: 'L4',
+        estimated_vram_gb: 16,
+        total_size_bytes: null,
+        file_count: 0,
+        supports_vision: false,
+        requires_hf_token: false,
+        rejection_code: 'invalid_drive_path',
+        rejection_reason: 'Google Drive model path must point to a subfolder or file inside MyDrive.',
+        sample_files: [],
+      };
+    }
+    const isOnnx = clean.toLowerCase().endsWith('.onnx');
+    const fmt =
+      service === 'flux'
+        ? 'diffusers_safetensors'
+        : service === 'tts_tr'
+          ? isOnnx
+            ? 'piper_onnx'
+            : 'vits_safetensors'
+          : 'transformers_safetensors';
+    const last = clean.split('/').pop() ?? clean;
+    return {
+      source: 'google_drive',
+      service,
+      valid: true,
+      normalized_ref: `drive:${clean}`,
+      drive_path: `/content/drive/MyDrive/${clean}`,
+      detected_format: fmt,
+      suggested_name: last.replace(/\.onnx$/i, ''),
+      recommended_gpu: service === 'flux' ? 'A100' : service === 'tts_tr' ? 'T4' : 'L4',
+      estimated_vram_gb: service === 'flux' ? 24 : service === 'tts_tr' ? 2 : 16,
+      total_size_bytes: service === 'tts_tr' ? 63_004_096 : 10_000_000_000,
+      file_count: 2,
+      supports_vision: service === 'qwen_vl' && /vl|vision/i.test(clean),
+      requires_hf_token: false,
+      rejection_code: null,
+      rejection_reason: null,
+      sample_files:
+        fmt === 'piper_onnx'
+          ? [last, `${last}.json`]
+          : fmt === 'diffusers_safetensors'
+            ? ['model_index.json', 'transformer/diffusion_pytorch_model.safetensors']
+            : ['config.json', 'model.safetensors'],
+    };
+  }
+  return invoke<ModelInspectionResult>('inspect_drive_model', { service, path });
 }
 
 export async function getCatalog(): Promise<ModelEntry[]> {

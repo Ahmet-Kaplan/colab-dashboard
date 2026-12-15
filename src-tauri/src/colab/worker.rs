@@ -320,6 +320,8 @@ const REQ_TTS_BASE: &str = include_str!("../../../colab-workers/requirements/tts
 const REQ_TTS_XTTS: &str = include_str!("../../../colab-workers/requirements/tts_xtts.txt");
 const REQ_TTS_CHATTERBOX: &str =
     include_str!("../../../colab-workers/requirements/tts_chatterbox.txt");
+const REQ_TTS_KOKORO: &str = include_str!("../../../colab-workers/requirements/tts_kokoro.txt");
+const REQ_TTS_QWEN3: &str = include_str!("../../../colab-workers/requirements/tts_qwen3.txt");
 const REQ_TTS_F5: &str = include_str!("../../../colab-workers/requirements/tts_f5.txt");
 const REQ_TTS_PIPER: &str = include_str!("../../../colab-workers/requirements/tts_piper.txt");
 const REQ_BLENDER: &str = include_str!("../../../colab-workers/requirements/blender.txt");
@@ -356,6 +358,13 @@ pub fn pip_packages_for_service(service: ServiceId, model_id: &str, hf_repo: &st
                 &[REQ_TTS_XTTS]
             } else if lower.contains("chatterbox") {
                 &[REQ_TTS_CHATTERBOX]
+            } else if lower.contains("kokoro") {
+                &[REQ_TTS_KOKORO]
+            } else if lower.contains("qwen3-tts")
+                || lower.contains("qwen3_tts")
+                || (lower.contains("qwen") && lower.contains("tts"))
+            {
+                &[REQ_TTS_QWEN3]
             } else if lower.contains("f5") {
                 &[REQ_TTS_F5]
             } else if lower.contains("piper") || lower.contains("dfki") {
@@ -376,5 +385,35 @@ pub fn pip_packages_for_service(service: ServiceId, model_id: &str, hf_repo: &st
         // brings the HTTP layer.
         ServiceId::Blender => requirements_to_pip_args(REQ_BLENDER),
     }
+}
+
+/// Pip arguments for a specific catalog/custom model, honoring validated `model_format` hints
+/// (e.g., `piper_onnx` needs `piper-tts`, while `vits_safetensors` only needs the base stack).
+pub fn pip_packages_for_model(
+    service: ServiceId,
+    model_id: &str,
+    hf_repo: &str,
+    model_format: Option<&str>,
+) -> String {
+    if service == ServiceId::TtsTr {
+        if let Some(fmt) = model_format.map(str::trim) {
+            if fmt == super::model_validation::FORMAT_PIPER_ONNX {
+                let mut out = requirements_to_pip_args(REQ_TTS_BASE);
+                out.push(' ');
+                out.push_str(&requirements_to_pip_args(REQ_TTS_PIPER));
+                return out;
+            }
+            if fmt == super::model_validation::FORMAT_VITS_SAFETENSORS {
+                return requirements_to_pip_args(REQ_TTS_BASE);
+            }
+        }
+        if hf_repo.to_ascii_lowercase().ends_with(".onnx") {
+            let mut out = requirements_to_pip_args(REQ_TTS_BASE);
+            out.push(' ');
+            out.push_str(&requirements_to_pip_args(REQ_TTS_PIPER));
+            return out;
+        }
+    }
+    pip_packages_for_service(service, model_id, hf_repo)
 }
 

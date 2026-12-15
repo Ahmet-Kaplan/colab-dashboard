@@ -29,13 +29,16 @@ Install them using your distro package manager, then re-run scripts/setup.sh:
   Ubuntu / Debian:
     sudo apt-get update && sudo apt-get install -y \
       libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config \
+      gstreamer1.0-plugins-base gstreamer1.0-plugins-good
   Arch Linux:
     sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file \
-      openssl appmenu-gtk-module libappindicator-gtk3 librsvg pkgconf
+      openssl appmenu-gtk-module libappindicator-gtk3 librsvg pkgconf \
+      gst-plugins-base gst-plugins-good
   Fedora:
     sudo dnf install -y webkit2gtk4.1-devel openssl-devel curl wget file \
-      libappindicator-gtk3-devel librsvg2-devel pkg-config gcc-c++
+      libappindicator-gtk3-devel librsvg2-devel pkg-config gcc-c++ \
+      gstreamer1-plugins-base gstreamer1-plugins-good
 EOF
       fail "Please install the missing system packages above first."
     else
@@ -43,6 +46,24 @@ EOF
     fi
   else
     warn "pkg-config not found; skipping native library check."
+  fi
+
+  # WebKit2GTK requires GStreamer autoaudiosink + wavparse (gst-plugins-good) for in-WebView
+  # <audio>; without them WebKitWebProcess aborts on <audio> mount, so the app falls back to a
+  # native system player. Warn here so users can install the plugin package if desired.
+  if command -v gst-inspect-1.0 >/dev/null 2>&1; then
+    MISSING_GST=()
+    for gst_elem in autoaudiosink wavparse; do
+      if ! gst-inspect-1.0 --exists "$gst_elem" >/dev/null 2>&1; then
+        MISSING_GST+=("$gst_elem")
+      fi
+    done
+    if [[ ${#MISSING_GST[@]} -gt 0 ]]; then
+      warn "Missing GStreamer audio elements for WebKit2GTK (${MISSING_GST[*]}). Built-in <audio> will use the native player fallback until gst-plugins-good is installed."
+      info "  Arch: sudo pacman -S --needed gst-plugins-good | Ubuntu/Debian: sudo apt-get install -y gstreamer1.0-plugins-good | Fedora: sudo dnf install -y gstreamer1-plugins-good"
+    else
+      ok "Linux GStreamer audio plugins (autoaudiosink, wavparse) detected."
+    fi
   fi
 fi
 

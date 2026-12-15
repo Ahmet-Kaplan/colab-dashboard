@@ -2,7 +2,7 @@ use crate::accounts;
 use crate::api;
 use crate::chats::ChatThread;
 use crate::colab;
-use crate::config::{AppConfig, GpuType, ModelEntry, ServiceConfig, ServiceId};
+use crate::config::{AppConfig, GpuType, ModelEntry, ModelSource, ServiceConfig, ServiceId};
 use crate::diagnostics::{self, DiagnosticExport, DiagnosticFormat, SavedDiagnosticFile};
 use crate::errors::CommandError;
 use crate::state::{
@@ -485,14 +485,73 @@ pub async fn clear_logs(
     Ok(())
 }
 
-/// Rejects custom models the backend could never run.
+/// Rejects custom models the backend could never safely run.
 pub(crate) fn validate_custom_model(model: &ModelEntry) -> Result<(), String> {
-    if model.id.trim().is_empty() || model.hf_repo.trim().is_empty() {
+    if model.id.trim().is_empty() {
         return Err(crate::errors::MODEL_INVALID_MESSAGE.to_string());
     }
     if !model.service.accepts_custom_models() {
         return Err(crate::config::custom_model_not_allowed_message(model.service));
     }
+    if model.is_drive_source() {
+        let raw_drive = model
+            .effective_drive_path()
+            .ok_or_else(|| crate::errors::MODEL_INVALID_MESSAGE.to_string())?;
+        colab::model_validation::normalize_drive_model_path(&raw_drive)?;
+    } else {
+        if model.hf_repo.trim().is_empty() {
+            return Err(crate::errors::MODEL_INVALID_MESSAGE.to_string());
+        }
+        colab::hf_preflight::parse_hf_repo_id(&model.hf_repo)?;
+    }
+    if let Some(fmt) = model
+        .model_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !colab::model_validation::is_valid_format_for_service(model.service, fmt) {
+            return Err(format!(
+                "Unsupported model format `{fmt}` for service `{}`.",
+                model.service
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn normalize_custom_model(model: &mut ModelEntry) -> Result<(), String> {
+    validate_custom_model(model)?;
+    model.id = model.id.trim().to_string();
+    model.name = model.name.trim().to_string();
+    if model.name.is_empty() {
+        model.name = model.id.clone();
+    }
+    model.model_format = model
+        .model_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if model.is_drive_source() {
+        let raw_drive = model
+            .effective_drive_path()
+            .ok_or_else(|| crate::errors::MODEL_INVALID_MESSAGE.to_string())?;
+        let (vm_path, rel) = colab::model_validation::normalize_drive_model_path(&raw_drive)?;
+        model.source = ModelSource::GoogleDrive;
+        model.drive_path = Some(vm_path);
+        model.hf_repo = format!("drive:{rel}");
+        model.requires_hf_token = false;
+    } else {
+        model.source = ModelSource::HuggingFace;
+        model.drive_path = None;
+        model.hf_repo = model.hf_repo.trim().to_string();
+    }
+    if !model.vram_gb.is_finite() || model.vram_gb < 0.0 {
+        model.vram_gb = colab::model_validation::recommend_gpu_from_bytes(model.service, None).1;
+    }
+    model.custom_allowed = true;
+    model.is_custom = true;
     Ok(())
 }
 
@@ -501,10 +560,7 @@ pub async fn add_custom_model(
     state: State<'_, Arc<AppState>>,
     mut model: ModelEntry,
 ) -> Result<Vec<ModelEntry>, CommandError> {
-    validate_custom_model(&model)?;
-    model.id = model.id.trim().to_string();
-    model.hf_repo = model.hf_repo.trim().to_string();
-    model.is_custom = true;
+    normalize_custom_model(&mut model)?;
 
     state
         .mutate_config(None, |cfg| {
@@ -517,7 +573,12 @@ pub async fn add_custom_model(
         .push_log(
             Some(model.service),
             LogLevel::Info,
-            format!("Added custom model `{}` ({})", model.id, model.hf_repo),
+            format!(
+                "Added custom model `{}` ({}, source={})",
+                model.id,
+                model.hf_repo,
+                model.source.as_str()
+            ),
         )
         .await;
 
@@ -536,6 +597,12 @@ pub async fn remove_custom_model(
             if cfg.custom_models.len() == before {
                 return Err(format!("Custom model `{model_id}` not found."));
             }
+            for (svc, svc_cfg) in cfg.services.iter_mut() {
+                if svc_cfg.selected_model_id == model_id {
+                    svc_cfg.selected_model_id = ServiceConfig::default_for(*svc).selected_model_id;
+                }
+                svc_cfg.model_gpus.remove(&model_id);
+            }
             Ok(())
         })
         .await?;
@@ -549,6 +616,39 @@ pub async fn remove_custom_model(
         .await;
 
     Ok(state.get_catalog().await)
+}
+
+#[tauri::command]
+pub async fn inspect_hf_model(
+    state: State<'_, Arc<AppState>>,
+    service: ServiceId,
+    repo: String,
+) -> Result<colab::ModelInspectionResult, CommandError> {
+    let hf_token = state.config.read().await.hf_token.clone();
+    colab::inspect_hf_model_repo(service, &repo, hf_token.as_deref())
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn browse_drive_models(
+    state: State<'_, Arc<AppState>>,
+    subpath: Option<String>,
+) -> Result<colab::DriveBrowseResult, CommandError> {
+    colab::browse_drive_models(state.inner(), subpath)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn inspect_drive_model(
+    state: State<'_, Arc<AppState>>,
+    service: ServiceId,
+    path: String,
+) -> Result<colab::ModelInspectionResult, CommandError> {
+    colab::inspect_drive_model_path(state.inner(), service, &path)
+        .await
+        .map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -1125,6 +1225,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn custom_drive_model_normalization_and_format_validation() {
+        let mut model = sample_custom_model();
+        model.source = ModelSource::GoogleDrive;
+        model.hf_repo = String::new();
+        model.drive_path = Some("models/my-qwen/".to_string());
+        model.model_format = Some("transformers_safetensors".to_string());
+        model.requires_hf_token = true;
+
+        normalize_custom_model(&mut model).unwrap();
+        assert_eq!(model.source, ModelSource::GoogleDrive);
+        assert_eq!(
+            model.drive_path.as_deref(),
+            Some("/content/drive/MyDrive/models/my-qwen")
+        );
+        assert_eq!(model.hf_repo, "drive:models/my-qwen");
+        assert!(!model.requires_hf_token);
+        assert!(model.is_custom);
+
+        // Wrong format for service is rejected.
+        model.model_format = Some("piper_onnx".to_string());
+        assert!(validate_custom_model(&model).is_err());
+
+        // Traversal in Drive path is rejected.
+        model.model_format = Some("transformers_safetensors".to_string());
+        model.drive_path = Some("/content/drive/MyDrive/models/../../etc".to_string());
+        assert!(validate_custom_model(&model).is_err());
+    }
+
     /// `mount_drive` is a new optional service field: `update_config` only accepts fields
     /// present in the serialized defaults, so it must serialize even when `None`.
     #[tokio::test]
@@ -1448,4 +1577,27 @@ pub async fn install_cli_shim() -> Result<crate::skills::CliShimStatus, CommandE
     })
     .await
     .map_err(|e| CommandError::from(format!("{}: {e}", crate::errors::CLI_SHIM_INSTALL_FAILED_PREFIX)))?
+}
+
+// ---- Audio playback capability probe & native fallback (see audio_playback.rs) ----
+
+#[tauri::command]
+pub async fn get_audio_playback_capabilities(
+) -> Result<crate::audio_playback::AudioPlaybackCapabilities, CommandError> {
+    tokio::task::spawn_blocking(crate::audio_playback::detect_audio_playback_capabilities)
+        .await
+        .map_err(|e| CommandError::from(format!("Audio capability check failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn play_audio_clip(audio_b64: String, format: String) -> Result<(), CommandError> {
+    crate::audio_playback::play_audio_clip(audio_b64, format)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn stop_audio_clip() -> Result<(), CommandError> {
+    crate::audio_playback::stop_active_playback();
+    Ok(())
 }

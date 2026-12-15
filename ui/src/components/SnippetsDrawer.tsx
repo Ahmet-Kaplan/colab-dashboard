@@ -123,11 +123,12 @@ client = OpenAI(base_url="${resolvedOpenaiUrl}", api_key="${keyVal}")
 
 with client.audio.speech.with_streaming_response.create(
     model="${ttsModel}",
-    voice="default_tr",
+    voice="default",
     input="Merhaba! Bu ses yerel OpenAI uyumlu Colab API ile üretildi.",
     response_format="wav",
+    extra_body={"language": "tr"},
 ) as response:
-    response.stream_to_file("turkish_tts.wav")`,
+    response.stream_to_file("tts_output.wav")`,
       },
       second: {
         label: 'cURL',
@@ -135,10 +136,11 @@ with client.audio.speech.with_streaming_response.create(
   -H "Content-Type: application/json" \\${authHeader}
   -d '{
     "model": "${ttsModel}",
-    "voice": "default_tr",
-    "input": "Merhaba dünya, Türkçe TTS testi!",
+    "voice": "default",
+    "language": "tr",
+    "input": "Merhaba dünya, çok dilli TTS testi!",
     "response_format": "wav"
-  }' --output turkish_tts.wav`,
+  }' --output tts_output.wav`,
       },
     },
     codex: {

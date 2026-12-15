@@ -36,7 +36,6 @@ import { SERVICE_IDS } from '../types/api';
 import type { Translations } from '../i18n/translations';
 import { formatUserError } from '../i18n/errorMessages';
 import { testNotification } from '../api/tauri';
-import type { DarkSelectOption } from './DarkSelect';
 import { applyConfigPatch, diffConfig } from '../api/configPatch';
 import { DriveCacheSection } from './settings/DriveCacheSection';
 import { AccountsSection } from './settings/AccountsSection';
@@ -66,8 +65,9 @@ interface SettingsPageProps {
   activeVms?: number;
   t: Translations;
   onSaveConfig: (next: AppConfig) => Promise<void>;
-  onAddCustomModel: (model: ModelEntry) => Promise<void>;
-  onRemoveCustomModel: (modelId: string) => Promise<void>;
+  onAddCustomModel?: (model: ModelEntry) => Promise<void>;
+  onRemoveCustomModel?: (modelId: string) => Promise<void>;
+  onOpenModelsPage?: () => void;
   onResetAllTours: () => Promise<void>;
   onOpenOnboarding?: () => void;
   onConnectDrive?: () => Promise<DriveConnectionState | void>;
@@ -111,8 +111,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   activeVms = 0,
   t,
   onSaveConfig,
-  onAddCustomModel,
-  onRemoveCustomModel,
+  onOpenModelsPage,
   onResetAllTours,
   onOpenOnboarding,
   onConnectDrive,
@@ -171,12 +170,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     previousConfig.current = config;
     if (Object.keys(patch).length) setDraft((prev) => applyConfigPatch(prev, patch));
   }, [config]);
-
-  const serviceOptions: DarkSelectOption[] = [
-    { value: 'qwen_vl', label: t.services.qwen_vl.title },
-    { value: 'flux', label: t.services.flux.title },
-    { value: 'tts_tr', label: t.services.tts_tr.title },
-  ];
 
   const updateServiceTimeout = (serviceId: ServiceId, minutes: number) => {
     setDraft((prev) => ({
@@ -632,10 +625,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       >
         <ModelsSection
           config={config}
-          serviceOptions={serviceOptions}
           t={t}
-          onAddCustomModel={onAddCustomModel}
-          onRemoveCustomModel={onRemoveCustomModel}
+          onOpenModelsPage={onOpenModelsPage}
         />
       </div>
 

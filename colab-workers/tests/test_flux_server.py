@@ -307,3 +307,288 @@ def test_default_steps_guidance_lora_scaling_and_negative_prompt():
     assert {"unloaded": True} in seen_calls
 
 
+def test_qwen_image_21_uncensored_omni_subfolder_loading_and_true_cfg(monkeypatch):
+    repo = "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized"
+    torch.cuda._available = True
+    try:
+        rt_a100 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_a100.vram_gb = 40.0
+        assert rt_a100._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
+        assert rt_a100._select_offload_strategy() == "model_cpu_offload"
+        assert rt_a100._default_steps_and_guidance() == (35, 5.0)
+
+        rt_h100 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_h100.vram_gb = 80.0
+        assert rt_h100._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
+        assert rt_h100._select_offload_strategy() == "cuda"
+
+        rt_l4 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_l4.vram_gb = 22.5
+        assert rt_l4._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_FP8
+        assert rt_l4._select_offload_strategy() == "model_cpu_offload"
+
+        rt_t4 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_t4.vram_gb = 14.74
+        assert rt_t4._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_NF4
+        assert rt_t4._select_offload_strategy() == "model_cpu_offload"
+
+        rt_force_4bit = flux.FluxRuntime(model_repo=repo, quantize="4bit")
+        rt_force_4bit.vram_gb = 40.0
+        assert rt_force_4bit._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_NF4
+
+        rt_force_bf16 = flux.FluxRuntime(model_repo=repo, quantize="none")
+        rt_force_bf16.vram_gb = 22.5
+        assert rt_force_bf16._select_qwen_image_21_omni_subfolder() == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
+
+        dl_calls = []
+        load_calls = []
+        offload_calls = []
+
+        class FakeQwenImage21Pipe:
+            safety_checker = "x"
+            requires_safety_checker = True
+
+            def enable_model_cpu_offload(self):
+                offload_calls.append("model_cpu_offload")
+
+            def to(self, dev):
+                offload_calls.append(dev)
+                return self
+
+            def __call__(
+                self,
+                prompt=None,
+                image=None,
+                negative_prompt=None,
+                true_cfg_scale=1.0,
+                height=None,
+                width=None,
+                num_inference_steps=40,
+                num_images_per_prompt=1,
+                generator=None,
+                output_resolution=1024,
+                use_kv_cache=True,
+            ):
+                from PIL import Image
+
+                load_calls.append(
+                    {
+                        "prompt": prompt,
+                        "image": image,
+                        "negative_prompt": negative_prompt,
+                        "true_cfg_scale": true_cfg_scale,
+                        "width": width,
+                        "height": height,
+                        "steps": num_inference_steps,
+                        "output_resolution": output_resolution,
+                        "use_kv_cache": use_kv_cache,
+                    }
+                )
+                return type("Res", (), {"images": [Image.new("RGB", (8, 8))]})()
+
+        def fake_dl(**kw):
+            dl_calls.append(kw)
+            return "/tmp/fake-omni" if kw["repo_id"] == repo else "/tmp/fake-qwen21-base"
+
+        fake_transformer = object()
+        monkeypatch.setattr(flux, "snapshot_download", fake_dl)
+        monkeypatch.setattr(
+            flux.QwenImage21Transformer2DModel,
+            "from_pretrained",
+            lambda path, **kw: load_calls.append(("transformer", path, kw)) or fake_transformer,
+        )
+        monkeypatch.setattr(
+            flux.QwenImage21Pipeline,
+            "from_pretrained",
+            lambda path, **kw: load_calls.append(("pipeline", path, kw)) or FakeQwenImage21Pipe(),
+        )
+
+        rt_a100.load()
+        assert rt_a100.loaded is True
+        assert dl_calls[0]["repo_id"] == repo
+        assert dl_calls[0]["allow_patterns"] == [f"{flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16}/*"]
+        assert dl_calls[1]["repo_id"] == flux.QWEN_IMAGE_21_BASE_REPO
+        assert dl_calls[1]["ignore_patterns"] == ["transformer/*", "assets/*"]
+        assert load_calls[0][0] == "transformer"
+        assert load_calls[0][1] == "/tmp/fake-omni"
+        assert load_calls[0][2]["subfolder"] == flux.QWEN_IMAGE_21_OMNI_SUBFOLDER_BF16
+        assert load_calls[1][0] == "pipeline"
+        assert load_calls[1][1] == "/tmp/fake-qwen21-base"
+        assert load_calls[1][2]["transformer"] is fake_transformer
+        assert offload_calls == ["model_cpu_offload"]
+        assert rt_a100.pipe.safety_checker is None
+        assert rt_a100.pipe.requires_safety_checker is False
+
+        # Text-to-image: passes true_cfg_scale=5.0, single-space negative_prompt, use_kv_cache=True
+        out_t2i = rt_a100.generate(flux.ImageGenerationRequest(prompt="cinematic portrait"))
+        assert len(out_t2i["data"]) == 1
+        t2i_call = load_calls[-1]
+        assert t2i_call["true_cfg_scale"] == 5.0
+        assert t2i_call["steps"] == 35
+        assert t2i_call["negative_prompt"] == " "
+        assert t2i_call["use_kv_cache"] is True
+        assert t2i_call["image"] is None
+
+        # Explicit negative prompt is preserved
+        rt_a100.generate(
+            flux.ImageGenerationRequest(prompt="cinematic portrait", negative_prompt="blurry")
+        )
+        assert load_calls[-1]["negative_prompt"] == "blurry"
+
+        # Reference image editing passes list of PIL images and output_resolution
+        import base64
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16), color=(10, 20, 30)).save(buf, format="PNG")
+        ref_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        rt_a100.generate(
+            flux.ImageGenerationRequest(
+                prompt="make the sky dramatic",
+                size="1280x768",
+                reference_images=[ref_b64],
+            )
+        )
+        edit_call = load_calls[-1]
+        assert isinstance(edit_call["image"], list) and len(edit_call["image"]) == 1
+        assert edit_call["output_resolution"] == 1280
+    finally:
+        torch.cuda._available = False
+
+
+def test_flux_1_dev_uncensored_merged_loading_and_flux_dir_detection(tmp_path, monkeypatch):
+    repo = "shauray/FLUX-UNCENSORED-merged"
+    rt = flux.FluxRuntime(model_repo=repo, quantize="auto")
+    assert rt._is_flux1() is True
+    assert rt._is_prequantized() is False
+    assert rt._default_steps_and_guidance() == (28, 3.5)
+
+    # Also verify _is_flux_pipeline_dir detects arbitrary custom FluxPipeline repos via model_index.json
+    import json
+
+    custom_dir = tmp_path / "custom_flux"
+    custom_dir.mkdir()
+    (custom_dir / "model_index.json").write_text(
+        json.dumps({"_class_name": "FluxPipeline"}), encoding="utf-8"
+    )
+    assert flux._is_flux_pipeline_dir(str(custom_dir)) is True
+    assert flux._is_flux_pipeline_dir(str(tmp_path)) is False
+
+    torch.cuda._available = True
+    try:
+        # On A100 (40 GB): full BF16 FluxPipeline with model_cpu_offload (no on-the-fly 4-bit)
+        calls = []
+
+        class FakeFluxPipe:
+            safety_checker = None
+            requires_safety_checker = False
+
+            def enable_model_cpu_offload(self):
+                calls.append("model_cpu_offload")
+
+            def to(self, dev):
+                calls.append(("to", dev))
+                return self
+
+            def enable_vae_slicing(self):
+                calls.append("vae_slicing")
+
+        monkeypatch.setattr(flux, "snapshot_download", lambda **kw: str(custom_dir))
+        monkeypatch.setattr(
+            flux.FluxPipeline,
+            "from_pretrained",
+            lambda path, **kw: calls.append(("FluxPipeline", path, kw)) or FakeFluxPipe(),
+        )
+        monkeypatch.setattr(
+            flux.FluxTransformer2DModel,
+            "from_pretrained",
+            lambda path, **kw: calls.append(("FluxTransformer2DModel_4bit", path, kw)) or object(),
+        )
+        monkeypatch.setattr(
+            flux.T5EncoderModel,
+            "from_pretrained",
+            lambda path, **kw: calls.append(("T5_4bit", path, kw)) or object(),
+        )
+
+        rt.vram_gb = 40.0
+        rt.load()
+        assert rt.loaded is True
+        assert any(isinstance(c, tuple) and c[0] == "FluxPipeline" and "transformer" not in c[2] for c in calls)
+        assert "model_cpu_offload" in calls
+
+        # On H100 (80 GB): direct CUDA placement
+        calls.clear()
+        rt_h100 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_h100.vram_gb = 80.0
+        rt_h100.load()
+        assert ("to", "cuda") in calls
+
+        # On L4 (22.5 GB < 28 GB): automatic on-the-fly 4-bit NF4 quantization
+        calls.clear()
+        rt_l4 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_l4.vram_gb = 22.5
+        rt_l4.load()
+        assert any(isinstance(c, tuple) and c[0] == "FluxTransformer2DModel_4bit" for c in calls)
+        assert any(isinstance(c, tuple) and c[0] == "T5_4bit" for c in calls)
+        assert "model_cpu_offload" in calls
+    finally:
+        torch.cuda._available = False
+
+
+def test_krea2_raw_uncensored_defaults_lora_and_ignore_patterns(monkeypatch):
+    monkeypatch.delenv("LORA_REPO", raising=False)
+    repo = "unsloth/Krea-2-Raw"
+    rt = flux.FluxRuntime(model_repo=repo, quantize="auto")
+    assert rt._default_steps_and_guidance() == (28, 4.5)
+    assert rt.default_lora == flux.DEFAULT_KREA2_REFUSAL_LORA
+
+    rt_no_lora = flux.FluxRuntime(model_repo=repo, default_lora="none")
+    assert rt_no_lora.default_lora is None
+
+    dl_calls = []
+    pipe_calls = []
+
+    class FakeKreaRawPipe:
+        safety_checker = None
+        requires_safety_checker = False
+
+        def enable_model_cpu_offload(self):
+            pipe_calls.append("model_cpu_offload")
+
+        def to(self, dev):
+            pipe_calls.append(("to", dev))
+            return self
+
+        def enable_vae_slicing(self):
+            pass
+
+        def load_lora_weights(self, lora_repo, **kw):
+            pipe_calls.append(("lora", lora_repo, kw.get("adapter_name")))
+
+    monkeypatch.setattr(flux, "snapshot_download", lambda **kw: dl_calls.append(kw) or "/tmp/fake-krea-raw")
+    monkeypatch.setattr(
+        flux.DiffusionPipeline,
+        "from_pretrained",
+        lambda path, **kw: pipe_calls.append(("DiffusionPipeline", path)) or FakeKreaRawPipe(),
+    )
+
+    torch.cuda._available = True
+    try:
+        rt.vram_gb = 40.0
+        rt.load()
+        assert rt.loaded is True
+        assert dl_calls[0]["ignore_patterns"] == ["turbo.safetensors", "raw.safetensors", "*.gguf"]
+        assert ("DiffusionPipeline", "/tmp/fake-krea-raw") in pipe_calls
+        assert "model_cpu_offload" in pipe_calls
+        assert ("lora", flux.DEFAULT_KREA2_REFUSAL_LORA, "default") in pipe_calls
+
+        pipe_calls.clear()
+        rt_h100 = flux.FluxRuntime(model_repo=repo, quantize="auto")
+        rt_h100.vram_gb = 80.0
+        rt_h100.load()
+        assert ("to", "cuda") in pipe_calls
+    finally:
+        torch.cuda._available = False
+
+

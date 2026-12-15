@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
 use super::cli::{
     is_drive_service_cancelled, is_service_cancelled, list_sessions_for_state,
     resolve_colab_invoker, run_colab_capture_inner_with_auth_and_pgids,
@@ -642,6 +644,7 @@ impl DriveOauthClient {
 
 /// Name of the rclone remote the app creates and mounts.
 const RCLONE_REMOTE: &str = "gdrive";
+const MYDRIVE_PREFIX: &str = "/content/drive/MyDrive/";
 
 /// Lines of the `[gdrive]` section of an rclone config, as `(key, value)`.
 fn rclone_remote_entries(conf: &str) -> Vec<(String, String)> {
@@ -1032,6 +1035,54 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
     cancel_rx: Option<watch::Receiver<u64>>,
     started_active: bool,
 ) -> Result<bool, String> {
+    mount_and_verify_drive_inner(
+        state,
+        service,
+        session_name,
+        drive_cache_path,
+        request,
+        cancel_rx,
+        started_active,
+        false,
+    )
+    .await
+}
+
+/// Mounts and verifies Google Drive on the VM for a Google Drive-sourced model, even when
+/// `use_drive_cache` is disabled.
+pub(super) async fn mount_and_verify_drive_for_model(
+    state: &Arc<AppState>,
+    service: Option<ServiceId>,
+    session_name: &str,
+    drive_cache_path: &str,
+    request: DriveMountRequest,
+    cancel_rx: Option<watch::Receiver<u64>>,
+    started_active: bool,
+) -> Result<bool, String> {
+    mount_and_verify_drive_inner(
+        state,
+        service,
+        session_name,
+        drive_cache_path,
+        request,
+        cancel_rx,
+        started_active,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn mount_and_verify_drive_inner(
+    state: &Arc<AppState>,
+    service: Option<ServiceId>,
+    session_name: &str,
+    drive_cache_path: &str,
+    request: DriveMountRequest,
+    cancel_rx: Option<watch::Receiver<u64>>,
+    started_active: bool,
+    require_mount: bool,
+) -> Result<bool, String> {
     let interactive = matches!(request, DriveMountRequest::Interactive(_));
     let mut on_initial_outcome = match request {
         DriveMountRequest::Interactive(tx) => tx,
@@ -1055,7 +1106,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
         return Err("Startup cancelled by user".to_string());
     }
 
-    if !state.config.read().await.use_drive_cache {
+    if !require_mount && !state.config.read().await.use_drive_cache {
         let snap = ensure_drive_idle_state(state).await;
         if let Some(tx) = on_initial_outcome.take() {
             let _ = tx.send(snap);
@@ -1093,7 +1144,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
         return Err("Startup cancelled by user".to_string());
     }
     if matches!(pre_verify_res, Ok(true)) {
-        if is_drive_disabled(state).await {
+        if !require_mount && is_drive_disabled(state).await {
             let snap = ensure_drive_idle_state(state).await;
             if let Some(tx) = on_initial_outcome.take() {
                 let _ = tx.send(snap);
@@ -1109,7 +1160,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
         return Ok(true);
     }
 
-    if is_drive_disabled(state).await {
+    if !require_mount && is_drive_disabled(state).await {
         let snap = ensure_drive_idle_state(state).await;
         if let Some(tx) = on_initial_outcome.take() {
             let _ = tx.send(snap);
@@ -1118,7 +1169,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
     }
 
     let Some(invoker) = resolve_colab_invoker() else {
-        if is_drive_disabled(state).await {
+        if !require_mount && is_drive_disabled(state).await {
             let snap = ensure_drive_idle_state(state).await;
             if let Some(tx) = on_initial_outcome.take() {
                 let _ = tx.send(snap);
@@ -1166,6 +1217,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
             on_final: on_initial_outcome.take(),
             cancel_rx,
             started_active,
+            require_mount,
         })
         .await;
     }
@@ -1197,6 +1249,7 @@ pub(super) async fn mount_and_verify_drive_with_cancel(
         on_final: on_initial_outcome.take(),
         cancel_rx,
         started_active,
+        require_mount,
     })
     .await
 }
@@ -1210,6 +1263,7 @@ struct DriveMountOutcomeParams<'a> {
     on_final: Option<oneshot::Sender<DriveConnectionState>>,
     cancel_rx: Option<watch::Receiver<u64>>,
     started_active: bool,
+    require_mount: bool,
 }
 
 async fn finalize_drive_mount_outcome(
@@ -1224,6 +1278,7 @@ async fn finalize_drive_mount_outcome(
         on_final,
         cancel_rx,
         started_active,
+        require_mount,
     } = params;
     let (cli_ok, tail) = match outcome {
         Ok(pair) => pair,
@@ -1236,14 +1291,14 @@ async fn finalize_drive_mount_outcome(
                 return Err(e);
             }
             let use_drive_cache = state.config.read().await.use_drive_cache;
-            if !use_drive_cache {
+            if !require_mount && !use_drive_cache {
                 let snap = ensure_drive_idle_state(state).await;
                 if let Some(tx) = on_final {
                     let _ = tx.send(snap);
                 }
                 return Ok(false);
             }
-            if state.get_drive_state().await.drive_status == DriveStatus::Disabled {
+            if !require_mount && state.get_drive_state().await.drive_status == DriveStatus::Disabled {
                 let snap = ensure_drive_idle_state(state).await;
                 if let Some(tx) = on_final {
                     let _ = tx.send(snap);
@@ -1268,7 +1323,7 @@ async fn finalize_drive_mount_outcome(
         return Err("Startup cancelled by user".to_string());
     }
 
-    if is_drive_disabled(state).await {
+    if !require_mount && is_drive_disabled(state).await {
         let snap = ensure_drive_idle_state(state).await;
         if let Some(tx) = on_final {
             let _ = tx.send(snap);
@@ -1297,7 +1352,7 @@ async fn finalize_drive_mount_outcome(
         return Err("Startup cancelled by user".to_string());
     }
 
-    if is_drive_disabled(state).await {
+    if !require_mount && is_drive_disabled(state).await {
         let snap = ensure_drive_idle_state(state).await;
         if let Some(tx) = on_final {
             let _ = tx.send(snap);
@@ -1492,6 +1547,397 @@ pub async fn confirm_drive_auth(state: &Arc<AppState>) -> Result<DriveConnection
     }
 }
 
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveCacheEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub size_bytes: Option<u64>,
+    pub mod_time: Option<String>,
+}
+
+fn is_rclone_not_found_output(stderr: &str, stdout: &str) -> bool {
+    let combined = format!("{stderr}\n{stdout}").to_ascii_lowercase();
+    combined.contains("directory not found")
+        || combined.contains("object not found")
+        || combined.contains("doesn't exist")
+        || combined.contains("not found")
+}
+
+async fn run_local_rclone_cmd(
+    program: &std::ffi::OsStr,
+    args: &[&str],
+    conf_path: Option<&Path>,
+    wait: Duration,
+) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    if let Some(conf) = conf_path {
+        cmd.arg("--config").arg(conf);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    tokio::time::timeout(wait, cmd.output())
+        .await
+        .map_err(|_| format!("Local rclone command timed out after {}s.", wait.as_secs()))?
+        .map_err(|e| format!("`rclone` is not installed or could not be started ({e})."))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveBrowseResult {
+    pub current_subpath: String,
+    pub vm_path: String,
+    pub rclone_installed: bool,
+    pub desktop_auth_configured: bool,
+    pub exists: bool,
+    pub entries: Vec<DriveCacheEntry>,
+}
+
+fn parse_rclone_lsjson_entries(stdout: &[u8]) -> Vec<DriveCacheEntry> {
+    let mut entries = Vec::new();
+    if let Ok(items) = serde_json::from_slice::<Vec<serde_json::Value>>(stdout) {
+        for item in items {
+            let Some(name) = item
+                .get("Name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let is_dir = item.get("IsDir").and_then(|v| v.as_bool()).unwrap_or(false);
+            let size_bytes = item
+                .get("Size")
+                .and_then(|v| v.as_i64())
+                .and_then(|n| if n >= 0 { Some(n as u64) } else { None });
+            let mod_time = item
+                .get("ModTime")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            entries.push(DriveCacheEntry {
+                name: name.to_string(),
+                is_dir,
+                size_bytes,
+                mod_time,
+            });
+        }
+    }
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+    entries
+}
+
+pub(crate) async fn browse_local_drive_with_program(
+    program: &std::ffi::OsStr,
+    conf_path: &Path,
+    subpath: Option<&str>,
+    client: Option<&DriveOauthClient>,
+    wait: Duration,
+) -> Result<DriveBrowseResult, String> {
+    let current_subpath = super::model_validation::normalize_drive_browse_subpath(subpath)?;
+    let vm_path = if current_subpath.is_empty() {
+        "/content/drive/MyDrive".to_string()
+    } else {
+        format!("{MYDRIVE_PREFIX}{current_subpath}")
+    };
+    let desktop_auth_configured = std::fs::read_to_string(conf_path)
+        .ok()
+        .map(|raw| rclone_conf_has_token(&raw))
+        .unwrap_or(false);
+    let version_ok = run_local_rclone_cmd(program, &["version"], None, Duration::from_secs(5))
+        .await
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+
+    if !version_ok || !desktop_auth_configured {
+        return Ok(DriveBrowseResult {
+            current_subpath,
+            vm_path,
+            rclone_installed: version_ok,
+            desktop_auth_configured,
+            exists: false,
+            entries: Vec::new(),
+        });
+    }
+
+    let remote_target = if current_subpath.is_empty() {
+        format!("{RCLONE_REMOTE}:")
+    } else {
+        format!("{RCLONE_REMOTE}:{current_subpath}")
+    };
+    let ls_out = run_local_rclone_cmd(
+        program,
+        &["lsjson", &remote_target],
+        Some(conf_path),
+        wait,
+    )
+    .await?;
+
+    if !ls_out.status.success() {
+        let stderr = String::from_utf8_lossy(&ls_out.stderr);
+        let stdout = String::from_utf8_lossy(&ls_out.stdout);
+        if is_rclone_not_found_output(&stderr, &stdout) {
+            return Ok(DriveBrowseResult {
+                current_subpath,
+                vm_path,
+                rclone_installed: true,
+                desktop_auth_configured: true,
+                exists: false,
+                entries: Vec::new(),
+            });
+        }
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim().to_string()
+        } else {
+            stdout.trim().to_string()
+        };
+        return Err(format!(
+            "Failed to browse Google Drive via local rclone: {}",
+            scrub_client(&detail, client)
+        ));
+    }
+
+    let entries = parse_rclone_lsjson_entries(&ls_out.stdout);
+    Ok(DriveBrowseResult {
+        current_subpath,
+        vm_path,
+        rclone_installed: true,
+        desktop_auth_configured: true,
+        exists: true,
+        entries,
+    })
+}
+
+/// Lists folders and files in the user's Google Drive using the saved desktop rclone login.
+pub async fn browse_drive_models(
+    state: &Arc<AppState>,
+    subpath: Option<String>,
+) -> Result<DriveBrowseResult, String> {
+    let conf_path = state.active_rclone_config_path().await;
+    let client = {
+        let cfg = state.config.read().await;
+        DriveOauthClient::from_config(&cfg)
+    };
+    browse_local_drive_with_program(
+        std::ffi::OsStr::new("rclone"),
+        &conf_path,
+        subpath.as_deref(),
+        client.as_ref(),
+        Duration::from_secs(30),
+    )
+    .await
+}
+
+pub(crate) async fn inspect_local_drive_model_with_program(
+    program: &std::ffi::OsStr,
+    conf_path: &Path,
+    service: ServiceId,
+    raw_path: &str,
+    client: Option<&DriveOauthClient>,
+    wait: Duration,
+) -> Result<super::model_validation::ModelInspectionResult, String> {
+    use super::model_validation::{
+        normalize_drive_model_path, recommend_gpu_from_bytes, suggest_name_from_ref,
+        validate_model_files, ModelFilesValidationInput, ModelInspectionResult,
+    };
+    use crate::config::ModelSource;
+
+    let (default_gpu, default_vram) = recommend_gpu_from_bytes(service, None);
+    let make_invalid = |code: &str, reason: String, norm_ref: String, dp: Option<String>| {
+        ModelInspectionResult {
+            source: ModelSource::GoogleDrive,
+            service,
+            valid: false,
+            normalized_ref: norm_ref.clone(),
+            drive_path: dp,
+            detected_format: None,
+            suggested_name: suggest_name_from_ref(&norm_ref),
+            recommended_gpu: default_gpu,
+            estimated_vram_gb: default_vram,
+            total_size_bytes: None,
+            file_count: 0,
+            supports_vision: false,
+            requires_hf_token: false,
+            rejection_code: Some(code.to_string()),
+            rejection_reason: Some(reason),
+            sample_files: Vec::new(),
+        }
+    };
+
+    if !service.accepts_custom_models() {
+        return Ok(make_invalid(
+            "unsupported_service",
+            crate::config::custom_model_not_allowed_message(service),
+            raw_path.trim().to_string(),
+            None,
+        ));
+    }
+
+    let (vm_path, remote_subpath) = match normalize_drive_model_path(raw_path) {
+        Ok(pair) => pair,
+        Err(reason) => {
+            return Ok(make_invalid(
+                "invalid_drive_path",
+                reason,
+                raw_path.trim().to_string(),
+                None,
+            ));
+        }
+    };
+    let normalized_ref = format!("drive:{remote_subpath}");
+
+    let desktop_auth_configured = std::fs::read_to_string(conf_path)
+        .ok()
+        .map(|raw| rclone_conf_has_token(&raw))
+        .unwrap_or(false);
+    let version_ok = run_local_rclone_cmd(program, &["version"], None, Duration::from_secs(5))
+        .await
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+
+    if !version_ok || !desktop_auth_configured {
+        return Ok(make_invalid(
+            "drive_not_connected",
+            "Connect Google Drive in Settings -> Model access to browse and verify Drive model files."
+                .to_string(),
+            normalized_ref,
+            Some(vm_path),
+        ));
+    }
+
+    let remote_target = format!("{RCLONE_REMOTE}:{remote_subpath}");
+    let ls_out = run_local_rclone_cmd(
+        program,
+        &["lsjson", "--recursive", "--max-depth", "3", &remote_target],
+        Some(conf_path),
+        wait,
+    )
+    .await?;
+
+    if !ls_out.status.success() {
+        let stderr = String::from_utf8_lossy(&ls_out.stderr);
+        let stdout = String::from_utf8_lossy(&ls_out.stdout);
+        if is_rclone_not_found_output(&stderr, &stdout) {
+            return Ok(make_invalid(
+                "not_found",
+                format!("Google Drive path `{vm_path}` was not found."),
+                normalized_ref,
+                Some(vm_path),
+            ));
+        }
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim().to_string()
+        } else {
+            stdout.trim().to_string()
+        };
+        return Ok(make_invalid(
+            "network_error",
+            format!(
+                "Failed to inspect Google Drive path: {}",
+                scrub_client(&detail, client)
+            ),
+            normalized_ref,
+            Some(vm_path),
+        ));
+    }
+
+    let mut files: Vec<(String, Option<u64>)> = Vec::new();
+    let Ok(items) = serde_json::from_slice::<Vec<serde_json::Value>>(&ls_out.stdout) else {
+        return Ok(make_invalid(
+            "network_error",
+            "Could not parse Google Drive file listing.".to_string(),
+            normalized_ref,
+            Some(vm_path),
+        ));
+    };
+
+    for item in &items {
+        let is_dir = item.get("IsDir").and_then(|v| v.as_bool()).unwrap_or(false);
+        if is_dir {
+            continue;
+        }
+        let rel_path = item
+            .get("Path")
+            .and_then(|v| v.as_str())
+            .or_else(|| item.get("Name").and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(rel_path) = rel_path else {
+            continue;
+        };
+        let size = item
+            .get("Size")
+            .and_then(|v| v.as_i64())
+            .and_then(|n| if n >= 0 { Some(n as u64) } else { None });
+        files.push((rel_path.to_string(), size));
+    }
+
+    // If the user selected a single `.onnx` Piper file on Drive, check for its sibling
+    // `<filename>.json` in the parent directory so single-file Piper voices validate cleanly.
+    if service == ServiceId::TtsTr
+        && files.len() == 1
+        && files[0].0.to_ascii_lowercase().ends_with(".onnx")
+    {
+        let sibling_subpath = format!("{remote_subpath}.json");
+        let sibling_target = format!("{RCLONE_REMOTE}:{sibling_subpath}");
+        if let Ok(sib_out) =
+            run_local_rclone_cmd(program, &["lsjson", &sibling_target], Some(conf_path), wait).await
+        {
+            if sib_out.status.success() {
+                if let Ok(sib_items) =
+                    serde_json::from_slice::<Vec<serde_json::Value>>(&sib_out.stdout)
+                {
+                    if let Some(first) = sib_items.first() {
+                        let is_dir = first
+                            .get("IsDir")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if !is_dir {
+                            let sz = first
+                                .get("Size")
+                                .and_then(|v| v.as_i64())
+                                .and_then(|n| if n >= 0 { Some(n as u64) } else { None });
+                            files.push((format!("{}.json", files[0].0), sz));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(validate_model_files(ModelFilesValidationInput {
+        service,
+        source: ModelSource::GoogleDrive,
+        normalized_ref,
+        drive_path: Some(vm_path),
+        files: &files,
+        hf_vision_hint: false,
+        requires_hf_token: false,
+    }))
+}
+
+/// Inspects a user Google Drive model path via local rclone and validates safe supported formats.
+pub async fn inspect_drive_model_path(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    path: &str,
+) -> Result<super::model_validation::ModelInspectionResult, String> {
+    let conf_path = state.active_rclone_config_path().await;
+    let client = {
+        let cfg = state.config.read().await;
+        DriveOauthClient::from_config(&cfg)
+    };
+    inspect_local_drive_model_with_program(
+        std::ffi::OsStr::new("rclone"),
+        &conf_path,
+        service,
+        path,
+        client.as_ref(),
+        Duration::from_secs(30),
+    )
+    .await
+}
 
 #[cfg(all(test, unix))]
 #[path = "drive_client_tests.rs"]

@@ -38,6 +38,61 @@ export interface DriveConnectionState {
   drive_client_reauth_needed?: boolean;
 }
 
+export interface DriveCacheEntry {
+  name: string;
+  is_dir: boolean;
+  size_bytes: number | null;
+  mod_time: string | null;
+}
+
+export interface DriveBrowseResult {
+  current_subpath: string;
+  vm_path: string;
+  rclone_installed: boolean;
+  desktop_auth_configured: boolean;
+  exists: boolean;
+  entries: DriveCacheEntry[];
+}
+
+export type ModelSource = 'hugging_face' | 'google_drive';
+
+export type ModelFormat =
+  | 'transformers_safetensors'
+  | 'diffusers_safetensors'
+  | 'vits_safetensors'
+  | 'piper_onnx';
+
+export type ModelRejectionCode =
+  | 'unsupported_service'
+  | 'invalid_hf_repo'
+  | 'invalid_drive_path'
+  | 'drive_not_connected'
+  | 'not_found'
+  | 'hf_auth_required'
+  | 'arbitrary_code_blocked'
+  | 'unsafe_weights_blocked'
+  | 'unsupported_format'
+  | 'network_error';
+
+export interface ModelInspectionResult {
+  source: ModelSource;
+  service: ServiceId;
+  valid: boolean;
+  normalized_ref: string;
+  drive_path: string | null;
+  detected_format: ModelFormat | string | null;
+  suggested_name: string;
+  recommended_gpu: GpuType;
+  estimated_vram_gb: number;
+  total_size_bytes: number | null;
+  file_count: number;
+  supports_vision: boolean;
+  requires_hf_token: boolean;
+  rejection_code: ModelRejectionCode | string | null;
+  rejection_reason: string | null;
+  sample_files: string[];
+}
+
 export type BootStage =
   | 'idle'
   | 'checking_access'
@@ -88,6 +143,9 @@ export interface ModelEntry {
   service: ServiceId;
   name: string;
   hf_repo: string;
+  source?: ModelSource;
+  drive_path?: string | null;
+  model_format?: ModelFormat | string | null;
   recommended_gpu: GpuType;
   vram_gb: number;
   description_en: string;
@@ -97,6 +155,8 @@ export interface ModelEntry {
   supports_image_reference?: boolean;
   max_reference_images?: number;
   default_voice: string | null;
+  default_language?: string | null;
+  supported_languages?: string[];
   default_lora?: string | null;
   requires_hf_token: boolean;
   /** Abliterated/heretic/uncensored weights or LoRA; official releases are false. */
@@ -558,4 +618,11 @@ export interface UpdateInstallResult {
   restarting: boolean;
   message: string;
   downloaded_path: string | null;
+}
+
+export interface AudioPlaybackCapabilities {
+  webview_audio_supported: boolean;
+  native_playback_available: boolean;
+  native_player: string | null;
+  missing_gstreamer_elements: string[];
 }

@@ -295,6 +295,29 @@ colabdash-qwen_vl A100 Running
             "rhasspy/piper-voices",
         );
         assert!(piper.contains("piper-tts"));
+
+        let kokoro = pip_packages_for_service(
+            ServiceId::TtsTr,
+            "kokoro-82m",
+            "hexgrad/Kokoro-82M",
+        );
+        assert!(kokoro.contains("kokoro==0.9.4"));
+        assert!(!kokoro.contains("coqui-tts"));
+
+        let qwen3 = pip_packages_for_service(
+            ServiceId::TtsTr,
+            "qwen3-tts-1.7b",
+            "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        );
+        assert!(qwen3.contains("qwen-tts==0.1.1"));
+        assert!(!qwen3.contains("kokoro"));
+
+        let f5_v1 = pip_packages_for_service(
+            ServiceId::TtsTr,
+            "f5-tts-v1-base",
+            "SWivid/F5-TTS",
+        );
+        assert!(f5_v1.contains("f5-tts==1.2.0"));
     }
 
     #[test]

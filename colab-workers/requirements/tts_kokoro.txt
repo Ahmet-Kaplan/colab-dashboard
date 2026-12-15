@@ -1,0 +1,9 @@
+# Installed on the Colab VM by src-tauri/src/colab/worker.rs (pip_packages_for_service).
+# One requirement per line, no inline comments. Rules:
+#  - "==" pins: packages Colab does NOT preinstall (reproducible).
+#  - ranges: packages Colab preinstalls (torch stack, numpy, pydantic...) so pip keeps the
+#    VM copy when it satisfies the range instead of replacing it and breaking the stack.
+#  - torch/torchvision/torchaudio are never listed: Colab ships CUDA builds that must stay.
+# Pins validated with `pip install --dry-run` only; not verified on a real Colab VM.
+# kokoro: not preinstalled; pinned (brings misaki[en] + espeakng-loader).
+kokoro==0.9.4

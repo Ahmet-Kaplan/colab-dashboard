@@ -3,8 +3,11 @@ use super::cli::{
     refresh_usage_best_effort, resolve_colab_invoker, run_colab_capture_with_auth_and_pgids,
     run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming, wait_for_service_cancel,
 };
-use super::drive::{mount_and_verify_drive_with_cancel, DriveMountRequest};
+use super::drive::{
+    mount_and_verify_drive_for_model, mount_and_verify_drive_with_cancel, DriveMountRequest,
+};
 use super::hf_preflight::{normalize_remote_worker_hf_error, preflight_hf_model_access};
+use super::model_validation::normalize_drive_model_path;
 use super::progress::{
     build_drive_cache_env_and_flag, evaluate_worker_health, extract_vm_resources_from_health,
     parse_progress_line, WorkerHealthEval, WorkerHealthResponse,
@@ -15,7 +18,7 @@ use super::tunnel::{
     spawn_http_proxy_tunnel_fallback, spawn_tunnel,
 };
 use super::worker::{
-    append_default_lora_env, launch_remote_worker, pip_packages_for_service, shell_escape_single,
+    append_default_lora_env, launch_remote_worker, pip_packages_for_model, shell_escape_single,
     RemoteWorkerLaunchParams,
 };
 use super::{tunnel_respawn_allowed, MAX_TUNNEL_SPAWN_ATTEMPTS};
@@ -382,6 +385,42 @@ pub(super) fn build_worker_env_parts(
         env_parts.extend(drive_envs);
     }
     env_parts
+}
+
+pub(super) fn append_custom_model_env_parts(
+    env_parts: &mut Vec<String>,
+    service: ServiceId,
+    model: Option<&crate::config::ModelEntry>,
+) {
+    if service == ServiceId::Blender {
+        return;
+    }
+    let Some(model) = model else {
+        return;
+    };
+    env_parts.push(format!(
+        "MODEL_SOURCE={}",
+        shell_escape_single(model.source.as_str())
+    ));
+    if model.is_drive_source() {
+        if let Some(drive_path) = model.effective_drive_path() {
+            env_parts.push(format!(
+                "MODEL_DRIVE_PATH={}",
+                shell_escape_single(&drive_path)
+            ));
+        }
+    }
+    if let Some(fmt) = model
+        .model_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        env_parts.push(format!("MODEL_FORMAT={}", shell_escape_single(fmt)));
+    }
+    if model.is_custom {
+        env_parts.push("MODEL_IS_CUSTOM='1'".to_string());
+    }
 }
 
 /// Local staging directory for the token file handed to `colab upload`:
@@ -1012,6 +1051,12 @@ async fn start_service_impl(
         .cloned()
         .ok_or_else(|| format!("No model found in catalog for service {service}"))?;
     check_blender_model_allowed(service, &model)?;
+    if model.is_drive_source() {
+        let raw_drive = model
+            .effective_drive_path()
+            .ok_or_else(|| "Google Drive model path is required.".to_string())?;
+        normalize_drive_model_path(&raw_drive)?;
+    }
     refuse_gpu_change_of_running_blender(state, service, gpu_override).await?;
 
     // Subscribe to service cancellation and snapshot active account BEFORE HF preflight so a
@@ -1031,7 +1076,7 @@ async fn start_service_impl(
     // Gated Hugging Face models: validate token & repo access BEFORE adopting an existing
     // machine, mutating config, or allocating/billing a Colab VM.
     let mut entered_checking_state = false;
-    if service != ServiceId::Blender && model.requires_hf_token {
+    if service != ServiceId::Blender && model.requires_hf_token && !model.is_drive_source() {
         let was_running = state
             .services
             .read()
@@ -2232,13 +2277,69 @@ async fn start_service_inner(
         }
     }
 
-    // 2. Optionally mount & verify Google Drive for Hugging Face / TTS cache persistence
+    let active_model_entry = catalog
+        .iter()
+        .find(|m| m.id == active_model_id && m.service == service);
+    let active_is_drive = active_model_entry.is_some_and(crate::config::ModelEntry::is_drive_source)
+        || active_hf_repo.trim().starts_with("drive:");
+    let active_model_format = active_model_entry.and_then(|m| m.model_format.as_deref());
+
+    // 2. Optionally mount & verify Google Drive for Drive-sourced models or cache persistence
     let mut drive_verified_mounted = false;
     if reattached {
         // The kept worker already has whatever Drive mount it booted with.
     } else if service == ServiceId::Blender && mount_drive == Some(false) {
         // D1: `mount_drive: false` means no Drive for Blender, even with the Drive cache on.
         log_blender_drive_outcome(state, &BlenderDriveOutcome::Disabled).await;
+    } else if active_is_drive {
+        let target_display = active_model_entry
+            .and_then(crate::config::ModelEntry::effective_drive_path)
+            .unwrap_or_else(|| "/content/drive/MyDrive".to_string());
+        state
+            .set_boot_stage(
+                service,
+                BootStage::MountingDrive,
+                None,
+                Some(target_display),
+                None,
+            )
+            .await;
+        let mount_res = mount_and_verify_drive_for_model(
+            state,
+            Some(service),
+            session_name,
+            drive_cache_path,
+            if interactive {
+                DriveMountRequest::Interactive(None)
+            } else {
+                DriveMountRequest::Unattended
+            },
+            Some(cancel_rx.clone()),
+            true,
+        )
+        .await;
+        if is_service_cancelled(state, service).await {
+            return Err("Startup cancelled by user".to_string());
+        }
+        match mount_res {
+            Ok(true) => {
+                drive_verified_mounted = true;
+            }
+            Ok(false) => {
+                return Err(format!(
+                    "{}: Google Drive must be mounted to load model `{}`.",
+                    crate::errors::DRIVE_NOT_MOUNTED_PREFIX,
+                    active_model_id
+                ));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "{}: failed to mount Google Drive for model `{}` ({e}).",
+                    crate::errors::DRIVE_NOT_MOUNTED_PREFIX,
+                    active_model_id
+                ));
+            }
+        }
     } else if use_drive_cache && !interactive && !super::drive::vm_rclone_enabled(state).await {
         state.push_log(
             Some(service),
@@ -2404,7 +2505,12 @@ async fn start_service_inner(
                 None,
             )
             .await;
-        let pip_pkgs = pip_packages_for_service(service, &active_model_id, &active_hf_repo);
+        let pip_pkgs = pip_packages_for_model(
+            service,
+            &active_model_id,
+            &active_hf_repo,
+            active_model_format,
+        );
 
         let (drive_envs, mut cache_flag) = build_drive_cache_env_and_flag(
             service,
@@ -2412,15 +2518,16 @@ async fn start_service_inner(
             drive_verified_mounted,
             drive_cache_path,
         );
-        let env_parts = build_worker_env_parts(
+        let mut env_parts = build_worker_env_parts(
             service,
             &active_model_id,
             &active_hf_repo,
             remote_port,
-            hf_token,
+            if active_is_drive { None } else { hf_token },
             active_default_lora.as_deref(),
             drive_envs,
         );
+        append_custom_model_env_parts(&mut env_parts, service, active_model_entry);
         if service == ServiceId::Blender {
             cache_flag.push_str(&blender_worker_flags());
         }

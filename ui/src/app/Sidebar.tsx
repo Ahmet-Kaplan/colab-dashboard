@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Boxes,
   Code2,
   FileText,
   Image as ImageIcon,
@@ -18,12 +19,13 @@ import { isTauriEnv } from '../api/tauri';
 import type { ValueStore } from '../store/valueStore';
 import { McpAttentionBadge } from './LiveFeedViews';
 
-export type ViewId = TourSectionId | 'router' | 'machines';
+export type ViewId = TourSectionId | 'router' | 'machines' | 'models';
 
 interface SidebarProps {
   view: ViewId;
   services: DashboardState['services'];
   activeAssignments: number;
+  customModelsCount?: number;
   mcpRecords: ValueStore<McpCallRecord[]>;
   t: Translations;
   onNavigate: (view: ViewId) => void;
@@ -35,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   view,
   services,
   activeAssignments,
+  customModelsCount = 0,
   mcpRecords,
   t,
   onNavigate,
@@ -110,6 +113,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="nav-group-label" aria-hidden="true">
         {t.nav.groupSystem}
       </div>
+
+      <button
+        type="button"
+        className={`nav-item ${view === 'models' ? 'active' : ''}`}
+        aria-current={view === 'models' ? 'page' : undefined}
+        data-testid="nav-models"
+        onClick={() => onNavigate('models')}
+      >
+        <Boxes size={16} />
+        <span>{t.nav.models}</span>
+        {customModelsCount > 0 && (
+          <span className="nav-count">{customModelsCount}</span>
+        )}
+      </button>
 
       <button
         type="button"

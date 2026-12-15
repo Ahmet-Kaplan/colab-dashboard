@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod anthropic;
 pub mod api;
+pub mod audio_playback;
 pub mod blender_cli;
 pub mod blender_gateway;
 pub mod chats;
@@ -636,6 +637,9 @@ pub fn run() {
             commands::clear_logs,
             commands::add_custom_model,
             commands::remove_custom_model,
+            commands::inspect_hf_model,
+            commands::browse_drive_models,
+            commands::inspect_drive_model,
             commands::complete_tutorial,
             commands::dismiss_onboarding,
             commands::test_notification,
@@ -685,11 +689,15 @@ pub fn run() {
             commands::check_for_updates,
             commands::get_cached_update_status,
             commands::install_update,
+            commands::get_audio_playback_capabilities,
+            commands::play_audio_clip,
+            commands::stop_audio_clip,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Colab Dashboard Tauri application")
         .run(move |app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                audio_playback::stop_active_playback();
                 let _ = app_handle.remove_tray_by_id(tray::TRAY_ICON_ID);
                 state_for_exit.kill_all_child_groups_sync();
                 #[cfg(unix)]

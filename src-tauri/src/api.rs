@@ -717,6 +717,8 @@ async fn list_models(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 "supports_vision": m.supports_vision,
                 "supports_voice_clone": m.supports_voice_clone,
                 "default_voice": m.default_voice,
+                "default_language": m.default_language,
+                "supported_languages": m.supported_languages,
             })
         })
         .collect();
@@ -767,6 +769,13 @@ async fn list_voices(State(state): State<Arc<AppState>>) -> Response {
     let fallback_default_voice = resolved_entry
         .and_then(|m| m.default_voice.clone())
         .unwrap_or_else(|| "default".to_string());
+    let fallback_default_language = resolved_entry
+        .and_then(|m| m.default_language.clone())
+        .unwrap_or_else(|| "tr".to_string());
+    let fallback_supported_languages = resolved_entry
+        .map(|m| m.supported_languages.clone())
+        .filter(|langs| !langs.is_empty())
+        .unwrap_or_else(|| vec![fallback_default_language.clone()]);
 
     if is_running {
         let url = format!("http://127.0.0.1:{local_port}/v1/voices");
@@ -785,6 +794,10 @@ async fn list_voices(State(state): State<Arc<AppState>>) -> Response {
                                 .or_insert_with(|| Value::String(fallback_model_id.clone()));
                             obj.entry("default_voice".to_string())
                                 .or_insert_with(|| Value::String(fallback_default_voice.clone()));
+                            obj.entry("default_language".to_string())
+                                .or_insert_with(|| Value::String(fallback_default_language.clone()));
+                            obj.entry("supported_languages".to_string())
+                                .or_insert_with(|| json!(fallback_supported_languages));
                             return (StatusCode::OK, Json(val)).into_response();
                         }
                     }
@@ -797,11 +810,19 @@ async fn list_voices(State(state): State<Arc<AppState>>) -> Response {
         .into_iter()
         .map(|m| {
             let dv = m.default_voice.unwrap_or_else(|| "default".to_string());
+            let dl = m.default_language.unwrap_or_else(|| "tr".to_string());
+            let langs = if m.supported_languages.is_empty() {
+                vec![dl.clone()]
+            } else {
+                m.supported_languages
+            };
             json!({
                 "model_id": m.id,
                 "name": m.name,
                 "default_voice": dv,
                 "voices": [dv],
+                "default_language": dl,
+                "supported_languages": langs,
                 "supports_voice_clone": m.supports_voice_clone,
             })
         })
@@ -810,6 +831,8 @@ async fn list_voices(State(state): State<Arc<AppState>>) -> Response {
     Json(json!({
         "model_id": fallback_model_id,
         "default_voice": fallback_default_voice,
+        "default_language": fallback_default_language,
+        "supported_languages": fallback_supported_languages,
         "voices": voices,
     }))
     .into_response()

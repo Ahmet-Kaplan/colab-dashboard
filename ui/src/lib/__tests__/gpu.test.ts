@@ -236,3 +236,49 @@ describe('per-model GPU memory', () => {
     expect(modelSelectionPatch(cfg, model('m', 10, 'L4'), ['L4', 'A100'])).toEqual({ selected_model_id: 'm' });
   });
 });
+
+describe('large uncensored image generation model GPU recommendations', () => {
+  const allGpus: GpuType[] = ['T4', 'L4', 'A100', 'H100', 'G4'];
+  const qwenOmni: ModelEntry = {
+    ...sampleKrea,
+    id: 'qwen-image-21-uncensored-omni',
+    name: 'Qwen-Image 2.1 Uncensored Omni (A100/H100)',
+    hf_repo: 'chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized',
+    recommended_gpu: 'A100',
+    vram_gb: 34,
+    supports_image_reference: true,
+    max_reference_images: 4,
+    uncensored: true,
+  };
+  const fluxMerged: ModelEntry = {
+    ...sampleKrea,
+    id: 'flux-1-dev-uncensored-merged',
+    name: 'FLUX.1-dev Uncensored (Merged BF16, 12B)',
+    hf_repo: 'shauray/FLUX-UNCENSORED-merged',
+    recommended_gpu: 'A100',
+    vram_gb: 34,
+    uncensored: true,
+  };
+  const kreaRaw: ModelEntry = {
+    ...sampleKrea,
+    id: 'krea-2-raw-uncensored',
+    name: 'Krea 2 Raw (Undistilled 28-Step, Uncensored LoRA)',
+    hf_repo: 'unsloth/Krea-2-Raw',
+    recommended_gpu: 'A100',
+    vram_gb: 36,
+    uncensored: true,
+  };
+
+  it('recommends A100, flags L4/T4 insufficient, and offers only H100/G4 fallbacks', () => {
+    for (const entry of [qwenOmni, fluxMerged, kreaRaw]) {
+      const opts = buildGpuOptions('A100', entry, allGpus);
+      expect(opts.find((o) => o.value === 'A100')?.badge).toBe('40 GB ★');
+      expect(opts.find((o) => o.value === 'L4')?.badge).toBe('24 GB !');
+      expect(opts.find((o) => o.value === 'T4')?.badge).toBe('16 GB !');
+      expect(pickGpuForModel('L4', entry, allGpus)).toBe('A100');
+      expect(pickGpuForModel('T4', entry, allGpus)).toBe('A100');
+      expect(pickGpuForModel('H100', entry, allGpus)).toBeNull();
+      expect(getFallbackGpuButtons('A100', entry, allGpus).map((g) => g.id)).toEqual(['H100', 'G4']);
+    }
+  });
+});

@@ -130,6 +130,8 @@ def _install_fake_diffusers() -> None:
     df_mod.DiffusionPipeline = type("DiffusionPipeline", (_Dummy,), {})
     df_mod.FluxPipeline = type("FluxPipeline", (_Dummy,), {})
     df_mod.FluxTransformer2DModel = type("FluxTransformer2DModel", (_Dummy,), {})
+    df_mod.QwenImage21Pipeline = type("QwenImage21Pipeline", (_Dummy,), {})
+    df_mod.QwenImage21Transformer2DModel = type("QwenImage21Transformer2DModel", (_Dummy,), {})
     sys.modules["diffusers"] = df_mod
 
 

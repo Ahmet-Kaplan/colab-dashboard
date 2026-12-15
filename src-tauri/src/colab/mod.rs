@@ -2,6 +2,7 @@ pub mod cli;
 pub mod drive;
 pub mod hf_preflight;
 pub mod machine_request;
+pub mod model_validation;
 pub mod progress;
 pub mod provisioning;
 pub mod tunnel;
@@ -18,9 +19,12 @@ pub use cli::{
 };
 pub(crate) use cli::is_usage_auth_error;
 pub use drive::{
-    clear_persistent_drive_rclone, confirm_drive_auth, connect_drive, setup_persistent_drive_rclone,
-    verify_drive_mounted,
+    browse_drive_models, clear_persistent_drive_rclone, confirm_drive_auth, connect_drive,
+    inspect_drive_model_path, setup_persistent_drive_rclone,
+    verify_drive_mounted, DriveBrowseResult, DriveCacheEntry,
 };
+pub use hf_preflight::inspect_hf_model_repo;
+pub use model_validation::ModelInspectionResult;
 pub(crate) use drive::rclone_conf_client_id;
 pub use progress::{parse_progress_line, LiveSessionInfo, ParsedProgress};
 pub(crate) use progress::{

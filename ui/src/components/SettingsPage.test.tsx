@@ -112,8 +112,9 @@ function makeAccounts(): ColabAccountSummary[] {
 }
 
 describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
-  it('hides Blender from the custom-model service list but keeps its idle timeout', async () => {
+  it('replaces the redundant Models form with a link to the Models page and keeps Blender idle timeout', async () => {
     const user = userEvent.setup();
+    const onOpenModelsPage = vi.fn();
     render(
       <SettingsPage
         config={makeConfig()}
@@ -127,17 +128,14 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
         activeAccountId="acc-1"
         t={t}
         onSaveConfig={vi.fn().mockResolvedValue(undefined)}
-        onAddCustomModel={vi.fn().mockResolvedValue(undefined)}
-        onRemoveCustomModel={vi.fn().mockResolvedValue(undefined)}
+        onOpenModelsPage={onOpenModelsPage}
         onResetAllTours={vi.fn().mockResolvedValue(undefined)}
       />
     );
     await user.click(screen.getByRole('tab', { name: 'Models' }));
-    await user.click(screen.getByRole('button', { name: t.settings.serviceLabel }));
-    const options = within(screen.getByRole('listbox')).getAllByRole('option');
-    const labels = options.map((o) => o.textContent ?? '');
-    expect(labels.some((l) => l.includes(t.services.qwen_vl.title))).toBe(true);
-    expect(labels.some((l) => l.includes(t.services.blender.title))).toBe(false);
+    expect(screen.queryByRole('textbox', { name: t.settings.hfRepoLabel })).toBeNull();
+    await user.click(screen.getByTestId('settings-open-models-btn'));
+    expect(onOpenModelsPage).toHaveBeenCalledTimes(1);
     expect(
       screen.getByLabelText(`${t.services.blender.title} — ${t.settings.idleSection}`)
     ).toBeInTheDocument();

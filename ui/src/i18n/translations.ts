@@ -37,8 +37,102 @@ export interface Translations {
     logs: string;
     settings: string;
     machines: string;
+    models: string;
     groupStudios: string;
     groupSystem: string;
+  };
+  models: {
+    title: string;
+    addModel: string;
+    editModel: string;
+    closeWizard: string;
+    activeModelsTitle: string;
+    customModelsTitle: string;
+    filterAll: string;
+    emptyTitle: string;
+    emptyAction: string;
+    useModel: string;
+    activeBadge: string;
+    editAction: string;
+    removeAction: string;
+    sourceHf: string;
+    sourceDrive: string;
+    formats: {
+      transformers_safetensors: string;
+      diffusers_safetensors: string;
+      vits_safetensors: string;
+      piper_onnx: string;
+      unknown: string;
+    };
+    formatHints: {
+      qwen_vl: string;
+      flux: string;
+      tts_tr: string;
+    };
+    wizard: {
+      stepsLabel: string;
+      stepService: string;
+      stepSource: string;
+      stepDetails: string;
+      stepReview: string;
+      chooseService: string;
+      chooseSource: string;
+      hfRepoLabel: string;
+      hfRepoPlaceholder: string;
+      drivePathLabel: string;
+      drivePathPlaceholder: string;
+      validate: string;
+      validating: string;
+      validatedOk: string;
+      safetyBadge: string;
+      filesMatched: string;
+      gatedNotice: string;
+      openHfSettings: string;
+      openDriveSettings: string;
+      driveNotConnected: string;
+      driveRcloneMissing: string;
+      driveBrowseLabel: string;
+      driveRoot: string;
+      driveUp: string;
+      driveRefresh: string;
+      driveEmptyFolder: string;
+      driveSelectFolder: string;
+      driveSelectCurrent: string;
+      driveSelectFile: string;
+      driveLoading: string;
+      displayName: string;
+      displayNamePlaceholder: string;
+      recommendedGpu: string;
+      estimatedVram: string;
+      supportsVision: string;
+      supportsImageReference: string;
+      defaultVoice: string;
+      defaultVoicePlaceholder: string;
+      requiresHfToken: string;
+      reviewService: string;
+      reviewSource: string;
+      reviewLocation: string;
+      reviewFormat: string;
+      reviewHardware: string;
+      selectOnSave: string;
+      back: string;
+      next: string;
+      save: string;
+      saving: string;
+      editStep: string;
+      rejections: {
+        unsupported_service: string;
+        invalid_hf_repo: string;
+        invalid_drive_path: string;
+        drive_not_connected: string;
+        not_found: string;
+        hf_auth_required: string;
+        arbitrary_code_blocked: string;
+        unsafe_weights_blocked: string;
+        unsupported_format: string;
+        network_error: string;
+      };
+    };
   };
   machines: {
     title: string;
@@ -247,6 +341,7 @@ export interface Translations {
     stopping: string;
     openPlayground: string;
     hfTokenTag: string;
+    driveSourceTag: string;
     uncensoredTag: string;
     standardTag: string;
     driveStatus: Record<DriveStatus | 'off', string>;
@@ -434,6 +529,7 @@ export interface Translations {
   tts: {
     title: string;
     modelLabel: string;
+    languageLabel: string;
     voiceLabel: string;
     formatLabel: string;
     textLabel: string;
@@ -444,9 +540,17 @@ export interface Translations {
     cloneUploaded: string;
     cloneClear: string;
     cloneSupported: string;
+    refTextLabel: string;
+    refTextPlaceholder: string;
+    refAudioRequired: string;
+    unsupportedLanguage: string;
     synthesize: string;
     synthesizing: string;
     downloadAudio: string;
+    playAudio: string;
+    stopAudio: string;
+    nativePlaybackNotice: string;
+    noPlaybackNotice: string;
     historyTitle: string;
     emptyHistory: string;
     emptyHistoryTitle: string;
@@ -547,6 +651,8 @@ export interface Translations {
     addModel: string;
     removeModel: string;
     noCustomModels: string;
+    openModelsPage: string;
+    modelsCountSummary: string;
     languageLabel: string;
     replayTutorial: string;
     mcpSection: string;
@@ -839,14 +945,108 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'Kontrol Paneli',
       chat: 'Sohbet & Görüş',
       flux: 'Görsel Stüdyosu',
-      tts: 'Türkçe TTS',
+      tts: 'Çok Dilli TTS',
       router: 'Router & API',
       mcp: 'MCP',
       logs: 'Günlükler',
       settings: 'Ayarlar',
       machines: 'Makineler & Kredi',
+      models: 'Modeller',
       groupStudios: 'Stüdyolar',
       groupSystem: 'Altyapı',
+    },
+    models: {
+      title: 'Modeller',
+      addModel: 'Model Ekle',
+      editModel: 'Modeli Düzenle',
+      closeWizard: 'Kapat',
+      activeModelsTitle: 'Servis Seçimi',
+      customModelsTitle: 'Özel Modeller',
+      filterAll: 'Tümü',
+      emptyTitle: 'Henüz özel model eklenmedi.',
+      emptyAction: 'İlk Modeli Ekle',
+      useModel: 'Seç',
+      activeBadge: 'Seçili',
+      editAction: 'Düzenle',
+      removeAction: 'Sil',
+      sourceHf: 'Hugging Face',
+      sourceDrive: 'Google Drive',
+      formats: {
+        transformers_safetensors: 'Transformers Safetensors',
+        diffusers_safetensors: 'Diffusers Safetensors',
+        vits_safetensors: 'VITS Safetensors',
+        piper_onnx: 'Piper ONNX',
+        unknown: 'Özel',
+      },
+      formatHints: {
+        qwen_vl: 'config.json + .safetensors (Python kodu ve pickle kapalı)',
+        flux: 'model_index.json + .safetensors (Python kodu ve pickle kapalı)',
+        tts_tr: 'VITS (config.json + .safetensors) veya Piper (.onnx + .onnx.json)',
+      },
+      wizard: {
+        stepsLabel: 'Model ekleme adımları',
+        stepService: 'Servis ve Kaynak',
+        stepSource: 'Konum ve Doğrulama',
+        stepDetails: 'Ayrıntılar',
+        stepReview: 'Özet',
+        chooseService: 'Hedef Servis',
+        chooseSource: 'Model Kaynağı',
+        hfRepoLabel: 'Hugging Face Repo ID',
+        hfRepoPlaceholder: 'org/model-adi',
+        drivePathLabel: 'Google Drive Yolu',
+        drivePathPlaceholder: '/content/drive/MyDrive/models/modelim',
+        validate: 'Doğrula',
+        validating: 'Doğrulanıyor...',
+        validatedOk: 'Desteklenen güvenli format doğrulandı',
+        safetyBadge: 'Güvenli ağırlıklar',
+        filesMatched: '{count} dosya',
+        gatedNotice: 'Bu repo Hugging Face erişim tokenı gerektirir.',
+        openHfSettings: 'Hugging Face ayarlarını aç',
+        openDriveSettings: 'Google Drive ayarlarını aç',
+        driveNotConnected: 'Drive dosyalarını gezmek ve doğrulamak için Google Drive bağlantısını tamamlayın.',
+        driveRcloneMissing: 'Drive tarayıcısı için yerel rclone kurulu olmalıdır.',
+        driveBrowseLabel: 'Google Drive Dosyaları',
+        driveRoot: 'MyDrive',
+        driveUp: 'Üst klasör',
+        driveRefresh: 'Yenile',
+        driveEmptyFolder: 'Bu klasör boş.',
+        driveSelectFolder: 'Seç',
+        driveSelectCurrent: 'Bu klasörü doğrula',
+        driveSelectFile: 'Dosyayı doğrula',
+        driveLoading: 'Drive içeriği okunuyor...',
+        displayName: 'Görünen Ad',
+        displayNamePlaceholder: 'Örn: Özel Qwen Modelim',
+        recommendedGpu: 'Önerilen GPU',
+        estimatedVram: 'Tahmini VRAM (GB)',
+        supportsVision: 'Görsel giriş (Vision) destekler',
+        supportsImageReference: 'Referans görsel destekler',
+        defaultVoice: 'Varsayılan Ses',
+        defaultVoicePlaceholder: 'Opsiyonel (örn: tr_TR-custom)',
+        requiresHfToken: 'Hugging Face token gerektirir',
+        reviewService: 'Servis',
+        reviewSource: 'Kaynak',
+        reviewLocation: 'Konum',
+        reviewFormat: 'Format',
+        reviewHardware: 'Donanım',
+        selectOnSave: 'Kaydettikten sonra bu servisin aktif modeli yap',
+        back: 'Geri',
+        next: 'İleri',
+        save: 'Modeli Kaydet',
+        saving: 'Kaydediliyor...',
+        editStep: 'Düzenle',
+        rejections: {
+          unsupported_service: 'Bu servis özel modelleri desteklemez.',
+          invalid_hf_repo: 'Geçerli bir Hugging Face repo kimliği girin (ör. org/model-adi).',
+          invalid_drive_path: 'Geçerli bir /content/drive/MyDrive/ alt yolu girin.',
+          drive_not_connected: 'Google Drive bağlı değil. Önce Ayarlar → Model erişimi bölümünden bağlayın.',
+          not_found: 'Belirtilen model konumu bulunamadı.',
+          hf_auth_required: 'Bu repo özel veya izin gerektiriyor. Hugging Face tokenınızı doğrulayın.',
+          arbitrary_code_blocked: 'Özel modellerde çalıştırılabilir kod (.py vb.) güvenlik nedeniyle engellendi.',
+          unsafe_weights_blocked: 'Güvensiz pickle ağırlıkları (.bin, .pt, .pth, .ckpt, .pkl) kabul edilmez. Safetensors veya ONNX kullanın.',
+          unsupported_format: 'Seçili servis için desteklenen güvenli format bulunamadı.',
+          network_error: 'Kaynak doğrulanamadı. Bağlantıyı kontrol edip tekrar deneyin.',
+        },
+      },
     },
     machines: {
       title: 'Makineler & Kredi',
@@ -1026,7 +1226,7 @@ export const translations: Record<Language, Translations> = {
       openAccountSettings: 'Hesap ayarlarını aç',
       qwen_vl: { title: 'Sohbet & Görüş' },
       flux: { title: 'Görsel Stüdyosu' },
-      tts_tr: { title: 'Türkçe TTS' },
+      tts_tr: { title: 'Çok Dilli TTS' },
       blender: { title: 'Blender 3D' },
       model: 'Model',
       gpu: 'GPU',
@@ -1057,6 +1257,7 @@ export const translations: Record<Language, Translations> = {
       stopping: 'Durduruluyor',
       openPlayground: 'Aç',
       hfTokenTag: 'HF Token',
+      driveSourceTag: 'Drive',
       uncensoredTag: 'Sansürsüz',
       standardTag: 'Resmî',
       driveStatus: {
@@ -1096,7 +1297,7 @@ export const translations: Record<Language, Translations> = {
       copied: 'Kopyalandı',
       chatTab: 'Sohbet',
       fluxTab: 'Görsel',
-      ttsTab: 'Türkçe TTS',
+      ttsTab: 'Çok Dilli TTS',
       codexTab: 'Codex',
       claudeTab: 'Claude Code',
       codexEnvLabel: 'Ortam Değişkenleri (Bash)',
@@ -1145,7 +1346,7 @@ export const translations: Record<Language, Translations> = {
         dashboard: 'Kontrol Paneli',
         chat: 'Sohbet & Görüş',
         flux: 'Görsel Stüdyosu',
-        tts: 'Türkçe TTS',
+        tts: 'Çok Dilli TTS',
         mcp: 'MCP',
         logs: 'Günlükler',
         settings: 'Ayarlar',
@@ -1256,29 +1457,38 @@ export const translations: Record<Language, Translations> = {
       fileReadError: '{name} dosyası okunamadı.',
     },
     tts: {
-      title: 'Türkçe TTS',
+      title: 'Çok Dilli TTS',
       modelLabel: 'Model',
+      languageLabel: 'Dil',
       voiceLabel: 'Ses',
       formatLabel: 'Format',
       textLabel: 'Metin',
-      textPlaceholder: 'Seslendirilecek Türkçe metni yazın...',
+      textPlaceholder: 'Seslendirilecek metni yazın...',
       presetsLabel: 'Örnek Metinler',
       cloneLabel: 'Referans Ses (Klonlama)',
       cloneHint: '6-15 sn WAV/MP3 yükle',
       cloneUploaded: 'Yüklendi',
       cloneClear: 'Kaldır',
       cloneSupported: 'Destekler',
+      refTextLabel: 'Referans Metin (İsteğe Bağlı)',
+      refTextPlaceholder: 'Referans kayıtta konuşulan metni yazın...',
+      refAudioRequired: 'Bu model ses üretmek için referans ses kaydı gerektirir.',
+      unsupportedLanguage: 'Seçili dil bu model tarafından desteklenmiyor.',
       synthesize: 'Seslendir',
       synthesizing: 'Üretiliyor...',
       downloadAudio: 'İndir',
+      playAudio: 'Oynat',
+      stopAudio: 'Durdur',
+      nativePlaybackNotice: 'Yerleşik ses oynatıcı için gst-plugins-good eksik; klipler sistem oynatıcısı ({player}) ile oynatılır.',
+      noPlaybackNotice: 'Yerleşik ses oynatıcı için gst-plugins-good eksik ve sistem oynatıcısı bulunamadı; klipleri indirerek dinleyebilirsiniz.',
       historyTitle: 'Üretilen Sesler',
       emptyHistory: 'Üretilen ses klipleri burada listelenir.',
       emptyHistoryTitle: 'Henüz ses klibi yok',
-      emptyHistoryHint: 'Türkçe metni yazın, bir model ve ses seçip Seslendir\'e basın. İlk istek GPU\'yu uyandırır ve birkaç dakika sürebilir.',
+      emptyHistoryHint: 'Metni yazın, model, dil ve ses seçip Seslendir\'e basın. İlk istek GPU\'yu uyandırır ve birkaç dakika sürebilir.',
       presets: [
-        'Merhaba, bugün Google Colab GPU üzerinde çalışan Türkçe ses sentezleme modelini test ediyoruz.',
+        'Merhaba, bugün Google Colab GPU üzerinde çalışan çok dilli ses sentezleme modelini test ediyoruz.',
         'İstanbul Boğazı kıyısında akşam güneşi batarken martıların sesi duyuluyordu.',
-        'Yerel OpenAI uyumlu API üzerinden farklı Türkçe ses modellerini tek tıkla değiştirebilirsiniz.',
+        'Yerel OpenAI uyumlu API üzerinden farklı ses modellerini ve dilleri tek tıkla değiştirebilirsiniz.',
       ],
     },
     settings: {
@@ -1389,6 +1599,8 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Ekle',
       removeModel: 'Sil',
       noCustomModels: 'Özel model eklenmedi.',
+      openModelsPage: 'Modelleri Aç',
+      modelsCountSummary: '{count} özel model kayıtlı.',
       languageLabel: 'Dil',
       replayTutorial: 'Rehberi Sıfırla',
       mcpSection: 'MCP Sunucusu',
@@ -1506,12 +1718,12 @@ export const translations: Record<Language, Translations> = {
       tabs: {
         flux: 'Görsel Üret',
         qwen_vl: 'Sohbet Et',
-        tts_tr: 'Türkçe TTS',
+        tts_tr: 'Çok Dilli TTS',
       },
       placeholders: {
         flux: 'Bir görsel tarifi yazın (örn. sinematik İstanbul akşamı)...',
         qwen_vl: 'Bir soru yazın veya sohbet başlatın...',
-        tts_tr: 'Seslendirilecek Türkçe metni yazın...',
+        tts_tr: 'Seslendirilecek metni yazın...',
       },
       submitLabels: {
         flux: 'Üret',
@@ -1697,14 +1909,108 @@ export const translations: Record<Language, Translations> = {
       dashboard: 'Dashboard',
       chat: 'Chat & Vision',
       flux: 'Image Studio',
-      tts: 'Turkish TTS',
+      tts: 'Multilingual TTS',
       router: 'Router & API',
       mcp: 'MCP',
       logs: 'Logs',
       settings: 'Settings',
       machines: 'Machines & Credits',
+      models: 'Models',
       groupStudios: 'Studios',
       groupSystem: 'Infrastructure',
+    },
+    models: {
+      title: 'Models',
+      addModel: 'Add Model',
+      editModel: 'Edit Model',
+      closeWizard: 'Close',
+      activeModelsTitle: 'Active Service Models',
+      customModelsTitle: 'Custom Models',
+      filterAll: 'All',
+      emptyTitle: 'No custom models added yet.',
+      emptyAction: 'Add First Model',
+      useModel: 'Use',
+      activeBadge: 'Active',
+      editAction: 'Edit',
+      removeAction: 'Remove',
+      sourceHf: 'Hugging Face',
+      sourceDrive: 'Google Drive',
+      formats: {
+        transformers_safetensors: 'Transformers Safetensors',
+        diffusers_safetensors: 'Diffusers Safetensors',
+        vits_safetensors: 'VITS Safetensors',
+        piper_onnx: 'Piper ONNX',
+        unknown: 'Custom',
+      },
+      formatHints: {
+        qwen_vl: 'config.json + .safetensors (no Python code or pickle weights)',
+        flux: 'model_index.json + .safetensors (no Python code or pickle weights)',
+        tts_tr: 'VITS (config.json + .safetensors) or Piper (.onnx + .onnx.json)',
+      },
+      wizard: {
+        stepsLabel: 'Add model steps',
+        stepService: 'Service & Source',
+        stepSource: 'Location & Validation',
+        stepDetails: 'Details',
+        stepReview: 'Review',
+        chooseService: 'Target Service',
+        chooseSource: 'Model Source',
+        hfRepoLabel: 'Hugging Face Repo ID',
+        hfRepoPlaceholder: 'org/model-name',
+        drivePathLabel: 'Google Drive Path',
+        drivePathPlaceholder: '/content/drive/MyDrive/models/my-model',
+        validate: 'Validate',
+        validating: 'Validating...',
+        validatedOk: 'Supported safe format verified',
+        safetyBadge: 'Safe weights',
+        filesMatched: '{count} files',
+        gatedNotice: 'This repository requires a Hugging Face access token.',
+        openHfSettings: 'Open Hugging Face settings',
+        openDriveSettings: 'Open Google Drive settings',
+        driveNotConnected: 'Connect Google Drive to browse and verify your Drive model files.',
+        driveRcloneMissing: 'Local rclone is required to browse Google Drive files.',
+        driveBrowseLabel: 'Google Drive Files',
+        driveRoot: 'MyDrive',
+        driveUp: 'Up',
+        driveRefresh: 'Refresh',
+        driveEmptyFolder: 'This folder is empty.',
+        driveSelectFolder: 'Select',
+        driveSelectCurrent: 'Validate this folder',
+        driveSelectFile: 'Validate file',
+        driveLoading: 'Reading Google Drive...',
+        displayName: 'Display Name',
+        displayNamePlaceholder: 'e.g. My Custom Qwen',
+        recommendedGpu: 'Recommended GPU',
+        estimatedVram: 'Estimated VRAM (GB)',
+        supportsVision: 'Supports vision input',
+        supportsImageReference: 'Supports image reference',
+        defaultVoice: 'Default Voice',
+        defaultVoicePlaceholder: 'Optional (e.g. tr_TR-custom)',
+        requiresHfToken: 'Requires Hugging Face token',
+        reviewService: 'Service',
+        reviewSource: 'Source',
+        reviewLocation: 'Location',
+        reviewFormat: 'Format',
+        reviewHardware: 'Hardware',
+        selectOnSave: 'Set as active model for this service after saving',
+        back: 'Back',
+        next: 'Next',
+        save: 'Save Model',
+        saving: 'Saving...',
+        editStep: 'Edit',
+        rejections: {
+          unsupported_service: 'Custom models are not supported for this service.',
+          invalid_hf_repo: 'Enter a valid Hugging Face repo ID (e.g. org/model-name).',
+          invalid_drive_path: 'Enter a valid subfolder or file path inside /content/drive/MyDrive/.',
+          drive_not_connected: 'Google Drive is not connected. Connect it in Settings → Model access first.',
+          not_found: 'The specified model location was not found.',
+          hf_auth_required: 'This repository is private or gated. Check your Hugging Face token.',
+          arbitrary_code_blocked: 'Executable code files (.py, scripts, libraries) are blocked for custom models.',
+          unsafe_weights_blocked: 'Unsafe pickle weights (.bin, .pt, .pth, .ckpt, .pkl) are not allowed. Use safetensors or ONNX.',
+          unsupported_format: 'No supported safe model format was found for the selected service.',
+          network_error: 'Could not validate this source. Check your connection and try again.',
+        },
+      },
     },
     machines: {
       title: 'Machines & Credits',
@@ -1884,7 +2190,7 @@ export const translations: Record<Language, Translations> = {
       openAccountSettings: 'Open account settings',
       qwen_vl: { title: 'Chat & Vision' },
       flux: { title: 'Image Studio' },
-      tts_tr: { title: 'Turkish TTS' },
+      tts_tr: { title: 'Multilingual TTS' },
       blender: { title: 'Blender 3D' },
       model: 'Model',
       gpu: 'GPU',
@@ -1915,6 +2221,7 @@ export const translations: Record<Language, Translations> = {
       stopping: 'Stopping',
       openPlayground: 'Open',
       hfTokenTag: 'HF Token',
+      driveSourceTag: 'Drive',
       uncensoredTag: 'Uncensored',
       standardTag: 'Official',
       driveStatus: {
@@ -1954,7 +2261,7 @@ export const translations: Record<Language, Translations> = {
       copied: 'Copied',
       chatTab: 'Chat',
       fluxTab: 'Image',
-      ttsTab: 'Turkish TTS',
+      ttsTab: 'Multilingual TTS',
       codexTab: 'Codex',
       claudeTab: 'Claude Code',
       codexEnvLabel: 'Environment (Bash)',
@@ -2003,7 +2310,7 @@ export const translations: Record<Language, Translations> = {
         dashboard: 'Dashboard',
         chat: 'Chat & Vision',
         flux: 'Image Studio',
-        tts: 'Turkish TTS',
+        tts: 'Multilingual TTS',
         mcp: 'MCP',
         logs: 'Logs',
         settings: 'Settings',
@@ -2114,29 +2421,38 @@ export const translations: Record<Language, Translations> = {
       fileReadError: 'Could not read {name}.',
     },
     tts: {
-      title: 'Turkish TTS',
+      title: 'Multilingual TTS',
       modelLabel: 'Model',
+      languageLabel: 'Language',
       voiceLabel: 'Voice',
       formatLabel: 'Format',
       textLabel: 'Text',
-      textPlaceholder: 'Enter Turkish text to synthesize...',
+      textPlaceholder: 'Enter text to synthesize...',
       presetsLabel: 'Sample Presets',
       cloneLabel: 'Reference Audio (Clone)',
       cloneHint: 'Upload 6-15s WAV/MP3',
       cloneUploaded: 'Uploaded',
       cloneClear: 'Remove',
       cloneSupported: 'Supported',
+      refTextLabel: 'Reference Transcript (Optional)',
+      refTextPlaceholder: 'Transcript of the reference audio clip...',
+      refAudioRequired: 'This model requires a reference audio clip to synthesize speech.',
+      unsupportedLanguage: 'The selected language is not supported by this model.',
       synthesize: 'Synthesize',
       synthesizing: 'Synthesizing...',
       downloadAudio: 'Download',
+      playAudio: 'Play',
+      stopAudio: 'Stop',
+      nativePlaybackNotice: 'Built-in audio player requires gst-plugins-good; clips play via the system player ({player}).',
+      noPlaybackNotice: 'Built-in audio player requires gst-plugins-good and no system audio player was found; download clips to listen.',
       historyTitle: 'Generated Clips',
       emptyHistory: 'Synthesized audio clips appear here.',
       emptyHistoryTitle: 'No clips yet',
-      emptyHistoryHint: 'Type Turkish text, pick a model and voice, then press Synthesize. The first request wakes a GPU and can take a few minutes.',
+      emptyHistoryHint: 'Type text, pick a model, language, and voice, then press Synthesize. The first request wakes a GPU and can take a few minutes.',
       presets: [
-        'Merhaba, bugün Google Colab GPU üzerinde çalışan Türkçe ses sentezleme modelini test ediyoruz.',
-        'İstanbul Boğazı kıyısında akşam güneşi batarken martıların sesi duyuluyordu.',
-        'Yerel OpenAI uyumlu API üzerinden farklı Türkçe ses modellerini tek tıkla değiştirebilirsiniz.',
+        'Hello! Today we are testing multilingual neural speech synthesis running on a Colab GPU.',
+        'The quick brown fox jumps over the lazy dog near the quiet harbor at dusk.',
+        'Switch models, voices, and languages from a single OpenAI-compatible local endpoint.',
       ],
     },
     settings: {
@@ -2247,6 +2563,8 @@ export const translations: Record<Language, Translations> = {
       addModel: 'Add',
       removeModel: 'Remove',
       noCustomModels: 'No custom models added.',
+      openModelsPage: 'Open Models',
+      modelsCountSummary: '{count} custom model(s) saved.',
       languageLabel: 'Language',
       replayTutorial: 'Reset All Tours',
       mcpSection: 'MCP Server',
@@ -2364,12 +2682,12 @@ export const translations: Record<Language, Translations> = {
       tabs: {
         flux: 'Image Gen',
         qwen_vl: 'Chat',
-        tts_tr: 'Turkish TTS',
+        tts_tr: 'Multilingual TTS',
       },
       placeholders: {
         flux: 'Describe an image to generate...',
         qwen_vl: 'Ask a question or start chatting...',
-        tts_tr: 'Enter Turkish text to synthesize...',
+        tts_tr: 'Enter text to synthesize...',
       },
       submitLabels: {
         flux: 'Generate',

@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  AudioPlaybackCapabilities,
   ChatThread,
   DiagnosticExport,
   DiagnosticFormat,
@@ -388,4 +389,26 @@ export async function installUpdate(): Promise<UpdateInstallResult> {
     };
   }
   return invoke<UpdateInstallResult>('install_update');
+}
+
+export async function getAudioPlaybackCapabilities(): Promise<AudioPlaybackCapabilities> {
+  if (!isTauriEnv()) {
+    return {
+      webview_audio_supported: true,
+      native_playback_available: false,
+      native_player: null,
+      missing_gstreamer_elements: [],
+    };
+  }
+  return invoke<AudioPlaybackCapabilities>('get_audio_playback_capabilities');
+}
+
+export async function playAudioClip(audioB64: string, format: 'wav' | 'mp3'): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke<void>('play_audio_clip', { audioB64, format });
+}
+
+export async function stopAudioClip(): Promise<void> {
+  if (!isTauriEnv()) return;
+  await invoke<void>('stop_audio_clip');
 }

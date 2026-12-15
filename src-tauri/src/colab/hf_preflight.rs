@@ -20,6 +20,22 @@ use std::time::Duration;
 pub const DEFAULT_HF_API_BASE_URL: &str = "https://huggingface.co";
 const PREFLIGHT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PREFLIGHT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+async fn read_bounded_body(mut resp: reqwest::Response, max_bytes: usize) -> Vec<u8> {
+    let mut buf = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max_bytes {
+            break;
+        }
+    }
+    buf
+}
+
 
 #[cfg(test)]
 static TEST_HF_API_BASE_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -345,6 +361,182 @@ pub(crate) fn normalize_remote_worker_hf_error(
     None
 }
 
+const MODEL_INFO_MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Inspects a Hugging Face repository (`owner/name`) for custom-model compatibility and safety.
+///
+/// Uses the same redirect-free bounded client as gated preflight and runs `validate_model_files`
+/// on the reported repository files to reject arbitrary Python code and unsafe pickle-only weights.
+pub async fn inspect_hf_model_repo(
+    service: ServiceId,
+    repo: &str,
+    hf_token: Option<&str>,
+) -> Result<super::model_validation::ModelInspectionResult, String> {
+    let (base_url, is_loopback) = resolve_hf_base_url()?;
+    inspect_hf_model_repo_with_base(service, repo, hf_token, &base_url, is_loopback).await
+}
+
+pub(crate) async fn inspect_hf_model_repo_with_base(
+    service: ServiceId,
+    repo: &str,
+    hf_token: Option<&str>,
+    base_url: &str,
+    is_loopback: bool,
+) -> Result<super::model_validation::ModelInspectionResult, String> {
+    use super::model_validation::{
+        recommend_gpu_from_bytes, suggest_name_from_ref, validate_model_files,
+        ModelFilesValidationInput, ModelInspectionResult,
+    };
+    use crate::config::ModelSource;
+
+    let trimmed = repo.trim();
+    let (default_gpu, default_vram) = recommend_gpu_from_bytes(service, None);
+    let make_err_result = |code: &str, reason: String, needs_token: bool| ModelInspectionResult {
+        source: ModelSource::HuggingFace,
+        service,
+        valid: false,
+        normalized_ref: trimmed.to_string(),
+        drive_path: None,
+        detected_format: None,
+        suggested_name: suggest_name_from_ref(trimmed),
+        recommended_gpu: default_gpu,
+        estimated_vram_gb: default_vram,
+        total_size_bytes: None,
+        file_count: 0,
+        supports_vision: false,
+        requires_hf_token: needs_token,
+        rejection_code: Some(code.to_string()),
+        rejection_reason: Some(reason),
+        sample_files: Vec::new(),
+    };
+
+    if !service.accepts_custom_models() {
+        return Ok(make_err_result(
+            "unsupported_service",
+            crate::config::custom_model_not_allowed_message(service),
+            false,
+        ));
+    }
+
+    let (owner, name) = match parse_hf_repo_id(trimmed) {
+        Ok(pair) => pair,
+        Err(_) => {
+            return Ok(make_err_result(
+                "invalid_hf_repo",
+                format!("`{trimmed}` is not a valid Hugging Face repository id (`owner/model-name`)."),
+                false,
+            ));
+        }
+    };
+    let canonical = format!("{owner}/{name}");
+    let client = build_preflight_client(is_loopback)?;
+    let url = format!("{base_url}/api/models/{owner}/{name}?blobs=true");
+    let mut req = client.get(&url);
+    if let Some(tok) = hf_token.map(str::trim).filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(tok);
+    }
+
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return Ok(make_err_result(
+                "network_error",
+                format!("Could not reach Hugging Face ({}).", e.without_url()),
+                false,
+            ));
+        }
+    };
+
+    let status = resp.status().as_u16();
+    if status == 404 {
+        return Ok(make_err_result(
+            "not_found",
+            format!("Hugging Face repository `{canonical}` was not found."),
+            false,
+        ));
+    }
+    if status == 401 || status == 403 {
+        return Ok(make_err_result(
+            "hf_auth_required",
+            format!("Hugging Face repository `{canonical}` requires authentication or gated access."),
+            true,
+        ));
+    }
+    if !resp.status().is_success() {
+        return Ok(make_err_result(
+            "network_error",
+            format!("Hugging Face returned HTTP {status} for `{canonical}`."),
+            false,
+        ));
+    }
+
+    let body = read_bounded_body(resp, MODEL_INFO_MAX_BODY_BYTES).await;
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return Ok(make_err_result(
+            "network_error",
+            format!("Could not parse Hugging Face metadata for `{canonical}`."),
+            false,
+        ));
+    };
+
+    let gated = match json.get("gated") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => !s.trim().is_empty() && s.trim() != "false",
+        _ => false,
+    };
+    let is_private = json
+        .get("private")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let requires_hf_token = gated || is_private;
+
+    let pipeline_tag = json
+        .get("pipeline_tag")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let tags_vision = json
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| {
+            arr.iter().any(|t| {
+                t.as_str().is_some_and(|s| {
+                    let lower = s.to_ascii_lowercase();
+                    lower.contains("image-text-to-text")
+                        || lower.contains("multimodal")
+                        || lower.contains("vision")
+                })
+            })
+        });
+    let hf_vision_hint = pipeline_tag == "image-text-to-text" || tags_vision;
+
+    let mut files: Vec<(String, Option<u64>)> = Vec::new();
+    if let Some(siblings) = json.get("siblings").and_then(|v| v.as_array()) {
+        for sib in siblings {
+            let Some(rfilename) = sib
+                .get("rfilename")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let size = sib.get("size").and_then(|v| v.as_u64());
+            files.push((rfilename.to_string(), size));
+        }
+    }
+
+    Ok(validate_model_files(ModelFilesValidationInput {
+        service,
+        source: ModelSource::HuggingFace,
+        normalized_ref: canonical,
+        drive_path: None,
+        files: &files,
+        hf_vision_hint,
+        requires_hf_token,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +555,9 @@ mod tests {
             service: ServiceId::QwenVl,
             name: "BİLGE Gemma3 27B Translate (TÜBİTAK BİLGEM)".to_string(),
             hf_repo: "BILGEM-AI/Bilge-gemma3-27b-translate".to_string(),
+            source: crate::config::ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 20.0,
             description_en: String::new(),
@@ -372,6 +567,8 @@ mod tests {
             supports_image_reference: false,
             max_reference_images: 0,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: None,
             requires_hf_token: true,
             uncensored: false,
@@ -622,5 +819,51 @@ mod tests {
             false
         )
         .is_none());
+    }
+
+    #[tokio::test]
+    async fn inspect_hf_model_validates_safe_repos_and_blocks_code_or_pickle() {
+        let ok_body = r#"{"gated":"auto","pipeline_tag":"image-text-to-text","siblings":[{"rfilename":"config.json","size":1024},{"rfilename":"model.safetensors","size":5000000000}]}"#;
+        let py_body = r#"{"gated":false,"siblings":[{"rfilename":"config.json","size":1024},{"rfilename":"modeling_bad.py","size":512},{"rfilename":"model.safetensors","size":1000}]}"#;
+        let (base, srv) = spawn_mock_hf(move |_, path, _| {
+            if path.starts_with("/api/models/org/good-vl") {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    ok_body.len(),
+                    ok_body
+                )
+            } else if path.starts_with("/api/models/org/bad-py") {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    py_body.len(),
+                    py_body
+                )
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string()
+            }
+        })
+        .await;
+
+        let good = inspect_hf_model_repo_with_base(ServiceId::QwenVl, "org/good-vl", None, &base, true)
+            .await
+            .unwrap();
+        assert!(good.valid);
+        assert_eq!(good.detected_format.as_deref(), Some("transformers_safetensors"));
+        assert!(good.supports_vision);
+        assert!(good.requires_hf_token);
+
+        let bad = inspect_hf_model_repo_with_base(ServiceId::QwenVl, "org/bad-py", None, &base, true)
+            .await
+            .unwrap();
+        assert!(!bad.valid);
+        assert_eq!(bad.rejection_code.as_deref(), Some("arbitrary_code_blocked"));
+
+        let missing = inspect_hf_model_repo_with_base(ServiceId::QwenVl, "org/missing", None, &base, true)
+            .await
+            .unwrap();
+        assert!(!missing.valid);
+        assert_eq!(missing.rejection_code.as_deref(), Some("not_found"));
+
+        srv.abort();
     }
 }

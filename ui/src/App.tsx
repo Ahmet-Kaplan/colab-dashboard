@@ -33,6 +33,7 @@ import {
   ChatPlayground,
   FluxPlayground,
   MachinesPage,
+  ModelsPage,
   RouterPage,
   TtsPlayground,
 } from './app/lazyViews';
@@ -182,6 +183,7 @@ export const App: React.FC = () => {
         tab === 'flux' ||
         tab === 'tts' ||
         tab === 'machines' ||
+        tab === 'models' ||
         tab === 'router' ||
         tab === 'mcp' ||
         tab === 'logs' ||
@@ -305,11 +307,12 @@ export const App: React.FC = () => {
 
   // A model picked in a playground becomes the service's selected model, so it is still
   // selected after a restart. While the VM is up only the id is saved: its GPU is fixed.
-  const rememberModel = (sid: ServiceId, modelId: string) => {
+  const rememberModel = (sid: ServiceId, modelId: string, saved?: ModelEntry) => {
     if (!state) return;
     const cfg = state.config.services[sid];
     if (!cfg || cfg.selected_model_id === modelId) return;
-    const model = state.catalog.find((m) => m.id === modelId && m.service === sid);
+    // A wizard save and selection share one render. Its catalog predates the new entry.
+    const model = saved ?? state.catalog.find((m) => m.id === modelId && m.service === sid);
     if (!model) return;
     const status = state.services[sid]?.status;
     const vmUp = status === 'running' || status === 'starting' || status === 'stopping';
@@ -513,6 +516,7 @@ export const App: React.FC = () => {
         services={state.services}
         activeAssignments={state.usage.active_assignments}
         mcpRecords={feeds.mcpRecords}
+        customModelsCount={state.config.custom_models.length}
         t={t}
         onNavigate={navigate}
         onOpenSnippets={() => setSnippetsOpen(true)}
@@ -721,6 +725,25 @@ export const App: React.FC = () => {
               <MachinesPage t={t} language={language} onToast={showToast} />
             )}
 
+            {view === 'models' && (
+              <ModelsPage
+                config={state.config}
+                catalog={state.catalog}
+                services={{
+                  qwen_vl: state.services.qwen_vl,
+                  flux: state.services.flux,
+                  tts_tr: state.services.tts_tr,
+                }}
+                driveState={driveState}
+                t={t}
+                onAddCustomModel={handleAddCustomModel}
+                onRemoveCustomModel={handleRemoveCustomModel}
+                onSelectModelForService={rememberModel}
+                onOpenDriveSettings={() => openSettings('access')}
+                onOpenHfSettings={() => openSettings('access', true)}
+              />
+            )}
+
             {view === 'router' && (
               <RouterPage
                 config={state.config}
@@ -770,6 +793,7 @@ export const App: React.FC = () => {
                 onSaveConfig={handleSaveConfig}
                 onAddCustomModel={handleAddCustomModel}
                 onRemoveCustomModel={handleRemoveCustomModel}
+                onOpenModelsPage={() => navigate('models')}
                 onResetAllTours={handleResetAllTours}
                 onOpenOnboarding={handleOpenOnboarding}
                 onConnectDrive={handleConnectDrive}

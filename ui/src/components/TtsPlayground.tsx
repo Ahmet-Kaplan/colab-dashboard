@@ -1,21 +1,77 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Download, Loader2, Mic, Upload, Volume2, X } from 'lucide-react';
-import type { DriveConnectionState, ModelEntry, ServiceRuntimeState } from '../types/api';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Loader2, Mic, Play, Square, Upload, Volume2, X } from 'lucide-react';
+import type {
+  AudioPlaybackCapabilities,
+  DriveConnectionState,
+  LanguageCode,
+  ModelEntry,
+  ServiceRuntimeState,
+} from '../types/api';
 import type { Translations } from '../i18n/translations';
-import { buildAuthHeaders, isTauriEnv } from '../api/tauri';
+import {
+  buildAuthHeaders,
+  getAudioPlaybackCapabilities,
+  isTauriEnv,
+  playAudioClip,
+  stopAudioClip,
+} from '../api/tauri';
 import { DarkSelect, type DarkSelectOption } from './DarkSelect';
 import { WakeStatusCard } from './WakeStatusCard';
 import { formatClockTime } from '../lib/datetime';
 import { formatUserError } from '../i18n/errorMessages';
+import {
+  formatTtsLanguageLabel,
+  getDefaultLanguageForModel,
+  getDefaultVoiceForModelLanguage,
+  getEngineVoicesForLanguage,
+  getPresetsForLanguage,
+  getSupportedLanguagesForModel,
+  isBuiltInPresetText,
+  requiresReferenceAudio,
+} from '../lib/ttsLanguages';
 
 interface AudioClip {
   id: number;
   url: string;
+  blob: Blob;
   model: string;
+  language: string;
   voice: string;
   format: 'wav' | 'mp3';
   text: string;
   createdAt: string;
+}
+
+const FAIL_SAFE_AUDIO_CAPS: AudioPlaybackCapabilities = {
+  webview_audio_supported: false,
+  native_playback_available: false,
+  native_player: null,
+  missing_gstreamer_elements: [],
+};
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof blob.arrayBuffer === 'function') {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const idx = reader.result.indexOf(',');
+        resolve(idx >= 0 ? reader.result.slice(idx + 1) : reader.result);
+      } else {
+        reject(new Error('Failed to encode audio clip'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read audio clip'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 interface TtsPlaygroundProps {
@@ -83,26 +139,91 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
   onStartService,
   onSelectModel,
 }) => {
+  const initialModel = models.find((m) => m.id === selectedModelId) ?? models[0];
+  const initialLanguage = getDefaultLanguageForModel(initialModel);
+  const initialVoice = getDefaultVoiceForModelLanguage(initialModel, initialLanguage);
+
   const [modelId, setModelId] = useState(selectedModelId);
-  const [voice, setVoice] = useState('default_tr');
+  const [language, setLanguage] = useState(initialLanguage);
+  const [voice, setVoice] = useState(initialVoice);
   const [format, setFormat] = useState<'wav' | 'mp3'>('wav');
-  const [text, setText] = useState(t.tts.presets[0] ?? '');
+  const [text, setText] = useState(
+    () => getPresetsForLanguage(initialLanguage, t.tts.presets)[0] ?? t.tts.presets[0] ?? ''
+  );
   const [refAudioName, setRefAudioName] = useState<string | null>(null);
   const [refAudioB64, setRefAudioB64] = useState<string | null>(null);
+  const [refText, setRefText] = useState('');
   const [synthesizing, setSynthesizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clips, setClips] = useState<AudioClip[]>([]);
+  const [audioCaps, setAudioCaps] = useState<AudioPlaybackCapabilities | null>(null);
+  const [playingClipId, setPlayingClipId] = useState<number | null>(null);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const lastConsumedTokenRef = useRef<number | null>(null);
+  const audioCapsPromiseRef = useRef<Promise<AudioPlaybackCapabilities> | null>(null);
+  const playingClipIdRef = useRef<number | null>(null);
+  const clipUrlsRef = useRef<string[]>([]);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const probe = getAudioPlaybackCapabilities()
+      .catch(() => FAIL_SAFE_AUDIO_CAPS);
+    audioCapsPromiseRef.current = probe;
+    void probe.then((caps) => {
+      if (mountedRef.current) {
+        setAudioCaps(caps);
+      }
+    });
+    return () => {
+      mountedRef.current = false;
+      if (playingClipIdRef.current !== null) {
+        playingClipIdRef.current = null;
+        void stopAudioClip().catch(() => {});
+      }
+      if (typeof URL.revokeObjectURL === 'function') {
+        for (const url of clipUrlsRef.current) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      clipUrlsRef.current = [];
+    };
+  }, []);
+
+  const uiLang: LanguageCode = t.locale.toLowerCase().startsWith('tr') ? 'tr' : 'en';
+  const activeModel = models.find((m) => m.id === modelId);
+  const fixedLanguage = activeModel?.is_custom && !activeModel.supported_languages?.length;
+  const supportedLanguages = useMemo(
+    () => getSupportedLanguagesForModel(activeModel),
+    [activeModel]
+  );
+  const engineVoices = useMemo(
+    () => getEngineVoicesForLanguage(activeModel, language),
+    [activeModel, language]
+  );
+  const activePresets = useMemo(
+    () => getPresetsForLanguage(language, t.tts.presets),
+    [language, t.tts.presets]
+  );
 
   useEffect(() => {
     setModelId(selectedModelId);
-    const m = models.find((x) => x.id === selectedModelId);
-    if (m?.default_voice) setVoice(m.default_voice);
+    const nextModel = models.find((x) => x.id === selectedModelId);
+    const nextSupported = getSupportedLanguagesForModel(nextModel);
+    setLanguage((prevLang) => {
+      const resolvedLang = nextSupported.includes(prevLang)
+        ? prevLang
+        : getDefaultLanguageForModel(nextModel);
+      const nextVoices = getEngineVoicesForLanguage(nextModel, resolvedLang);
+      setVoice((prevVoice) =>
+        nextVoices.includes(prevVoice)
+          ? prevVoice
+          : getDefaultVoiceForModelLanguage(nextModel, resolvedLang)
+      );
+      return resolvedLang;
+    });
   }, [selectedModelId, models]);
-
-  const activeModel = models.find((m) => m.id === modelId);
 
   const modelOptions: DarkSelectOption[] = models.map((m) => ({
     value: m.id,
@@ -110,11 +231,40 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
     badge: m.supports_voice_clone ? 'Clone' : m.recommended_gpu,
   }));
 
+  const languageOptions: DarkSelectOption[] = supportedLanguages.map((code) => ({
+    value: code,
+    label: formatTtsLanguageLabel(code, uiLang),
+    badge: code.toUpperCase(),
+  }));
+
   const handleModelSelect = (nextId: string) => {
     setModelId(nextId);
+    setError(null);
     onSelectModel?.(nextId);
-    const m = models.find((x) => x.id === nextId);
-    if (m?.default_voice) setVoice(m.default_voice);
+    const nextModel = models.find((x) => x.id === nextId);
+    const nextSupported = getSupportedLanguagesForModel(nextModel);
+    const resolvedLang = nextSupported.includes(language)
+      ? language
+      : getDefaultLanguageForModel(nextModel);
+    setLanguage(resolvedLang);
+    setVoice(getDefaultVoiceForModelLanguage(nextModel, resolvedLang));
+    if (resolvedLang !== language && isBuiltInPresetText(text, t.tts.presets)) {
+      const nextPresets = getPresetsForLanguage(resolvedLang, t.tts.presets);
+      if (nextPresets[0]) setText(nextPresets[0]);
+    }
+  };
+
+  const handleLanguageSelect = (nextLang: string) => {
+    setLanguage(nextLang);
+    setError(null);
+    const nextVoices = getEngineVoicesForLanguage(activeModel, nextLang);
+    if (!nextVoices.includes(voice)) {
+      setVoice(nextVoices[0] ?? getDefaultVoiceForModelLanguage(activeModel, nextLang));
+    }
+    if (isBuiltInPresetText(text, t.tts.presets)) {
+      const nextPresets = getPresetsForLanguage(nextLang, t.tts.presets);
+      if (nextPresets[0]) setText(nextPresets[0]);
+    }
   };
 
   const handleRefAudio = (file: File) => {
@@ -124,6 +274,7 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
         const idx = reader.result.indexOf(',');
         setRefAudioB64(idx >= 0 ? reader.result.slice(idx + 1) : reader.result);
         setRefAudioName(file.name);
+        setError(null);
       }
     };
     reader.readAsDataURL(file);
@@ -136,23 +287,39 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
     if (hasOverride) {
       setText(overrideText);
     }
+
+    if (!supportedLanguages.includes(language)) {
+      setError(t.tts.unsupportedLanguage);
+      return;
+    }
+    if (requiresReferenceAudio(activeModel) && !refAudioB64) {
+      setError(t.tts.refAudioRequired);
+      return;
+    }
+
     setSynthesizing(true);
     setError(null);
 
     try {
       let blob: Blob;
+      const resolvedVoice =
+        voice.trim() || getDefaultVoiceForModelLanguage(activeModel, language);
       if (!isTauriEnv()) {
         await new Promise((r) => setTimeout(r, 500));
         blob = createSilentWavBlob();
       } else {
         const body: Record<string, unknown> = {
           model: modelId,
-          voice: voice.trim() || 'default_tr',
+          voice: resolvedVoice,
+          ...(!fixedLanguage && { language }),
           input: activeText,
           response_format: format,
         };
         if (refAudioB64) {
           body.reference_audio_b64 = refAudioB64;
+          if (refText.trim()) {
+            body.reference_text = refText.trim();
+          }
         }
 
         const resp = await fetch(`${apiBaseUrl}/audio/speech`, {
@@ -166,13 +333,23 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
         blob = await resp.blob();
       }
 
+      if (audioCaps === null && audioCapsPromiseRef.current) {
+        const resolvedCaps = await audioCapsPromiseRef.current;
+        if (mountedRef.current) {
+          setAudioCaps(resolvedCaps);
+        }
+      }
+
       const url = URL.createObjectURL(blob);
+      clipUrlsRef.current.push(url);
       setClips((prev) => [
         {
           id: Date.now(),
           url,
+          blob,
           model: modelId,
-          voice,
+          language: fixedLanguage ? '' : language,
+          voice: resolvedVoice,
           format,
           text: activeText,
           createdAt: new Date().toISOString(),
@@ -183,6 +360,39 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
       setError(formatUserError(e, t));
     } finally {
       setSynthesizing(false);
+    }
+  };
+
+  const handleToggleNativePlayback = async (clip: AudioClip) => {
+    if (playingClipIdRef.current === clip.id) {
+      playingClipIdRef.current = null;
+      setPlayingClipId(null);
+      try {
+        await stopAudioClip();
+      } catch (e) {
+        if (mountedRef.current) {
+          setError(formatUserError(e, t));
+        }
+      }
+      return;
+    }
+
+    setError(null);
+    playingClipIdRef.current = clip.id;
+    setPlayingClipId(clip.id);
+    try {
+      const audioB64 = await blobToBase64(clip.blob);
+      if (!mountedRef.current || playingClipIdRef.current !== clip.id) return;
+      await playAudioClip(audioB64, clip.format);
+    } catch (e) {
+      if (mountedRef.current) {
+        setError(formatUserError(e, t));
+      }
+    } finally {
+      if (mountedRef.current && playingClipIdRef.current === clip.id) {
+        playingClipIdRef.current = null;
+        setPlayingClipId(null);
+      }
     }
   };
 
@@ -214,15 +424,33 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
             />
           </div>
 
+          {!fixedLanguage && (
+            <div className="field" data-testid="tts-language-select">
+              <label>{t.tts.languageLabel}</label>
+              <DarkSelect
+                value={language}
+                options={languageOptions}
+                onChange={handleLanguageSelect}
+                ariaLabel={t.tts.languageLabel}
+              />
+            </div>
+          )}
+
           <div className="row-2">
             <div className="field">
               <label>{t.tts.voiceLabel}</label>
               <input
                 aria-label={t.tts.voiceLabel}
+                list="tts-voice-presets"
                 className="input"
                 value={voice}
                 onChange={(e) => setVoice(e.target.value)}
               />
+              <datalist id="tts-voice-presets">
+                {engineVoices.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
             </div>
 
             <div className="field">
@@ -251,9 +479,9 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
           <div className="field">
             <label>{t.tts.presetsLabel}</label>
             <div className="preset-chips">
-              {t.tts.presets.map((preset, idx) => (
+              {activePresets.map((preset, idx) => (
                 <button
-                  key={idx}
+                  key={`${language}-${idx}`}
                   type="button"
                   className="chip"
                   onClick={() => setText(preset)}
@@ -286,21 +514,31 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
               }}
             />
             {refAudioName ? (
-              <div className="toggle-row">
-                <span style={{ fontSize: 12, color: '#34d399' }}>
-                  {t.tts.cloneUploaded}: {refAudioName}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
-                    setRefAudioName(null);
-                    setRefAudioB64(null);
-                  }}
-                >
-                  <X size={13} />
-                  {t.tts.cloneClear}
-                </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="toggle-row">
+                  <span style={{ fontSize: 12, color: '#34d399' }}>
+                    {t.tts.cloneUploaded}: {refAudioName}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      setRefAudioName(null);
+                      setRefAudioB64(null);
+                      setRefText('');
+                    }}
+                  >
+                    <X size={13} />
+                    {t.tts.cloneClear}
+                  </button>
+                </div>
+                <input
+                  aria-label={t.tts.refTextLabel}
+                  className="input"
+                  value={refText}
+                  onChange={(e) => setRefText(e.target.value)}
+                  placeholder={t.tts.refTextPlaceholder}
+                />
               </div>
             ) : (
               <button
@@ -343,6 +581,24 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
             />
           )}
 
+          {audioCaps && !audioCaps.webview_audio_supported && (
+            <div
+              role="status"
+              style={{
+                fontSize: 12,
+                color: 'var(--text-secondary)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              {audioCaps.native_playback_available && audioCaps.native_player
+                ? t.tts.nativePlaybackNotice.replace('{player}', audioCaps.native_player)
+                : t.tts.noPlaybackNotice}
+            </div>
+          )}
+
           {clips.length === 0 ? (
             <div className="empty-state">
               <Volume2 size={32} strokeWidth={1.5} aria-hidden="true" />
@@ -375,12 +631,13 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
                     }}
                   >
                     <span>
-                      <strong>{clip.model}</strong> · {clip.voice} · {formatClockTime(clip.createdAt, t.locale)}
+                      <strong>{clip.model}</strong> · {clip.language && `${clip.language.toUpperCase()} ·`} {clip.voice} ·{' '}
+                      {formatClockTime(clip.createdAt, t.locale)}
                     </span>
                     <a
                       className="btn btn-sm"
                       href={clip.url}
-                      download={`tts-tr-${clip.id}.${clip.format}`}
+                      download={`tts-${clip.language ? clip.language + '-' : ''}${clip.id}.${clip.format}`}
                       style={{ textDecoration: 'none' }}
                     >
                       <Download size={12} />
@@ -388,7 +645,20 @@ export const TtsPlayground: React.FC<TtsPlaygroundProps> = ({
                     </a>
                   </div>
                   <p style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>{clip.text}</p>
-                  <audio controls src={clip.url} style={{ width: '100%', height: 36 }} />
+                  {audioCaps?.webview_audio_supported ? (
+                    <audio controls src={clip.url} style={{ width: '100%', height: 36 }} />
+                  ) : audioCaps?.native_playback_available ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${playingClipId === clip.id ? 'btn-primary' : ''}`}
+                        onClick={() => void handleToggleNativePlayback(clip)}
+                      >
+                        {playingClipId === clip.id ? <Square size={12} /> : <Play size={12} />}
+                        {playingClipId === clip.id ? t.tts.stopAudio : t.tts.playAudio}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>

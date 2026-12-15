@@ -371,3 +371,242 @@ def start_dir_progress_watcher(
     t = threading.Thread(target=_watch, daemon=True)
     t.start()
     return done
+
+
+# ---------- Safe Custom / Google Drive Model Validation ----------
+
+DEFAULT_DRIVE_ROOT = "/content/drive/MyDrive"
+
+BLOCKED_CODE_EXTENSIONS = (
+    ".py",
+    ".pyc",
+    ".pyo",
+    ".pyw",
+    ".sh",
+    ".bash",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+)
+
+UNSAFE_WEIGHT_EXTENSIONS = (
+    ".bin",
+    ".pt",
+    ".pth",
+    ".ckpt",
+    ".pkl",
+    ".pickle",
+    ".joblib",
+    ".dill",
+    ".mar",
+)
+
+CUSTOM_HF_IGNORE_PATTERNS = [
+    "*.py",
+    "*.pyc",
+    "*.pyo",
+    "*.pyw",
+    "*.sh",
+    "*.bin",
+    "*.pt",
+    "*.pth",
+    "*.ckpt",
+    "*.pkl",
+    "*.pickle",
+    "*.joblib",
+    "*.dill",
+    "*.mar",
+]
+
+
+def is_drive_model_request(model_repo: str) -> bool:
+    source = (os.environ.get("MODEL_SOURCE") or "").strip().lower()
+    drive_env = (os.environ.get("MODEL_DRIVE_PATH") or "").strip()
+    raw = (model_repo or "").strip()
+    return (
+        source == "google_drive"
+        or bool(drive_env)
+        or raw.startswith("drive:")
+        or raw.startswith(DEFAULT_DRIVE_ROOT + "/")
+    )
+
+
+def is_custom_model_request() -> bool:
+    return (os.environ.get("MODEL_IS_CUSTOM") or "").strip().lower() in ("1", "true", "yes")
+
+
+def resolve_safe_drive_model_path(
+    raw_path: str,
+    drive_root: Optional[str] = None,
+) -> str:
+    """Resolves a Drive model reference (`drive:<rel>` or `/content/drive/MyDrive/<rel>`)
+    strictly inside `drive_root`, rejecting path traversal and symlinks that escape Drive."""
+    root = os.path.realpath((drive_root or os.environ.get("COLAB_DRIVE_ROOT") or DEFAULT_DRIVE_ROOT).strip())
+    candidate_raw = (os.environ.get("MODEL_DRIVE_PATH") or raw_path or "").strip()
+    if not candidate_raw:
+        raise ValueError("Google Drive model path is required.")
+
+    if candidate_raw.startswith("drive:"):
+        rel = candidate_raw[len("drive:") :].strip().strip("/")
+    elif candidate_raw.startswith(DEFAULT_DRIVE_ROOT + "/"):
+        rel = candidate_raw[len(DEFAULT_DRIVE_ROOT) + 1 :].strip().strip("/")
+    elif candidate_raw.startswith(root + os.sep):
+        rel = os.path.relpath(candidate_raw, root).replace("\\", "/").strip("/")
+    elif candidate_raw.startswith("/") or candidate_raw.startswith("~"):
+        raise ValueError(f"Google Drive model path must stay inside {DEFAULT_DRIVE_ROOT}/.")
+    else:
+        rel = candidate_raw.strip("/")
+
+    if not rel:
+        raise ValueError("Google Drive model path must point to a folder or file inside MyDrive.")
+
+    for seg in rel.split("/"):
+        if not seg or seg in (".", "..") or "\\" in seg or ":" in seg or "\x00" in seg:
+            raise ValueError(f"Invalid Google Drive model path segment: {seg!r}")
+
+    if not os.path.isdir(root):
+        raise FileNotFoundError(f"Google Drive is not mounted at {root}.")
+
+    joined = os.path.join(root, *rel.split("/"))
+    resolved = os.path.realpath(joined)
+    if resolved == root or not resolved.startswith(root + os.sep):
+        raise ValueError("Google Drive model path escapes the Google Drive root.")
+    if not os.path.exists(resolved):
+        raise FileNotFoundError(f"Google Drive model path does not exist: {candidate_raw}")
+    return resolved
+
+
+def _walk_model_files(base_dir: str, max_depth: int = 3) -> List[str]:
+    files: List[str] = []
+    base_norm = os.path.realpath(base_dir)
+    for root, dirs, filenames in os.walk(base_norm, followlinks=False):
+        rel_root = os.path.relpath(root, base_norm)
+        depth = 0 if rel_root == "." else len(rel_root.split(os.sep))
+        if depth >= max_depth:
+            dirs[:] = []
+        for fn in filenames:
+            full = os.path.join(root, fn)
+            if os.path.islink(full):
+                target = os.path.realpath(full)
+                if not target.startswith(base_norm + os.sep) and target != base_norm:
+                    raise ValueError(f"Symlink escaping model directory is not allowed: {fn}")
+            rel = fn if rel_root == "." else os.path.join(rel_root, fn).replace("\\", "/")
+            files.append(rel)
+    return files
+
+
+def validate_safe_model_path(
+    target_path: str,
+    service: str,
+    strict_no_unsafe_weights: bool = True,
+) -> Tuple[str, str]:
+    """Validates a local/Drive model directory or Piper ONNX file before loading.
+
+    Returns `(detected_format, resolved_target)` where `resolved_target` is the directory
+    (for safetensors formats) or the `.onnx` file path (for `piper_onnx`).
+    Raises `ValueError` on arbitrary code, unsafe pickle weights, or unsupported formats.
+    """
+    svc = (service or "").strip().lower()
+    if not os.path.exists(target_path):
+        raise FileNotFoundError(f"Model path does not exist: {target_path}")
+
+    # Single-file Piper ONNX voice for TTS
+    if os.path.isfile(target_path):
+        lower = target_path.lower()
+        if any(lower.endswith(ext) for ext in BLOCKED_CODE_EXTENSIONS):
+            raise ValueError(f"Arbitrary code file is not allowed: {os.path.basename(target_path)}")
+        if any(lower.endswith(ext) for ext in UNSAFE_WEIGHT_EXTENSIONS):
+            raise ValueError(f"Unsafe pickle weight file is not allowed: {os.path.basename(target_path)}")
+        if svc == "tts_tr" and lower.endswith(".onnx"):
+            cfg_path = target_path + ".json"
+            if not os.path.isfile(cfg_path):
+                raise ValueError(
+                    f"Piper ONNX model requires matching config file: {os.path.basename(cfg_path)}"
+                )
+            return "piper_onnx", target_path
+        raise ValueError(
+            f"Unsupported single model file for service '{svc}': {os.path.basename(target_path)}"
+        )
+
+    files = _walk_model_files(target_path)
+    if not files:
+        raise ValueError("Model directory is empty.")
+
+    for rel in files:
+        lower = rel.lower()
+        if any(lower.endswith(ext) for ext in BLOCKED_CODE_EXTENSIONS):
+            raise ValueError(f"Arbitrary code file is not allowed in custom models: {rel}")
+
+    if strict_no_unsafe_weights:
+        for rel in files:
+            lower = rel.lower()
+            if any(lower.endswith(ext) for ext in UNSAFE_WEIGHT_EXTENSIONS):
+                raise ValueError(
+                    f"Unsafe pickle weight file is not allowed; use safetensors or ONNX: {rel}"
+                )
+
+    lower_set = {f.lower() for f in files}
+    safetensors = [f for f in files if f.lower().endswith(".safetensors")]
+
+    if svc == "qwen_vl":
+        if "config.json" not in lower_set or not safetensors:
+            raise ValueError(
+                "Chat models require a Transformers directory with config.json and .safetensors weights."
+            )
+        _reject_auto_map(os.path.join(target_path, "config.json"))
+        return "transformers_safetensors", target_path
+
+    if svc == "flux":
+        if "model_index.json" not in lower_set or not safetensors:
+            raise ValueError(
+                "Image models require a Diffusers directory with model_index.json and .safetensors weights."
+            )
+        _reject_custom_diffusers_pipeline(os.path.join(target_path, "model_index.json"))
+        return "diffusers_safetensors", target_path
+
+    if svc == "tts_tr":
+        for rel in sorted(files):
+            if rel.lower().endswith(".onnx") and (rel.lower() + ".json") in lower_set:
+                return "piper_onnx", os.path.join(target_path, rel)
+        if "config.json" in lower_set and safetensors:
+            _reject_auto_map(os.path.join(target_path, "config.json"))
+            return "vits_safetensors", target_path
+        raise ValueError(
+            "TTS models require either VITS safetensors (config.json + .safetensors) or Piper ONNX (.onnx + .onnx.json)."
+        )
+
+    raise ValueError(f"Custom models are not supported for service '{svc}'.")
+
+
+def _reject_auto_map(config_json_path: str) -> None:
+    try:
+        with open(config_json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:
+        raise ValueError(f"Invalid config.json: {exc}") from exc
+    if isinstance(data, dict) and data.get("auto_map"):
+        raise ValueError(
+            "Custom model config.json declares `auto_map` (remote code execution is disabled)."
+        )
+
+
+def _reject_custom_diffusers_pipeline(model_index_path: str) -> None:
+    try:
+        with open(model_index_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:
+        raise ValueError(f"Invalid model_index.json: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Invalid model_index.json: expected JSON object.")
+    if data.get("custom_pipeline"):
+        raise ValueError("Custom Diffusers Python pipelines are not allowed.")
+    for key, val in data.items():
+        if isinstance(val, list) and any(
+            isinstance(item, str) and (item.endswith(".py") or "/" in item)
+            for item in val
+        ):
+            raise ValueError(f"Custom Diffusers code reference in `{key}` is not allowed.")

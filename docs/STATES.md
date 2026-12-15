@@ -30,3 +30,9 @@ Every service start (Dashboard, existing-machine deploy, API auto-wake, MCP) run
 - Already `running` services keep their state, VM, and tunnel untouched if a preflight check fails; non-running services transition cleanly to `error` with `progress.stage = error` (`stage_index = 0`) and never render stale loading progress.
 - Switching `selected_model_id` or saving a non-empty `hf_token` clears stale recoverable errors back to `sleeping` (`progress.stage = idle`), while always preserving running-VM stop warnings (`VM_STOP_FAILED`, `KILL_ALL_PARTIAL`, `DUPLICATE_STOP_FAILED`).
 - Clicking **Open Hugging Face settings** from a service error switches directly to Settings → Model access → **Hugging Face** and focuses the token field.
+
+## Custom Models wizard & selection state
+
+- [ModelsPage](../ui/src/components/ModelsPage.tsx) keeps wizard progression gated on live validation (`inspect_hf_model` or `inspect_drive_model`) matching the current service, source, and location input. Editing an existing custom model pre-fills all steps and preserves its `id` so saving replaces it in place.
+- Saving a custom model persists via `add_custom_model` and refreshes the shared catalog; if the active-selection checkbox is checked, the service switches to the new model immediately via `update_config`. Failures keep the wizard open with inputs intact for retry.
+- Removing a custom model that is currently selected on a service automatically resets that service to its default catalog model and clears its saved GPU entry.

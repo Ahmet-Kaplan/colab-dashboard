@@ -135,6 +135,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "supports_vision": { "type": "boolean" },
                     "supports_voice_clone": { "type": "boolean" },
                     "default_voice": { "type": "string" },
+                    "default_language": { "type": "string" },
+                    "supported_languages": { "type": "array", "items": { "type": "string" } },
                     "default_lora": { "type": "string" },
                     "requires_hf_token": { "type": "boolean" },
                     "uncensored": { "type": "boolean" }
@@ -219,7 +221,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "colab_generate_speech",
-            "description": "Synthesize Turkish speech on Colab (XTTS-v2, Chatterbox, F5-TTS, MMS, Piper), optionally cloning from reference audio, saving to output_path, and returning path + replay_recipe.",
+            "description": "Synthesize multilingual speech on Colab (XTTS-v2, Chatterbox, Kokoro-82M, Qwen3-TTS, F5-TTS, MMS, Piper), optionally cloning from reference audio, saving to output_path, and returning path + replay_recipe.",
             "inputSchema": {
                 "type": "object",
                 "required": ["input"],
@@ -228,6 +230,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "gpu": { "type": "string", "enum": gpus },
                     "input": { "type": "string" },
                     "voice": { "type": "string" },
+                    "language": { "type": "string" },
                     "response_format": { "type": "string", "enum": ["wav", "mp3"] },
                     "speed": { "type": "number" },
                     "reference_audio_path": { "type": "string" },
@@ -668,6 +671,9 @@ async fn dispatch_tool(
                 service,
                 name,
                 hf_repo: hf_repo.clone(),
+                source: crate::config::ModelSource::HuggingFace,
+                drive_path: None,
+                model_format: None,
                 recommended_gpu,
                 vram_gb: args.get("vram_gb").and_then(Value::as_f64).unwrap_or(16.0),
                 description_en: format!("Custom model {hf_repo}"),
@@ -693,6 +699,24 @@ async fn dispatch_tool(
                     .get("default_voice")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                default_language: args
+                    .get("default_language")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                supported_languages: args
+                    .get("supported_languages")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 default_lora: args
                     .get("default_lora")
                     .and_then(Value::as_str)
@@ -1023,6 +1047,14 @@ async fn dispatch_tool(
                 "response_format": response_format,
                 "speed": args.get("speed").and_then(Value::as_f64).unwrap_or(1.0),
             });
+            if let Some(lang) = args
+                .get("language")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                payload["language"] = Value::String(lang.to_string());
+            }
             if let Some(rb) = ref_b64 {
                 payload["reference_audio_b64"] = Value::String(rb);
             }
@@ -1081,6 +1113,7 @@ async fn dispatch_tool(
                 "model_id": model_id,
                 "gpu": gpu,
                 "voice": payload["voice"],
+                "language": args.get("language"),
                 "response_format": response_format,
                 "speed": payload["speed"],
                 "reference_audio_path": args.get("reference_audio_path"),

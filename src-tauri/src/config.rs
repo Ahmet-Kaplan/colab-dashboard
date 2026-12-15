@@ -323,12 +323,39 @@ pub fn custom_model_not_allowed_message(service: ServiceId) -> String {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSource {
+    #[default]
+    HuggingFace,
+    GoogleDrive,
+}
+
+impl ModelSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ModelSource::HuggingFace => "hugging_face",
+            ModelSource::GoogleDrive => "google_drive",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
     pub service: ServiceId,
     pub name: String,
     pub hf_repo: String,
+    /// Where model weights are loaded from (`hugging_face` by default, or `google_drive`).
+    #[serde(default)]
+    pub source: ModelSource,
+    /// Normalized VM Google Drive path (`/content/drive/MyDrive/...`) when `source == GoogleDrive`.
+    #[serde(default)]
+    pub drive_path: Option<String>,
+    /// Validated weight/runtime format hint (e.g. `transformers_safetensors`,
+    /// `diffusers_safetensors`, `vits_safetensors`, `piper_onnx`).
+    #[serde(default)]
+    pub model_format: Option<String>,
     pub recommended_gpu: GpuType,
     #[serde(default)]
     pub vram_gb: f64,
@@ -347,6 +374,10 @@ pub struct ModelEntry {
     #[serde(default)]
     pub default_voice: Option<String>,
     #[serde(default)]
+    pub default_language: Option<String>,
+    #[serde(default)]
+    pub supported_languages: Vec<String>,
+    #[serde(default)]
     pub default_lora: Option<String>,
     #[serde(default)]
     pub requires_hf_token: bool,
@@ -361,6 +392,37 @@ pub struct ModelEntry {
     pub is_custom: bool,
     #[serde(default)]
     pub is_default: bool,
+}
+
+impl ModelEntry {
+    /// Returns true when this model's weights live on Google Drive rather than Hugging Face.
+    pub fn is_drive_source(&self) -> bool {
+        self.source == ModelSource::GoogleDrive
+            || self
+                .drive_path
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty())
+            || self.hf_repo.trim().starts_with("drive:")
+    }
+
+    /// Returns the normalized `/content/drive/MyDrive/...` path for a Google Drive model.
+    pub fn effective_drive_path(&self) -> Option<String> {
+        if let Some(p) = self
+            .drive_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(p.to_string());
+        }
+        if let Some(rel) = self.hf_repo.trim().strip_prefix("drive:") {
+            let rel = rel.trim().trim_matches('/');
+            if !rel.is_empty() {
+                return Some(format!("/content/drive/MyDrive/{rel}"));
+            }
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -492,6 +554,9 @@ pub fn fast_tier_fallback_model_id(
                 | "huihui-qwen3-vl-32b-abliterated"
                 | "krea-2-turbo-uncensored"
                 | "chroma1-hd"
+                | "qwen-image-21-uncensored-omni"
+                | "flux-1-dev-uncensored-merged"
+                | "krea-2-raw-uncensored"
         ),
         |m| m.uncensored,
     );
@@ -503,6 +568,9 @@ pub fn fast_tier_fallback_model_id(
                     | "krea-2-turbo-standard"
                     | "flux-2-dev-bnb-4bit"
                     | "chroma1-hd"
+                    | "qwen-image-21-uncensored-omni"
+                    | "flux-1-dev-uncensored-merged"
+                    | "krea-2-raw-uncensored"
             ) || cur_vram > 24.0
             {
                 // A standard (official) model only falls back to the standard 4-bit build.
@@ -1110,6 +1178,9 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             service: ServiceId::QwenVl,
             name: "Qwen3.8 27B (Official, Vision)".to_string(),
             hf_repo: "Qwen/Qwen3.8-27B".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 20.0,
             description_en: "Official Qwen3.8 27B vision-language model (4-bit on A100, BF16 on H100).".to_string(),
@@ -1119,6 +1190,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             supports_image_reference: false,
             max_reference_images: 0,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: None,
             requires_hf_token: false,
             uncensored: false,
@@ -1131,6 +1204,9 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             service: ServiceId::Flux,
             name: "Krea 2 Turbo (Standard, A100)".to_string(),
             hf_repo: "unsloth/Krea-2-Turbo".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 34.0,
             description_en: "8-step Krea 2 Turbo as released, without the refusal-reduction LoRA.".to_string(),
@@ -1140,6 +1216,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             supports_image_reference: true,
             max_reference_images: 4,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: Some("none".to_string()),
             requires_hf_token: false,
             uncensored: false,
@@ -1152,6 +1230,9 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             service: ServiceId::QwenVl,
             name: "Huihui Qwen3.8 27B (Abliterated)".to_string(),
             hf_repo: "huihui-ai/Huihui-Qwen3.8-27B-abliterated".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 20.0,
             description_en: "Flagship abliterated 27B vision-language model (4-bit on A100, BF16 on H100).".to_string(),
@@ -1161,6 +1242,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             supports_image_reference: false,
             max_reference_images: 0,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: None,
             requires_hf_token: false,
             uncensored: true,
@@ -1173,6 +1256,9 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             service: ServiceId::Flux,
             name: "Krea 2 Turbo (Uncensored + Refusal LoRA)".to_string(),
             hf_repo: "unsloth/Krea-2-Turbo".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 34.0,
             description_en: "8-step Krea-2-Turbo paired with TextFusion refusal-reduction LoRA for uncensored generation.".to_string(),
@@ -1182,6 +1268,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             supports_image_reference: true,
             max_reference_images: 4,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: Some("Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora".to_string()),
             requires_hf_token: false,
             uncensored: true,
@@ -1194,6 +1282,9 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             service: ServiceId::Flux,
             name: "FLUX.2-dev (4-bit NF4, Ungated)".to_string(),
             hf_repo: "diffusers/FLUX.2-dev-bnb-4bit".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::A100,
             vram_gb: 24.0,
             description_en: "Pre-quantized 4-bit FLUX.2-dev image generator with safety checker disabled.".to_string(),
@@ -1203,6 +1294,8 @@ fn fallback_catalog() -> Vec<ModelEntry> {
             supports_image_reference: true,
             max_reference_images: 4,
             default_voice: None,
+            default_language: None,
+            supported_languages: Vec::new(),
             default_lora: None,
             requires_hf_token: false,
             uncensored: false,
@@ -1213,17 +1306,28 @@ fn fallback_catalog() -> Vec<ModelEntry> {
         ModelEntry {
             id: "coqui-xtts-v2-tr".to_string(),
             service: ServiceId::TtsTr,
-            name: "Coqui XTTS-v2 (Turkish + Voice Clone)".to_string(),
+            name: "Coqui XTTS-v2 (17 Languages + Voice Clone)".to_string(),
             hf_repo: "coqui/XTTS-v2".to_string(),
+            source: ModelSource::HuggingFace,
+            drive_path: None,
+            model_format: None,
             recommended_gpu: GpuType::T4,
             vram_gb: 4.0,
-            description_en: "High-quality multilingual Turkish TTS with zero-shot voice cloning.".to_string(),
-            description_tr: "Sıfır-atış ses klonlama destekli yüksek kaliteli Türkçe TTS modeli.".to_string(),
+            description_en: "High-quality multilingual TTS supporting 17 languages with zero-shot voice cloning.".to_string(),
+            description_tr: "Türkçe dahil 17 dilde sıfır-atış ses klonlama destekli yüksek kaliteli TTS modeli.".to_string(),
             supports_vision: false,
             supports_voice_clone: true,
             supports_image_reference: false,
             max_reference_images: 0,
             default_voice: Some("Claribel Dervla".to_string()),
+            default_language: Some("tr".to_string()),
+            supported_languages: [
+                "tr", "en", "es", "fr", "de", "it", "pt", "pl", "ru", "nl", "cs", "ar", "zh",
+                "hu", "ko", "ja", "hi",
+            ]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
             default_lora: None,
             requires_hf_token: false,
             uncensored: false,
@@ -1266,6 +1370,9 @@ fn blender_fallback_entry(
         service: ServiceId::Blender,
         name: name.to_string(),
         hf_repo: hf_repo.to_string(),
+        source: ModelSource::HuggingFace,
+        drive_path: None,
+        model_format: None,
         recommended_gpu,
         vram_gb,
         description_en: description_en.to_string(),
@@ -1275,6 +1382,8 @@ fn blender_fallback_entry(
         supports_image_reference: false,
         max_reference_images: 0,
         default_voice: None,
+        default_language: None,
+        supported_languages: Vec::new(),
         default_lora: None,
         requires_hf_token: false,
         uncensored: false,
@@ -1990,6 +2099,9 @@ mod tests {
         assert_eq!(fb(ServiceId::QwenVl, "qwen3-vl-32b-instruct"), Some("gemma-4-12b-it"));
         assert_eq!(fb(ServiceId::Flux, "krea-2-turbo-uncensored"), Some("krea-2-turbo-bnb-4bit"));
         assert_eq!(fb(ServiceId::Flux, "krea-2-turbo-standard"), Some("krea-2-turbo-bnb-4bit-standard"));
+        assert_eq!(fb(ServiceId::Flux, "qwen-image-21-uncensored-omni"), Some("krea-2-turbo-bnb-4bit"));
+        assert_eq!(fb(ServiceId::Flux, "flux-1-dev-uncensored-merged"), Some("krea-2-turbo-bnb-4bit"));
+        assert_eq!(fb(ServiceId::Flux, "krea-2-raw-uncensored"), Some("krea-2-turbo-bnb-4bit"));
         // A BİLGE request is never swapped for another model family.
         assert_eq!(fb(ServiceId::QwenVl, "bilge-gemma3-27b-translate"), None);
         assert_eq!(fb(ServiceId::QwenVl, "bilge-9b-base"), None);
@@ -2014,7 +2126,19 @@ mod tests {
     fn shipped_catalog_parses_with_blender_entries_and_is_used_instead_of_fallback() {
         let shipped = parse_catalog_json(include_str!("../../colab-workers/models_catalog.json"))
             .expect("models_catalog.json must parse; a missing `name` drops the whole file");
-        assert_eq!(shipped.len(), 34);
+        assert_eq!(shipped.len(), 40);
+        for (id, repo, min_vram) in [
+            ("qwen-image-21-uncensored-omni", "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", 34.0),
+            ("flux-1-dev-uncensored-merged", "shauray/FLUX-UNCENSORED-merged", 34.0),
+            ("krea-2-raw-uncensored", "unsloth/Krea-2-Raw", 36.0),
+        ] {
+            let entry = shipped.iter().find(|m| m.id == id).expect(id);
+            assert_eq!(entry.service, ServiceId::Flux);
+            assert_eq!(entry.hf_repo, repo);
+            assert_eq!(entry.recommended_gpu, GpuType::A100);
+            assert!(entry.vram_gb >= min_vram, "{id}");
+            assert!(entry.uncensored && !entry.is_default && !entry.requires_hf_token, "{id}");
+        }
         let blender: Vec<&ModelEntry> =
             shipped.iter().filter(|m| m.service == ServiceId::Blender).collect();
         assert_eq!(blender.len(), 2);

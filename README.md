@@ -73,7 +73,7 @@ Screenshots show the browser preview with sample data.
 The app manages four independent Colab GPU workers over SSH tunnels:
 
 1. **Uncensored Multimodal Chat & Vision (`qwen_vl`)** — `/openai/v1/chat/completions`, `/v1/chat/completions`, and `/anthropic/v1/messages` with SSE streaming, tool calling, and base64/URL image inputs. Defaults to the official `Qwen/Qwen3.8-27B` on A100 (uncensored fine-tunes such as `huihui-ai/Huihui-Qwen3.8-27B-abliterated` are opt-in), with Gemma-4 and Qwen3-VL options for L4/T4.
-2. **Uncensored Image Generation (`flux`)** — `/openai/v1/images/generations` and `/v1/images/generations` with safety checker disabled, 4-bit NF4 support, automatic default LoRA, and per-request Hugging Face LoRA loading. Defaults to `unsloth/Krea-2-Turbo` as released on A100 (the `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` variant is opt-in), alongside `OzzyGT/Krea_2_Turbo_bnb_nf4`, `MOSS-Image-SFT`, `Z-Image-Turbo`, `FLUX.2-dev-bnb-4bit`, `Chroma1-HD`, `FLUX.2-klein-4B`, and `FLUX.1-dev-bnb-4bit`.
+2. **Uncensored Image Generation (`flux`)** — `/openai/v1/images/generations` and `/v1/images/generations` with safety checker disabled, 4-bit NF4 support, automatic default LoRA, and per-request Hugging Face LoRA loading. Defaults to `unsloth/Krea-2-Turbo` as released on A100 (the `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` variant is opt-in), alongside `chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized`, `shauray/FLUX-UNCENSORED-merged`, `unsloth/Krea-2-Raw`, `OzzyGT/Krea_2_Turbo_bnb_nf4`, `MOSS-Image-SFT`, `Z-Image-Turbo`, `FLUX.2-dev-bnb-4bit`, `Chroma1-HD`, `FLUX.2-klein-4B`, and `FLUX.1-dev-bnb-4bit`.
 3. **Multi-Model Turkish TTS (`tts_tr`)** — `/openai/v1/audio/speech` and `/v1/audio/speech` with WAV/MP3 output and zero-shot voice cloning on Chatterbox Multilingual, Coqui XTTS-v2, and F5-TTS Turkish, plus Meta MMS-TTS and Piper ONNX.
 4. **Headless Blender GPU Pipeline (`blender`)** — a persistent `bpy` session on a Colab GPU, driven by the `colab-dashboard blender` / `colab-blender` CLI and an installable agent skill (Claude Code, Codex, Antigravity). Run Python, preview, render with Cycles (OPTIX/CUDA), export `glb`/`obj`/`fbx`/`stl`/`blend`, and batch-render frames to Google Drive. Defaults to Blender 5.2 LTS on L4 (T4 fallback), with 4.5 LTS as backup. It has its own API key and is not exposed through the OpenAI/Anthropic routes. See [docs/blender.md](docs/blender.md).
 
@@ -198,15 +198,21 @@ flowchart LR
 | `flux` | `z-image-turbo` | `Tongyi-MAI/Z-Image-Turbo` | L4 | 16 GB | Fast 8-step Apache-2.0 photorealistic generator |
 | `flux` | `flux-2-dev-bnb-4bit` | `diffusers/FLUX.2-dev-bnb-4bit` | A100 | 24 GB | Pre-quantized 4-bit FLUX.2-dev (ungated) |
 | `flux` | `chroma1-hd` | `lodestones/Chroma1-HD` | A100 | 28 GB | Fully uncensored Apache-2.0 FLUX-family + negative prompt |
+| `flux` | `qwen-image-21-uncensored-omni` | `chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized` | A100 | 34 GB | Uncensored Qwen-Image 2.1 Omni merge (step 90k) + `Qwen/Qwen-Image-2.1` base; T2I & reference editing (`true_cfg_scale=5.0`, BF16 on A100/H100, auto FP8/NF4 on L4/T4) |
+| `flux` | `flux-1-dev-uncensored-merged` | `shauray/FLUX-UNCENSORED-merged` | A100 | 34 GB | Full-precision 12B FLUX.1-dev with uncensored LoRA merged into transformer (MIT, ungated; auto 4-bit NF4 on <28 GB GPUs) |
+| `flux` | `krea-2-raw-uncensored` | `unsloth/Krea-2-Raw` | A100 | 36 GB | Undistilled 28-step Krea 2 Raw flagship (35.7 GB BF16) + `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` |
 | `flux` | `flux-2-klein-4b` | `black-forest-labs/FLUX.2-klein-4B` | T4 | 13 GB | Lightweight 4-step FLUX.2 model |
 | `flux` | `flux-1-dev-bnb-4bit` | `diffusers/FLUX.1-dev-bnb-4bit` | T4 | 12 GB | Legacy 4-bit NF4 FLUX.1-dev T4 fallback |
 | `flux` | `krea-2-turbo-standard` *(Default)* | `unsloth/Krea-2-Turbo` | A100 | 34 GB | Krea 2 Turbo as released, no refusal-reduction LoRA |
 | `flux` | `krea-2-turbo-bnb-4bit-standard` | `OzzyGT/Krea_2_Turbo_bnb_nf4` | L4 | 12 GB | 4-bit Krea 2 Turbo, no refusal-reduction LoRA |
-| `tts_tr` | `chatterbox-multilingual-tr` | `ResembleAI/chatterbox` | T4 | 4 GB | MIT, native Turkish `tr` + voice clone |
-| `tts_tr` | `coqui-xtts-v2-tr` *(Default)* | `coqui/XTTS-v2` | T4 | 4 GB | Turkish + 6s reference voice clone |
+| `tts_tr` | `chatterbox-multilingual-tr` | `ResembleAI/chatterbox` | T4 | 4 GB | MIT, 23 languages (`tr` default) + voice clone |
+| `tts_tr` | `coqui-xtts-v2-tr` *(Default)* | `coqui/XTTS-v2` | T4 | 4 GB | 17 languages (`tr` default) + 6s reference voice clone |
+| `tts_tr` | `kokoro-82m` | `hexgrad/Kokoro-82M` | T4 | 2 GB | Apache-2.0, fast 82M neural TTS (7 languages/locales: `en`, `en-gb`, `es`, `fr`, `hi`, `it`, `pt`) |
+| `tts_tr` | `qwen3-tts-1.7b` | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | T4 | 6 GB | Apache-2.0, 10 languages + 9 preset speakers |
+| `tts_tr` | `f5-tts-v1-base` | `SWivid/F5-TTS` | T4 | 4 GB | English & Chinese flow-matching F5-TTS + voice clone |
 | `tts_tr` | `f5-tts-turkish` | `marduk-ra/F5-TTS-Turkish` | T4 | 4 GB | Turkish fine-tuned F5-TTS + voice clone |
-| `tts_tr` | `mms-tts-tur` | `facebook/mms-tts-tur` | T4 | 1 GB | Meta VITS Turkish TTS |
-| `tts_tr` | `piper-tr-dfki` | `rhasspy/piper-voices` | T4 | 1 GB | ONNX `tr_TR-dfki-medium` voice |
+| `tts_tr` | `mms-tts-tur` | `facebook/mms-tts-tur` | T4 | 1 GB | Meta VITS across 28 verified `facebook/mms-tts-*` languages (`tr` default) |
+| `tts_tr` | `piper-tr-dfki` | `rhasspy/piper-voices` | T4 | 1 GB | ONNX neural voices across 29 languages (default: `tr_TR-dfki-medium`) |
 | `blender` | `blender-5.2-lts` *(Default)* | `blender/5.2.5` (a Blender build from download.blender.org, not a Hugging Face repo) | L4 | 8 GB | Blender 5.2.5 LTS, Cycles on OptiX/CUDA |
 | `blender` | `blender-4.5-lts` | `blender/4.5.17` (same) | T4 | 6 GB | Blender 4.5.17 LTS backup build |
 
@@ -217,10 +223,12 @@ Each chat and image entry carries an `uncensored` flag (the app shows **Uncensor
 Catalog defaults were selected using community benchmarks and ablation/censorship reports across `r/LocalLLaMA`, `r/StableDiffusion`, `r/comfyui`, and `abliterlitics.dev`:
 
 - **Chat & Vision (`qwen_vl`)**: `huihui-ai/Huihui-Qwen3.8-27B-abliterated` (alongside `trohrbaugh/Qwen3.8-27B-heretic-ara` and `Huihui-Qwen3-VL-32B-Instruct-abliterated`) delivers substantially stronger multi-turn instruction adherence, tool-calling accuracy, and vision reasoning than older Qwen2.5-VL 7B checkpoints while maintaining low refusal rates on A100/H100 GPUs. For L4 and T4 tiers, `TrevorJS/gemma-4-12B-it-uncensored`, `huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated`, `llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic`, and `huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated` preserve lightweight uncensored multimodal capability.
-- **Image Generation (`flux`)**: `unsloth/Krea-2-Turbo` paired with `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` (and `OzzyGT/Krea_2_Turbo_bnb_nf4` for L4/T4) provides 8-step photorealistic output with native `Krea2Pipeline` support in `diffusers>=0.43.0` and zero gating. The catalog retains `OpenMOSS-Team/MOSS-Image-SFT`, `Tongyi-MAI/Z-Image-Turbo`, `diffusers/FLUX.2-dev-bnb-4bit`, `lodestones/Chroma1-HD`, `black-forest-labs/FLUX.2-klein-4B`, and `diffusers/FLUX.1-dev-bnb-4bit`.
+- **Image Generation (`flux`)**: `unsloth/Krea-2-Turbo` paired with `Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora` (and `OzzyGT/Krea_2_Turbo_bnb_nf4` for L4/T4) provides 8-step photorealistic output with native `Krea2Pipeline` support in `diffusers>=0.43.0` and zero gating. For larger explicitly uncensored A100/H100 models, the catalog adds `chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized` (step-90k rank-128 uncensored Omni transformer paired with `Qwen/Qwen-Image-2.1` via native `QwenImage21Pipeline` + `QwenImage21Transformer2DModel`, supporting both text-to-image and reference-image editing with automatic BF16/FP8/NF4 subfolder selection), `shauray/FLUX-UNCENSORED-merged` (ungated MIT 12B full-precision `FluxPipeline` merge, 33.9 GB BF16 with automatic 4-bit NF4 on <28 GB GPUs), and `unsloth/Krea-2-Raw` (35.7 GB undistilled 28-step Krea 2 flagship paired with the TextFusion Refusal-Reduction LoRA). The catalog retains `OpenMOSS-Team/MOSS-Image-SFT`, `Tongyi-MAI/Z-Image-Turbo`, `diffusers/FLUX.2-dev-bnb-4bit`, `lodestones/Chroma1-HD`, `black-forest-labs/FLUX.2-klein-4B`, and `diffusers/FLUX.1-dev-bnb-4bit`.
 - **Evaluated & Rejected Image Candidates**:
   - `MiniMaxAI/MiniMax-H3-Image`: Although open-weights (`gated=False`), its active BF16 weight footprint is ~135 GB (33.1B DiT + 66.7 GB external `MiniMaxAI/MiniMax-H3` text encoder + VAE) and `MiniMaxH3ImagePipeline` is absent from PyPI `diffusers 0.43.0`.
   - `FLUX.1-Krea-dev`: Superseded by `Krea-2-Turbo`; community testing confirms its base checkpoint is heavily sanitized and harder to fine-tune compared to Krea 2 + TextFusion Refusal-Reduction LoRA.
+  - `darknight9121/FLUX.2-klein-base-9B-bucket-uncensored`: Public HF LFS metadata shows its Diffusers `transformer/` shards are byte-identical to upstream `black-forest-labs/FLUX.2-klein-base-9B` and its model card is copied verbatim without documenting any uncensored changes.
+  - `kpsss34/FHDR_Uncensored`: Gated (`gated=auto`, requiring a user HF token and license acceptance) and bundles 43 GB of duplicate ComfyUI single-files alongside Diffusers weights; ungated `shauray/FLUX-UNCENSORED-merged` provides a cleaner MIT-licensed 12B `FluxPipeline` alternative.
 
 ---
 
@@ -239,7 +247,7 @@ Download pre-built installers from [GitHub Releases](https://github.com/mbilalbe
 ./scripts/setup.sh
 colab auth login
 
-# 2. Launch the desktop app (runs setup automatically if needed; pass --rebuild to force)
+# 2. Launch the desktop app (runs setup automatically if needed; pass --rebuild to force, --no-splash to disable the splash)
 ./run.sh
 
 # Optional: build distributable .AppImage and .deb bundles
@@ -247,6 +255,8 @@ colab auth login
 ```
 
 `scripts/setup.sh` verifies Linux Tauri v2 system libraries (printing Ubuntu, Arch, and Fedora install commands if missing), installs Rust, `uv`, `google-colab-cli`, and `bun`/`npm` when absent, builds `ui/dist`, and compiles `src-tauri/target/release/colab-dashboard` with `--features custom-protocol`.
+
+On Linux desktops, `./run.sh` shows a lightweight startup splash (PyGObject GTK3 when available, falling back to `zenity`, `kdialog`, or console/notifications with no mandatory dependencies) that tracks rebuild progress phases and closes automatically when the main window is ready on X11 or Wayland (or immediately on failure). When the installed build is already up to date and running, `./run.sh` skips the splash and focuses the existing window directly via the single-instance socket. Set `--no-splash` or `COLAB_DASHBOARD_NO_SPLASH=1` to disable the splash.
 
 ### Windows (Build from Source)
 
@@ -350,7 +360,7 @@ curl http://127.0.0.1:8765/openai/v1/images/generations \
   }'
 ```
 
-### Turkish TTS (`tts_tr`)
+### Multilingual TTS (`tts_tr`)
 
 ```bash
 curl http://127.0.0.1:8765/openai/v1/audio/speech \
@@ -358,7 +368,8 @@ curl http://127.0.0.1:8765/openai/v1/audio/speech \
   -H "Authorization: Bearer <your-key>" \
   -d '{
     "model": "chatterbox-multilingual-tr",
-    "input": "Merhaba, Colab Dashboard üzerinden Türkçe ses sentezliyorum.",
+    "language": "tr",
+    "input": "Merhaba, Colab Dashboard üzerinden çok dilli ses sentezliyorum.",
     "response_format": "wav"
   }' --output output_tr.wav
 ```

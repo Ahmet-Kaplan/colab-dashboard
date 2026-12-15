@@ -15,3 +15,9 @@ See [the component catalog](COMPONENTS.md) for ownership and [state transitions]
 - Service cards use subtle top-edge semantic accents (`emerald` running, `amber` starting/stopping, `rose` error) paired with text status badges so state is scannable without relying on color alone.
 - Error boxes keep copy concise and actionable: no raw Python tracebacks, no arbitrary URL dumps, no eyebrow text, and no irrelevant GPU/retry hints on Hugging Face or account authentication errors.
 - Dashboard service start failures suppress the duplicate toast only when a matching inline error is displayed on the affected card; rejections that leave the service without a matching inline error still surface a toast.
+
+## Dedicated Models page
+
+- Custom model management lives on its own sidebar view (`Models`), keeping Settings → Models as a single concise link card with saved count and navigation button.
+- The 4-step add/edit wizard reuses the Settings step-header and summary layout (`.access-steps`, `.access-content`, `.access-summary`, `.access-footer`) with container-query breakpoints for narrow TR/EN windows.
+- Paths, repo IDs, and matched filenames render in JetBrains Mono; validation feedback appears inline near the Validate action using semantic emerald/rose borders paired with text.

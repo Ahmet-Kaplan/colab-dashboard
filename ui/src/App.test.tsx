@@ -1564,6 +1564,26 @@ describe('App Tauri IPC & Live Events Integration', () => {
   it('surfaces a sanitized toast (not an unhandled rejection) when adding a custom model fails', async () => {
     const baseImpl = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'inspect_hf_model') {
+        return {
+          source: 'hugging_face',
+          service: 'qwen_vl',
+          valid: true,
+          normalized_ref: 'org/my-model',
+          drive_path: null,
+          detected_format: 'transformers_safetensors',
+          suggested_name: 'My model',
+          recommended_gpu: 'L4',
+          estimated_vram_gb: 16,
+          total_size_bytes: 10_000_000_000,
+          file_count: 3,
+          supports_vision: false,
+          requires_hf_token: false,
+          rejection_code: null,
+          rejection_reason: null,
+          sample_files: ['config.json', 'model.safetensors'],
+        };
+      }
       if (cmd === 'add_custom_model') {
         throw new Error('catalog write failed: /' + 'home/alice/.config/colab-dashboard/models.json');
       }
@@ -1572,16 +1592,25 @@ describe('App Tauri IPC & Live Events Integration', () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByTestId('service-card-qwen_vl');
+    // Follow the Settings -> Models link to the dedicated Models page
     await user.click(screen.getByRole('button', { name: new RegExp(translationsEn.nav.settings) }));
     await user.click(await screen.findByRole('tab', { name: translationsEn.settings.sections.models }));
-    const name = await screen.findByRole('textbox', { name: translationsEn.settings.modelNameLabel });
-    await user.type(name, 'My model');
-    await user.type(screen.getByRole('textbox', { name: translationsEn.settings.hfRepoLabel }), 'org/my-model');
-    await user.click(screen.getByRole('button', { name: translationsEn.settings.addModel }));
+    await user.click(await screen.findByTestId('settings-open-models-btn'));
+    await user.click(await screen.findByTestId('models-toggle-wizard'));
+    await user.click(screen.getByTestId('wizard-next-btn'));
+    await user.type(
+      screen.getByLabelText(translationsEn.models.wizard.hfRepoLabel),
+      'org/my-model'
+    );
+    await user.click(screen.getByTestId('wizard-validate-btn'));
+    await screen.findByTestId('wizard-validation-result');
+    await user.click(screen.getByTestId('wizard-next-btn'));
+    await user.click(screen.getByTestId('wizard-next-btn'));
+    await user.click(screen.getByTestId('wizard-save-btn'));
     const toast = await screen.findByText(/catalog write failed/);
     expect(toast.textContent).not.toMatch(/\/home\/alice/);
-    // The form keeps the user's input so they can retry.
-    expect(name).toHaveValue('My model');
+    // The wizard stays open with the user's input so they can retry.
+    expect(screen.getByTestId('models-wizard')).toBeInTheDocument();
   });
 
   it('still opens the first-visit tour when a live event updates state during the tour delay', async () => {

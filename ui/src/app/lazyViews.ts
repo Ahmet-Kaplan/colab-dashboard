@@ -19,6 +19,9 @@ export const RouterPage = React.lazy(() =>
 export const MachinesPage = React.lazy(() =>
   import('../components/MachinesPage').then((m) => ({ default: m.MachinesPage }))
 );
+export const ModelsPage = React.lazy(() =>
+  import('../components/ModelsPage').then((m) => ({ default: m.ModelsPage }))
+);
 export const LogsPage = React.lazy(() =>
   import('../components/LogsPage').then((m) => ({ default: m.LogsPage }))
 );

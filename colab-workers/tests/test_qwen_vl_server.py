@@ -1079,13 +1079,35 @@ def test_models_catalog_json_f8_invariants():
 
     catalog_path = Path(__file__).resolve().parent.parent / "models_catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    assert len(catalog) == 34
+    assert len(catalog) == 40
     ids = [e["id"] for e in catalog]
     assert len(ids) == len(set(ids))
     repos = {e["hf_repo"] for e in catalog}
     assert "huihui-ai/Huihui-Qwen3.8-27B-abliterated" in repos
     assert "unsloth/Krea-2-Turbo" in repos
     assert "diffusers/FLUX.2-dev-bnb-4bit" in repos
+    assert "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized" in repos
+    assert "shauray/FLUX-UNCENSORED-merged" in repos
+    assert "unsloth/Krea-2-Raw" in repos
+
+    by_id = {e["id"]: e for e in catalog}
+    for mid, expected_repo, min_vram in (
+        ("qwen-image-21-uncensored-omni", "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized", 34),
+        ("flux-1-dev-uncensored-merged", "shauray/FLUX-UNCENSORED-merged", 34),
+        ("krea-2-raw-uncensored", "unsloth/Krea-2-Raw", 36),
+    ):
+        entry = by_id[mid]
+        assert entry["service"] == "flux"
+        assert entry["hf_repo"] == expected_repo
+        assert entry["recommended_gpu"] == "A100"
+        assert entry["vram_gb"] >= min_vram
+        assert entry["uncensored"] is True
+        assert entry["is_default"] is False
+        assert entry["requires_hf_token"] is False
+    assert by_id["qwen-image-21-uncensored-omni"]["supports_image_reference"] is True
+    assert by_id["krea-2-raw-uncensored"]["default_lora"] == (
+        "Quiho/Krea2_TextFusion_Refusal-Reduction_LoRA_v1.0_lora"
+    )
 
     defaults = [e for e in catalog if e.get("is_default")]
     assert {e["id"] for e in defaults} == {"qwen38-27b", "krea-2-turbo-standard"}
