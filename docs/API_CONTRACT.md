@@ -83,16 +83,21 @@ Tauri commands for the dedicated Models page:
 - `inspect_drive_model({ service, path }) -> ModelInspectionResult`: Inspects a Drive folder or Piper `.onnx` file via local rclone (`--recursive --max-depth 3`, plus sibling `.onnx.json` check for single `.onnx` files), enforcing the same safe-format and no-code/no-pickle validation.
 - `add_custom_model({ model }) -> ModelEntry[]` & `remove_custom_model({ modelId }) -> ModelEntry[]`: Validate, normalize, and persist custom models (`upsert` by `id`); removing an active custom model resets the affected service back to its default catalog model.
 
-## Image Generation (`POST /v1/images/generations` & MCP `colab_generate_image`)
+## Image generation
 
-Both `POST /v1/images/generations` (worker `colab-workers/flux_server.py`) and MCP `colab_generate_image` accept optional conditioning fields alongside `prompt`, `model_id`, `gpu`, `size`, `steps`, `guidance_scale`, `seed`, `lora_repo`, `lora_scale`, and `output_path`:
+Both `POST /v1/images/generations` and MCP `colab_generate_image` require a string `prompt`. Optional generation settings include `size` (default `1024x1024`), `steps`, `guidance_scale`, `seed`, `lora_repo` and `lora_scale`.
 
-| Field | Type and meaning |
-| --- | --- |
-| `negative_prompt` | Optional string (trimmed; blank omitted). Forwarded when supported by the loaded pipeline. |
-| `reference_images` | Optional array of up to `4` base64-encoded or `data:<mime>;base64,...` image strings (max `10 MiB` decoded each) for image-to-image / editing pipelines. |
-| `reference_image_paths` | MCP-only optional array of local file paths (read and base64-encoded automatically; combined limit with `reference_images` is `4` images, `10 MiB` each). |
+| Optional input | Interface | Behavior |
+| --- | --- | --- |
+| `negative_prompt` | Both | The pipeline receives the trimmed string when nonblank and supported. |
+| `reference_images` | Both | Array of base64 strings or `data:<mime>;base64,...` URIs. The worker rejects references if the pipeline cannot accept images. |
+| `reference_image_paths` | MCP | Array of local file paths on the dashboard host. MCP reads and encodes each file and appends it after the inline images. |
 
-- MCP `colab_generate_image` validates `negative_prompt`, `reference_images`, and `reference_image_paths` **before** waking a Colab GPU VM; invalid or oversized inputs fail immediately without billing CU.
-- `replay_recipe` records `negative_prompt` and `reference_image_count` (never raw base64 payloads).
-- Both the main API router (`build_api_router_on`) and the dedicated MCP router (`build_mcp_router`) enforce a `64 MiB` `DefaultBodyLimit` so multi-image MCP calls do not hit Axum's default `2 MiB` limit.
+Each request can include up to four references in total, each at most 10 MiB decoded. Before waking the VM, MCP checks input types, base64 encoding, file readability, count and byte limits. The worker decodes the images and checks pipeline support.
+
+- **HTTP** accepts `model`, `n` (1–4, default 1) and `response_format` (default `b64_json`). The worker returns `created` and a `data` array of objects containing `b64_json` and `revised_prompt`.
+- **MCP** accepts optional `model_id`, `gpu` and `output_path`. It requests one PNG and returns `has_b64`, `saved_path`, `b64_json` and `replay_recipe`. With an output path, MCP writes the PNG locally and returns null for `b64_json`. Otherwise `saved_path` is null. The recipe records `negative_prompt` and `reference_image_count` and omits image bytes and paths.
+
+## MCP transport
+
+The main API and dedicated MCP HTTP routers each set a 64 MiB request body limit. The `colab-dashboard --mcp` stdio bridge forwards newline-delimited JSON-RPC requests concurrently. Match replies by `id` because they may arrive out of order. Closing stdin lets pending replies drain while stdout remains writable.

@@ -708,7 +708,15 @@ fn parse_generate_image_extras(args: &Value) -> Result<(Option<String>, Vec<Stri
                         "Too many reference images. Maximum allowed is {MAX_REFERENCE_IMAGES}."
                     ));
                 }
-                let file = std::fs::File::open(trimmed).map_err(|e| {
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true);
+                #[cfg(unix)]
+                {
+                    // Opening a FIFO can block before the descriptor's metadata is available.
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+                }
+                let file = options.open(trimmed).map_err(|e| {
                     format!("Failed to read reference image `{trimmed}`: {e}")
                 })?;
                 let meta = file.metadata().map_err(|e| {
@@ -2197,6 +2205,27 @@ mod tests {
         let recipe_str = serde_json::to_string(recipe).unwrap();
         assert!(!recipe_str.contains(&file_b64), "raw base64 leaked into replay_recipe");
         assert!(!recipe_str.contains("inline-ref-bytes"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reference_image_fifo_is_rejected_without_waiting_for_a_writer() {
+        let path = std::env::temp_dir().join(format!("colab-ref-{}.fifo", Uuid::new_v4()));
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let args = json!({ "reference_image_paths": [&path] });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let _ = tx.send(parse_generate_image_extras(&args));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(3));
+        // Unblock a regressed blocking open before joining the reader.
+        let _rescue = result.is_err().then(|| {
+            std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap()
+        });
+        reader.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+        let err = result.expect("opening a FIFO blocked").unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
     }
 
     #[test]

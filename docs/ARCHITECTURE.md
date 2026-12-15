@@ -16,6 +16,14 @@ Every service start path — Dashboard (`start_service`, `start_service_with_opt
 - **`src-tauri/src/errors.rs` & `ui/src/i18n/errorMessages.ts`**: Shared append-only `ErrorCode` classification boundary (see [API Contract](API_CONTRACT.md)) that separates Hugging Face errors from Google Colab `AUTH_REQUIRED` and maps them to concise, localized, actionable UI feedback in `ServiceCard` and `WakeStatusCard`.
 - **`src-tauri/src/commands.rs`**: Configuration persistence (`update_config` / `save_config`) clears stale recoverable service errors when the user switches models or saves a new `hf_token`, while preserving running-VM stop warnings.
 
+### SSH tunnel session checks
+
+The Colab CLI can create a billable CPU-only VM when SSH targets an unknown session. [`spawn_tunnel`](../src-tauri/src/colab/tunnel.rs) uses one account snapshot for the local session store, live session lookup and SSH proxy command. With an active account, it first requires a readable, valid `sessions.json` entry for the target. A successful live lookup must also include the session. If the lookup fails, the dashboard proceeds with a warning only when it can recheck the active account's local entry. Without an explicit account store, the live lookup must succeed.
+
+## MCP stdio bridge
+
+[`mcp.rs`](../src-tauri/src/mcp.rs) queues up to 32 input lines and forwards up to 16 HTTP requests concurrently. A shared writer serializes complete response lines so a long generation can run alongside other calls. See [MCP transport](API_CONTRACT.md#mcp-transport) for client behavior.
+
 ## Linux WebView Audio Guard & Native Playback Fallback
 
 - **`src-tauri/src/audio_playback.rs`**: On Linux, WebKit2GTK aborts `WebKitWebProcess` (`SIGABRT`) when an HTML `<audio>` element initializes without GStreamer `autoaudiosink` (`gst-plugins-good`). The backend probes `autoaudiosink` and `wavparse` via `gst-inspect-1.0` (falling back to GStreamer plugin directory scanning when `gst-inspect-1.0` is absent) and exposes a bounded out-of-process native player fallback (`pw-play`, `paplay`, `ffplay`, `mpv`, `aplay` for WAV; skips `aplay` for MP3) that writes private temporary files (`0600`) and cleans up both child processes and files on stop, completion, or app exit.
