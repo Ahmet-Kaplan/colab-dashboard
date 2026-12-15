@@ -174,6 +174,7 @@ pub fn build_mcp_router(state: Arc<AppState>) -> Router {
             corr_state,
             request_correlation_middleware,
         ))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(local_cors_layer())
         .layer(middleware::from_fn(local_client_guard))
         .with_state(state)

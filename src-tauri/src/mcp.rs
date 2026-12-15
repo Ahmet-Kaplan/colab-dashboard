@@ -5,7 +5,8 @@ use base64::Engine;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -17,6 +18,14 @@ const APPROVAL_TIMEOUT_SECS: u64 = 120;
 const MCP_GENERATION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Upstream timeout for text-to-speech calls made by MCP tools.
 const MCP_TTS_TIMEOUT: Duration = Duration::from_secs(180);
+/// Matches `MAX_REFERENCE_IMAGES` in `colab-workers/flux_server.py`.
+const MAX_REFERENCE_IMAGES: usize = 4;
+/// Matches `MAX_REFERENCE_IMAGE_BYTES` (10 MiB decoded) in `colab-workers/flux_server.py`.
+const MAX_REFERENCE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+/// Bounded queue depth between stdin reader thread and Tokio runtime in `--mcp` stdio mode.
+const STDIO_BRIDGE_CHANNEL_CAP: usize = 32;
+/// Maximum number of concurrent in-flight HTTP forwards in `--mcp` stdio mode.
+const MAX_STDIO_IN_FLIGHT: usize = 16;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct JsonRpcRequest {
@@ -201,7 +210,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "colab_generate_image",
-            "description": "Generate an image with uncensored FLUX on Colab (auto-wakes if sleeping), optionally saving PNG to output_path, and return metadata + replay_recipe.",
+            "description": "Generate or edit an image on Colab (FLUX / Qwen-Image / Krea, auto-wakes if sleeping), optionally passing negative_prompt and up to 4 reference images (base64/data-URI or local file paths), saving PNG to output_path, and returning metadata + replay_recipe.",
             "inputSchema": {
                 "type": "object",
                 "required": ["prompt"],
@@ -209,6 +218,19 @@ pub fn mcp_tool_definitions() -> Value {
                     "model_id": { "type": "string" },
                     "gpu": { "type": "string", "enum": gpus },
                     "prompt": { "type": "string" },
+                    "negative_prompt": { "type": "string" },
+                    "reference_images": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "maxItems": MAX_REFERENCE_IMAGES,
+                        "description": "Up to 4 base64-encoded or data-URI reference images (max 10 MiB decoded each)."
+                    },
+                    "reference_image_paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "maxItems": MAX_REFERENCE_IMAGES,
+                        "description": "Up to 4 local reference image file paths (max 10 MiB each), read and base64-encoded automatically."
+                    },
                     "size": { "type": "string" },
                     "steps": { "type": "integer" },
                     "guidance_scale": { "type": "number" },
@@ -594,6 +616,138 @@ async fn mark_upstream_error(state: &Arc<AppState>, service: ServiceId, err_msg:
 pub(crate) const BLENDER_MCP_START_NEEDS_API_KEY_MESSAGE: &str =
     "Blender cannot be started over MCP while the dashboard API key is empty. Set an API key in Settings, then retry.";
 
+/// Validates `negative_prompt`, `reference_images` (base64/data-URI), and `reference_image_paths`
+/// (local file paths) for `colab_generate_image`, enforcing the exact limits of
+/// `colab-workers/flux_server.py` (at most 4 images, 10 MiB decoded each) before waking a GPU VM.
+fn parse_generate_image_extras(args: &Value) -> Result<(Option<String>, Vec<String>), String> {
+    let negative_prompt = match args.get("negative_prompt") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(_) => return Err("`negative_prompt` must be a string.".to_string()),
+    };
+
+    let mut refs: Vec<String> = Vec::new();
+
+    if let Some(raw_refs) = args.get("reference_images") {
+        if !raw_refs.is_null() {
+            let arr = raw_refs
+                .as_array()
+                .ok_or_else(|| "`reference_images` must be an array of base64/data-URI strings.".to_string())?;
+            for (idx, item) in arr.iter().enumerate() {
+                let raw_str = item.as_str().ok_or_else(|| {
+                    format!("`reference_images[{}]` must be a string.", idx)
+                })?;
+                let trimmed = raw_str.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if refs.len() >= MAX_REFERENCE_IMAGES {
+                    return Err(format!(
+                        "Too many reference images. Maximum allowed is {MAX_REFERENCE_IMAGES}."
+                    ));
+                }
+                let b64_part = if let Some(rest) = trimmed.strip_prefix("data:") {
+                    rest.split_once(',').map(|(_, d)| d).unwrap_or(trimmed)
+                } else {
+                    trimmed
+                };
+                // Quick upper bound before decoding to avoid allocating giant buffers.
+                let max_b64_len = (MAX_REFERENCE_IMAGE_BYTES / 3 + 2) * 4;
+                if b64_part.len() > max_b64_len {
+                    let limit_mb = MAX_REFERENCE_IMAGE_BYTES / (1024 * 1024);
+                    return Err(format!(
+                        "Reference image #{} exceeds the {limit_mb} MiB file size limit.",
+                        refs.len() + 1
+                    ));
+                }
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(b64_part)
+                    .map_err(|_| {
+                        format!(
+                            "Reference image #{} is not valid base64 data.",
+                            refs.len() + 1
+                        )
+                    })?;
+                if decoded.is_empty() {
+                    return Err(format!("Reference image #{} is empty.", refs.len() + 1));
+                }
+                if decoded.len() > MAX_REFERENCE_IMAGE_BYTES {
+                    let limit_mb = MAX_REFERENCE_IMAGE_BYTES / (1024 * 1024);
+                    return Err(format!(
+                        "Reference image #{} exceeds the {limit_mb} MiB file size limit.",
+                        refs.len() + 1
+                    ));
+                }
+                refs.push(trimmed.to_string());
+            }
+        }
+    }
+
+    if let Some(raw_paths) = args.get("reference_image_paths") {
+        if !raw_paths.is_null() {
+            let arr = raw_paths.as_array().ok_or_else(|| {
+                "`reference_image_paths` must be an array of file path strings.".to_string()
+            })?;
+            for (idx, item) in arr.iter().enumerate() {
+                let path_str = item.as_str().ok_or_else(|| {
+                    format!("`reference_image_paths[{}]` must be a string.", idx)
+                })?;
+                let trimmed = path_str.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if refs.len() >= MAX_REFERENCE_IMAGES {
+                    return Err(format!(
+                        "Too many reference images. Maximum allowed is {MAX_REFERENCE_IMAGES}."
+                    ));
+                }
+                let file = std::fs::File::open(trimmed).map_err(|e| {
+                    format!("Failed to read reference image `{trimmed}`: {e}")
+                })?;
+                let meta = file.metadata().map_err(|e| {
+                    format!("Failed to read reference image `{trimmed}`: {e}")
+                })?;
+                if !meta.is_file() {
+                    return Err(format!(
+                        "Reference image `{trimmed}` is not a regular file."
+                    ));
+                }
+                if meta.len() > MAX_REFERENCE_IMAGE_BYTES as u64 {
+                    let limit_mb = MAX_REFERENCE_IMAGE_BYTES / (1024 * 1024);
+                    return Err(format!(
+                        "Reference image `{trimmed}` exceeds the {limit_mb} MiB file size limit."
+                    ));
+                }
+                let mut bytes = Vec::with_capacity(
+                    (meta.len() as usize).min(MAX_REFERENCE_IMAGE_BYTES),
+                );
+                std::io::Read::take(file, (MAX_REFERENCE_IMAGE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("Failed to read reference image `{trimmed}`: {e}"))?;
+                if bytes.is_empty() {
+                    return Err(format!("Reference image `{trimmed}` is empty."));
+                }
+                if bytes.len() > MAX_REFERENCE_IMAGE_BYTES {
+                    let limit_mb = MAX_REFERENCE_IMAGE_BYTES / (1024 * 1024);
+                    return Err(format!(
+                        "Reference image `{trimmed}` exceeds the {limit_mb} MiB file size limit."
+                    ));
+                }
+                refs.push(base64::engine::general_purpose::STANDARD.encode(bytes));
+            }
+        }
+    }
+
+    Ok((negative_prompt, refs))
+}
+
 async fn dispatch_tool(
     state: &Arc<AppState>,
     tool_name: &str,
@@ -911,6 +1065,9 @@ async fn dispatch_tool(
                 .get("prompt")
                 .and_then(Value::as_str)
                 .ok_or("Missing required field `prompt`")?;
+            // Validate negative_prompt and reference images BEFORE waking a Colab GPU VM.
+            let (negative_prompt, reference_images) = parse_generate_image_extras(args)?;
+            let reference_image_count = reference_images.len();
             let model_id = args
                 .get("model_id")
                 .and_then(Value::as_str)
@@ -929,6 +1086,14 @@ async fn dispatch_tool(
                 "size": args.get("size").and_then(Value::as_str).unwrap_or("1024x1024"),
                 "response_format": "b64_json"
             });
+            if let Some(ref neg) = negative_prompt {
+                payload["negative_prompt"] = Value::String(neg.clone());
+            }
+            if !reference_images.is_empty() {
+                payload["reference_images"] = Value::Array(
+                    reference_images.into_iter().map(Value::String).collect(),
+                );
+            }
             for k in ["steps", "guidance_scale", "seed", "lora_repo", "lora_scale"] {
                 if let Some(v) = args.get(k) {
                     if !v.is_null() {
@@ -989,6 +1154,8 @@ async fn dispatch_tool(
                 "model_id": model_id,
                 "gpu": gpu,
                 "size": payload["size"],
+                "negative_prompt": negative_prompt,
+                "reference_image_count": reference_image_count,
                 "steps": args.get("steps"),
                 "guidance_scale": args.get("guidance_scale"),
                 "seed": args.get("seed"),
@@ -1182,6 +1349,185 @@ fn bridge_key_for_endpoint(
 /// Runs the newline-delimited JSON-RPC 2.0 stdio bridge (`colab-dashboard --mcp`),
 /// forwarding requests to the running desktop app's `POST /mcp` endpoint.
 /// Automatically tracks live `mcp_port` / `api_key` updates in `config.json` when no CLI override is set.
+fn write_stdio_line<W: Write>(
+    writer: &std::sync::Mutex<W>,
+    broken: &AtomicBool,
+    text: &str,
+) -> bool {
+    if broken.load(Ordering::Relaxed) {
+        return false;
+    }
+    let mut out = writer.lock().unwrap_or_else(|e| e.into_inner());
+    if writeln!(out, "{text}").is_err() || out.flush().is_err() {
+        broken.store(true, Ordering::Relaxed);
+        return false;
+    }
+    true
+}
+
+/// Core stdio-to-HTTP JSON-RPC bridge, factored for unit testing.
+///
+/// Forwards requests concurrently up to `MAX_STDIO_IN_FLIGHT` with bounded channel backpressure
+/// so a slow `tools/call` (such as an image generation waking a sleeping GPU VM) never blocks
+/// `colab_status` or other calls on the same pipe. Replies are written as single-line JSON-RPC
+/// frames; broken stdout aborts in-flight tasks instead of hanging on shutdown.
+async fn run_stdio_bridge_with_io<W, F>(
+    client: reqwest::Client,
+    mut line_rx: tokio::sync::mpsc::Receiver<String>,
+    writer: Arc<std::sync::Mutex<W>>,
+    resolve_target: F,
+) where
+    W: Write + Send + 'static,
+    F: Fn() -> (String, Option<String>),
+{
+    let stdout_broken = Arc::new(AtomicBool::new(false));
+    let concurrency = Arc::new(tokio::sync::Semaphore::new(MAX_STDIO_IN_FLIGHT));
+    let mut in_flight: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
+
+    loop {
+        if stdout_broken.load(Ordering::Relaxed) {
+            break;
+        }
+        let next_line = if in_flight.is_empty() {
+            line_rx.recv().await
+        } else {
+            tokio::select! {
+                line = line_rx.recv() => line,
+                _ = in_flight.join_next() => continue,
+            }
+        };
+        let Some(line) = next_line else {
+            break;
+        };
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let parsed: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_resp = JsonRpcResponse::err(None, -32700, format!("Parse error: {e}"));
+                let line_out = serde_json::to_string(&err_resp).unwrap_or_default();
+                if !write_stdio_line(&writer, &stdout_broken, &line_out) {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        let is_notification = parsed.get("id").is_none();
+        let req_id = parsed.get("id").cloned();
+
+        let (endpoint, api_key) = resolve_target();
+        let mut req_builder = client
+            .post(&endpoint)
+            .header("Content-Type", "application/json")
+            .header("X-MCP-Client", "stdio-bridge")
+            .body(trimmed.to_string());
+
+        if let Some(ref key) = api_key {
+            if !key.trim().is_empty() {
+                req_builder = req_builder.bearer_auth(key.trim());
+            }
+        }
+
+        let permit = match Arc::clone(&concurrency).acquire_owned().await {
+            Ok(p) => p,
+            Err(_) => break,
+        };
+        if stdout_broken.load(Ordering::Relaxed) {
+            break;
+        }
+
+        let writer = Arc::clone(&writer);
+        let stdout_broken = Arc::clone(&stdout_broken);
+        in_flight.spawn(async move {
+            let _permit = permit;
+            match req_builder.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if is_notification || status.as_u16() == 202 || status.as_u16() == 204 {
+                        return;
+                    }
+                    let text = resp.text().await.unwrap_or_default();
+                    let body = text.trim();
+                    if !status.is_success() {
+                        // Never write raw plain-text or multi-line HTTP error pages into the
+                        // NDJSON stdio stream: preserve valid JSON-RPC framing.
+                        let err_msg = if body.is_empty() {
+                            format!("MCP HTTP endpoint returned {status}")
+                        } else {
+                            let one_line = body.replace(['\r', '\n'], " ");
+                            format!("MCP HTTP endpoint returned {status}: {one_line}")
+                        };
+                        let err_resp = JsonRpcResponse::err(req_id, -32000, err_msg);
+                        let _ = write_stdio_line(
+                            &writer,
+                            &stdout_broken,
+                            &serde_json::to_string(&err_resp).unwrap_or_default(),
+                        );
+                        return;
+                    }
+                    if body.is_empty() {
+                        return;
+                    }
+                    // Ensure single-line JSON framing even if an upstream sent pretty JSON.
+                    let single_line = if body.contains('\n') {
+                        match serde_json::from_str::<Value>(body) {
+                            Ok(val) => serde_json::to_string(&val).unwrap_or_else(|_| body.replace(['\r', '\n'], " ")),
+                            Err(_) => {
+                                let err_resp = JsonRpcResponse::err(
+                                    req_id,
+                                    -32000,
+                                    "MCP HTTP endpoint returned invalid JSON".to_string(),
+                                );
+                                serde_json::to_string(&err_resp).unwrap_or_default()
+                            }
+                        }
+                    } else {
+                        body.to_string()
+                    };
+                    let _ = write_stdio_line(&writer, &stdout_broken, &single_line);
+                }
+                Err(e) => {
+                    if !is_notification {
+                        let err_resp = JsonRpcResponse::err(
+                            req_id,
+                            -32000,
+                            format!(
+                                "Colab Dashboard desktop app is not reachable at {endpoint} ({e}). Start `colab-dashboard` first."
+                            ),
+                        );
+                        let _ = write_stdio_line(
+                            &writer,
+                            &stdout_broken,
+                            &serde_json::to_string(&err_resp).unwrap_or_default(),
+                        );
+                    } else {
+                        eprintln!("[colab-dashboard --mcp] notification forward failed: {e}");
+                    }
+                }
+            }
+        });
+    }
+
+    if stdout_broken.load(Ordering::Relaxed) {
+        in_flight.abort_all();
+        return;
+    }
+
+    // stdin closed: drain replies for already-forwarded requests (scripted
+    // `printf ... | colab-dashboard --mcp` relies on this), unless stdout breaks.
+    while in_flight.join_next().await.is_some() {
+        if stdout_broken.load(Ordering::Relaxed) {
+            in_flight.abort_all();
+            break;
+        }
+    }
+}
+
 pub async fn run_stdio_bridge(
     url_override: Option<String>,
     port_override: Option<u16>,
@@ -1215,82 +1561,17 @@ pub async fn run_stdio_bridge(
         }
     };
 
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-
-    for line_res in stdin.lock().lines() {
-        let line = match line_res {
-            Ok(l) => l,
-            Err(_) => break,
-        };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        let parsed: Value = match serde_json::from_str(trimmed) {
-            Ok(v) => v,
-            Err(e) => {
-                let err_resp = JsonRpcResponse::err(None, -32700, format!("Parse error: {e}"));
-                let _ = writeln!(
-                    stdout,
-                    "{}",
-                    serde_json::to_string(&err_resp).unwrap_or_default()
-                );
-                let _ = stdout.flush();
-                continue;
-            }
-        };
-
-        let is_notification = parsed.get("id").is_none();
-        let req_id = parsed.get("id").cloned();
-
-        let (endpoint, api_key) = resolve_target();
-        let mut req_builder = client
-            .post(&endpoint)
-            .header("Content-Type", "application/json")
-            .header("X-MCP-Client", "stdio-bridge")
-            .body(trimmed.to_string());
-
-        if let Some(ref key) = api_key {
-            if !key.trim().is_empty() {
-                req_builder = req_builder.bearer_auth(key.trim());
+    let (line_tx, line_rx) = tokio::sync::mpsc::channel::<String>(STDIO_BRIDGE_CHANNEL_CAP);
+    std::thread::spawn(move || {
+        for line_res in std::io::stdin().lock().lines() {
+            let Ok(line) = line_res else { break };
+            if line_tx.blocking_send(line).is_err() {
+                break;
             }
         }
-
-        match req_builder.send().await {
-            Ok(resp) => {
-                if is_notification || resp.status().as_u16() == 202 || resp.status().as_u16() == 204
-                {
-                    continue;
-                }
-                let text = resp.text().await.unwrap_or_default();
-                if !text.trim().is_empty() {
-                    let _ = writeln!(stdout, "{}", text.trim());
-                    let _ = stdout.flush();
-                }
-            }
-            Err(e) => {
-                if !is_notification {
-                    let err_resp = JsonRpcResponse::err(
-                        req_id,
-                        -32000,
-                        format!(
-                            "Colab Dashboard desktop app is not reachable at {endpoint} ({e}). Start `colab-dashboard` first."
-                        ),
-                    );
-                    let _ = writeln!(
-                        stdout,
-                        "{}",
-                        serde_json::to_string(&err_resp).unwrap_or_default()
-                    );
-                    let _ = stdout.flush();
-                } else {
-                    eprintln!("[colab-dashboard --mcp] notification forward failed: {e}");
-                }
-            }
-        }
-    }
+    });
+    let stdout = Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    run_stdio_bridge_with_io(client, line_rx, stdout, resolve_target).await;
 }
 
 #[cfg(test)]
@@ -1820,5 +2101,326 @@ mod tests {
         assert!(runs[0].result_preview.as_deref().unwrap().ends_with("..."));
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn colab_generate_image_forwards_negative_prompt_and_reference_images_and_keeps_b64_out_of_recipe() {
+        use axum::{routing::post, Json, Router};
+        use tokio::sync::Mutex;
+
+        let captured: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let captured_clone = Arc::clone(&captured);
+
+        let fake_png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nmock");
+        let resp_b64 = fake_png.clone();
+
+        let app = Router::new()
+            .route(
+                "/health",
+                axum::routing::get(|| async { Json(json!({ "status": "ok" })) }),
+            )
+            .route(
+                "/v1/images/generations",
+                post(move |Json(body): Json<Value>| {
+                    let cap = Arc::clone(&captured_clone);
+                    let img = resp_b64.clone();
+                    async move {
+                        *cap.lock().await = Some(body);
+                        Json(json!({ "data": [{ "b64_json": img }] }))
+                    }
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let cfg = AppConfig {
+            mcp_require_approval: false,
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        {
+            let mut services = state.services.write().await;
+            let rt = services.get_mut(&ServiceId::Flux).unwrap();
+            rt.status = ServiceStatus::Running;
+            rt.tunnel_connected = true;
+            rt.local_port = port;
+        }
+
+        let tmp_ref = std::env::temp_dir().join(format!("colab-ref-{}.png", Uuid::new_v4()));
+        std::fs::write(&tmp_ref, b"file-ref-bytes").unwrap();
+        let file_b64 = base64::engine::general_purpose::STANDARD.encode(b"file-ref-bytes");
+        let inline_data_uri = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(b"inline-ref-bytes")
+        );
+
+        let req = JsonRpcRequest {
+            jsonrpc: Some("2.0".to_string()),
+            id: Some(json!(7)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "colab_generate_image",
+                "arguments": {
+                    "prompt": "a red fox",
+                    "negative_prompt": "  blurry, low quality  ",
+                    "reference_images": [inline_data_uri],
+                    "reference_image_paths": [tmp_ref.to_string_lossy().to_string()]
+                }
+            })),
+        };
+
+        let resp = handle_jsonrpc(Arc::clone(&state), req, "test-img-refs".to_string())
+            .await
+            .unwrap();
+        let _ = std::fs::remove_file(&tmp_ref);
+        server.abort();
+
+        let result = resp.result.unwrap();
+        assert_ne!(result.get("isError").and_then(Value::as_bool), Some(true));
+
+        let sent = captured.lock().await.clone().expect("worker received payload");
+        assert_eq!(sent["negative_prompt"], "blurry, low quality");
+        let sent_refs = sent["reference_images"].as_array().unwrap();
+        assert_eq!(sent_refs.len(), 2);
+        assert_eq!(sent_refs[0].as_str().unwrap(), inline_data_uri);
+        assert_eq!(sent_refs[1].as_str().unwrap(), file_b64);
+
+        let runs = state.get_mcp_activity(None).await;
+        assert_eq!(runs.len(), 1);
+        let recipe = runs[0].replay_recipe.as_ref().unwrap();
+        assert_eq!(recipe["negative_prompt"], "blurry, low quality");
+        assert_eq!(recipe["reference_image_count"], 2);
+        let recipe_str = serde_json::to_string(recipe).unwrap();
+        assert!(!recipe_str.contains(&file_b64), "raw base64 leaked into replay_recipe");
+        assert!(!recipe_str.contains("inline-ref-bytes"));
+    }
+
+    #[test]
+    fn parse_generate_image_extras_rejects_invalid_inputs_before_vm_wake() {
+        let valid_b64 = base64::engine::general_purpose::STANDARD.encode(b"img");
+        // > 4 images rejected
+        let err = parse_generate_image_extras(&json!({
+            "reference_images": [valid_b64, valid_b64, valid_b64, valid_b64, valid_b64]
+        }))
+        .unwrap_err();
+        assert!(err.contains("Maximum allowed is 4"), "{err}");
+
+        // Invalid base64 rejected
+        let err = parse_generate_image_extras(&json!({
+            "reference_images": ["not!valid!base64!!!"]
+        }))
+        .unwrap_err();
+        assert!(err.contains("not valid base64"), "{err}");
+
+        // Missing file rejected
+        let err = parse_generate_image_extras(&json!({
+            "reference_image_paths": ["/nonexistent/path/does-not-exist.png"]
+        }))
+        .unwrap_err();
+        assert!(err.contains("Failed to read reference image"), "{err}");
+
+        // Non-regular file (directory) rejected before reading
+        let dir_path = std::env::temp_dir().to_string_lossy().to_string();
+        let err = parse_generate_image_extras(&json!({
+            "reference_image_paths": [dir_path]
+        }))
+        .unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+
+        // Non-string negative_prompt rejected
+        let err = parse_generate_image_extras(&json!({
+            "negative_prompt": 123
+        }))
+        .unwrap_err();
+        assert!(err.contains("negative_prompt"), "{err}");
+
+        // Blank negative_prompt omitted cleanly
+        let (neg, refs) = parse_generate_image_extras(&json!({
+            "negative_prompt": "   ",
+            "reference_images": ["", "  "]
+        }))
+        .unwrap();
+        assert_eq!(neg, None);
+        assert!(refs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mcp_router_accepts_bodies_larger_than_2mb() {
+        let state = AppState::new(AppConfig::default());
+        let app = crate::api::build_mcp_router(state);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 3 MiB JSON-RPC payload exceeds Axum's default 2 MiB DefaultBodyLimit.
+        let big_pad = "a".repeat(3 * 1024 * 1024);
+        let body = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "ping",
+            "params": { "pad": big_pad }
+        }))
+        .unwrap();
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}/mcp"))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn stdio_bridge_forwards_requests_concurrently_and_drains_on_eof() {
+        use axum::{routing::post, Json, Router};
+
+        let app = Router::new().route(
+            "/mcp",
+            post(|Json(body): Json<Value>| async move {
+                let id = body["id"].clone();
+                if id == json!(1) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Json(json!({ "jsonrpc": "2.0", "id": id, "result": { "ok": true } }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.send(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string())
+            .await
+            .unwrap();
+        tx.send(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#.to_string())
+            .await
+            .unwrap();
+        drop(tx); // EOF right away to test drain too
+
+        let out = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let endpoint = format!("http://127.0.0.1:{port}/mcp");
+        run_stdio_bridge_with_io(client, rx, Arc::clone(&out), move || (endpoint.clone(), None))
+            .await;
+        server.abort();
+
+        let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2, "both requests must drain before exit: {text}");
+        assert_eq!(
+            lines[0]["id"],
+            json!(2),
+            "fast request #2 must finish before slow request #1: {text}"
+        );
+        assert_eq!(lines[1]["id"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn stdio_bridge_wraps_non_2xx_text_response_as_single_line_jsonrpc_error() {
+        use axum::{http::StatusCode, routing::post, Router};
+
+        let app = Router::new().route(
+            "/mcp",
+            post(|| async { (StatusCode::PAYLOAD_TOO_LARGE, "line1\nline2 too large") }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tx.send(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call"}"#.to_string())
+            .await
+            .unwrap();
+        drop(tx);
+
+        let out = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let endpoint = format!("http://127.0.0.1:{port}/mcp");
+        run_stdio_bridge_with_io(client, rx, Arc::clone(&out), move || (endpoint.clone(), None))
+            .await;
+        server.abort();
+
+        let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 1, "response must stay single-line NDJSON: {text}");
+        let parsed: Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(parsed["id"], json!(9));
+        assert!(parsed["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("413"));
+    }
+
+    #[tokio::test]
+    async fn stdio_bridge_aborts_drain_on_broken_stdout() {
+        use axum::{routing::post, Json, Router};
+
+        struct BrokenWriter;
+        impl Write for BrokenWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken"))
+            }
+        }
+
+        let app = Router::new().route(
+            "/mcp",
+            post(|Json(body): Json<Value>| async move {
+                let id = body["id"].clone();
+                if id == json!(1) {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                Json(json!({ "jsonrpc": "2.0", "id": id, "result": {} }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tx.send(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_string())
+            .await
+            .unwrap();
+        tx.send(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#.to_string())
+            .await
+            .unwrap();
+        drop(tx);
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let endpoint = format!("http://127.0.0.1:{port}/mcp");
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            run_stdio_bridge_with_io(
+                client,
+                rx,
+                Arc::new(std::sync::Mutex::new(BrokenWriter)),
+                move || (endpoint.clone(), None),
+            ),
+        )
+        .await
+        .expect("broken stdout must abort slow in-flight drain instead of hanging");
+        server.abort();
     }
 }
