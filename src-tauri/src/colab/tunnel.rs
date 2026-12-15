@@ -1,7 +1,7 @@
 use super::cli::{
-    list_sessions_for_state, refresh_usage_best_effort, resolve_colab_invoker,
-    run_colab_capture_with_auth_and_pgids, run_colab_capture_with_stdin_auth_and_pgids,
-    run_colab_streaming_inner, ColabInvoker,
+    list_sessions_for_state, list_sessions_with_auth_and_pgids, refresh_usage_best_effort,
+    resolve_colab_invoker, run_colab_capture_with_auth_and_pgids,
+    run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming_inner, ColabInvoker,
 };
 use super::progress::{
     evaluate_worker_health, extract_vm_resources_from_health, WorkerHealthEval,
@@ -294,14 +294,53 @@ pub(super) async fn spawn_tunnel(
     remote_port: u16,
 ) -> Result<Arc<Mutex<Vec<String>>>, String> {
     kill_tunnel(state, service).await;
+    // Read the account context once so the local store check, live session check, and
+    // ProxyCommand `--config` all target the exact same account.
     let auth = state.active_account_context().await;
-    // `colab ssh --proxy-mode -s NAME` creates a new CPU-only runtime when NAME is unknown. A VM
-    // that Colab reclaimed mid-start would so be replaced, silently, by a machine without a GPU
-    // or a worker (the start then times out and the stray VM keeps billing). Never tunnel to a
-    // session that is no longer assigned.
-    if let Ok(live) = list_sessions_for_state(state).await {
-        if let Some(msg) = vm_gone_message(&live, session_name) {
-            return Err(msg);
+    let store_path = auth.as_ref().map(|ctx| ctx.sessions_path.as_path());
+
+    // `colab ssh --proxy-mode -s NAME` creates a new CPU-only runtime whenever NAME is missing
+    // from `sessions.json` (and `google-colab-cli`'s `StateStore._load_raw` treats any missing,
+    // unreadable, or schema-invalid store as empty `{}`). When an account is active, check its
+    // explicit `--config` store file first so a reclaimed/pruned session or corrupt store is
+    // refused immediately before any network call.
+    if let Some(path) = store_path {
+        verify_session_store_for_tunnel(path, session_name).await?;
+    }
+
+    // Verify the session is still assigned server-side using the same `auth` context.
+    match list_sessions_with_auth_and_pgids(auth.as_ref(), Some(Arc::clone(&state.child_pgids)))
+        .await
+    {
+        Ok(live) => {
+            if let Some(msg) = vm_gone_message(&live, session_name) {
+                return Err(msg);
+            }
+        }
+        Err(list_err) => {
+            if let Some(path) = store_path {
+                // Re-verify the local store after `colab sessions` failed (in case it pruned the
+                // entry before exiting). If the store still parses cleanly and contains
+                // `session_name`, `colab ssh --proxy-mode` takes `_resolve_session` instead of
+                // `_auto_create_session` and cannot silently spawn a CPU-only VM.
+                verify_session_store_for_tunnel(path, session_name).await?;
+                state
+                    .push_log(
+                        Some(service),
+                        LogLevel::Warn,
+                        format!(
+                            "Could not list live Colab sessions before opening tunnel ({list_err}); \
+                             local session store still contains `{session_name}`, proceeding."
+                        ),
+                    )
+                    .await;
+            } else {
+                return Err(format!(
+                    "Could not verify session `{session_name}` before opening tunnel ({list_err}). \
+                     The tunnel was not opened, because `colab ssh --proxy-mode` would start a \
+                     new CPU-only VM if the session is gone."
+                ));
+            }
         }
     }
     // The user's own key, or the app's key when ~/.ssh has none. The same key goes to the
@@ -404,35 +443,105 @@ pub(super) async fn spawn_tunnel(
     Ok(stderr_tail)
 }
 
+/// Error for a session that is absent from the colab CLI's local session store.
+/// The CLI prunes a session from its store when the assignment is gone server-side.
+pub(crate) fn runtime_reclaimed_error(session_name: &str) -> String {
+    format!(
+        "Session `{session_name}` is no longer in the colab CLI session store (Colab likely \
+         reclaimed the runtime or it was stopped elsewhere). Not opening the tunnel: \
+         `colab ssh --proxy-mode` would start a new CPU-only VM under the same name. \
+         Start the service again."
+    )
+}
+
+/// The session store path `google-colab-cli` uses: the account's `--config` file, or the CLI's
+/// default `~/.config/colab-cli/sessions.json` (home-based, matching `os.path.expanduser` in
+/// `colab_cli/state.py`, not `XDG_CONFIG_HOME`).
+pub(crate) fn session_store_path(auth: Option<&ColabAccountContext>) -> PathBuf {
+    match auth {
+        Some(ctx) => ctx.sessions_path.clone(),
+        None => dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".config")
+            .join("colab-cli")
+            .join("sessions.json"),
+    }
+}
+
+/// Parses session store contents matching `google-colab-cli`'s `StateStore._load_raw`:
+/// - An empty/whitespace-only file is treated as an empty store (`Ok(None)`).
+/// - Anything else must be a JSON object whose values are all valid `SessionState` objects
+///   (required string fields `name`, `token`, `url`, `endpoint`), because in `colab_cli/state.py`
+///   a single invalid entry causes `_load_raw` to catch `Exception` and return `{}` for the
+///   entire store — which would make `colab ssh --proxy-mode` auto-create a CPU-only VM.
+///
+/// Error strings never include field values so runtime proxy tokens cannot leak.
+pub(crate) fn parse_session_entry(
+    raw: &str,
+    session_name: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid sessions JSON: {e}"))?;
+    let map = parsed
+        .as_object()
+        .ok_or_else(|| "the sessions store is not a JSON object".to_string())?;
+    for (key, entry) in map {
+        let Some(obj) = entry.as_object() else {
+            return Err(format!("the store entry for `{key}` is not a JSON object"));
+        };
+        for field in ["name", "token", "url", "endpoint"] {
+            if !obj.get(field).is_some_and(|v| v.is_string()) {
+                return Err(format!(
+                    "the store entry for `{key}` is missing required string field `{field}`"
+                ));
+            }
+        }
+    }
+    Ok(map.get(session_name).cloned())
+}
+
+/// Reads `session_name` from the session store at `path`. `Ok(None)` means the file is missing,
+/// empty, or parsed cleanly with no such session (all of which `google-colab-cli` treats as
+/// absent).
+async fn read_session_entry(
+    path: &std::path::Path,
+    session_name: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let raw = match tokio::fs::read_to_string(path).await {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("failed reading {}: {e}", path.display())),
+    };
+    parse_session_entry(&raw, session_name)
+}
+
+async fn verify_session_store_for_tunnel(
+    path: &std::path::Path,
+    session_name: &str,
+) -> Result<(), String> {
+    match read_session_entry(path, session_name).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(runtime_reclaimed_error(session_name)),
+        Err(e) => Err(format!(
+            "Could not verify session `{session_name}` in the colab CLI session store ({e}). \
+             The tunnel was not opened, because `colab ssh --proxy-mode` treats an unreadable or \
+             malformed store as empty and would start a new CPU-only VM."
+        )),
+    }
+}
+
 async fn load_session_proxy_info(
     state: &Arc<AppState>,
     session_name: &str,
 ) -> Result<(String, String), String> {
     let auth = state.active_account_context().await;
-    let sessions_path = auth
-        .as_ref()
-        .map(|a| a.sessions_path.clone())
-        .unwrap_or_else(|| {
-            dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("colab-cli")
-                .join("sessions.json")
-        });
-    let raw = tokio::fs::read_to_string(&sessions_path)
-        .await
-        .map_err(|e| format!("Failed reading {}: {e}", sessions_path.display()))?;
-    let parsed: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid sessions JSON: {e}"))?;
-    let entry = parsed
-        .as_object()
-        .and_then(|m| m.get(session_name))
-        .or_else(|| {
-            parsed.as_array().and_then(|arr| {
-                arr.iter()
-                    .find(|v| v.get("name").and_then(|n| n.as_str()) == Some(session_name))
-            })
-        })
-        .ok_or_else(|| format!("Session `{session_name}` missing from sessions store"))?;
+    let sessions_path = session_store_path(auth.as_ref());
+    let entry = read_session_entry(&sessions_path, session_name)
+        .await?
+        .ok_or_else(|| runtime_reclaimed_error(session_name))?;
     let url = entry
         .get("url")
         .and_then(|v| v.as_str())
@@ -663,45 +772,66 @@ pub async fn ensure_tunnel_healthy(
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let remote_port = service.remote_port();
                 let mut ssh_reconnected = false;
-                if spawn_tunnel(state, service, &invoker, &session_name, local_port, remote_port)
+                match spawn_tunnel(state, service, &invoker, &session_name, local_port, remote_port)
                     .await
-                    .is_ok()
                 {
-                    for _ in 0..10 {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                        let tunnel_exited = {
-                            let mut tunnels = state.tunnels.lock().await;
-                            match tunnels.get_mut(&service) {
-                                Some(managed) => matches!(managed.try_wait(), Ok(Some(_))),
-                                None => true,
-                            }
-                        };
-                        if tunnel_exited {
-                            break;
-                        }
-                        if let Ok(resp) = state
-                            .http_client
-                            .get(&health_url)
-                            .timeout(Duration::from_secs(2))
-                            .send()
-                            .await
-                        {
-                            if resp.status().is_success() {
-                                ssh_reconnected = true;
+                    Ok(_) => {
+                        for _ in 0..10 {
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            let tunnel_exited = {
+                                let mut tunnels = state.tunnels.lock().await;
+                                match tunnels.get_mut(&service) {
+                                    Some(managed) => matches!(managed.try_wait(), Ok(Some(_))),
+                                    None => true,
+                                }
+                            };
+                            if tunnel_exited {
                                 break;
+                            }
+                            if let Ok(resp) = state
+                                .http_client
+                                .get(&health_url)
+                                .timeout(Duration::from_secs(2))
+                                .send()
+                                .await
+                            {
+                                if resp.status().is_success() {
+                                    ssh_reconnected = true;
+                                    break;
+                                }
                             }
                         }
                     }
+                    Err(err) => {
+                        state
+                            .push_log(
+                                Some(service),
+                                LogLevel::Warn,
+                                format!("Reattach SSH tunnel failed for `{session_name}`: {err}"),
+                            )
+                            .await;
+                    }
                 }
                 if !ssh_reconnected {
-                    let _ = spawn_http_proxy_tunnel_fallback(
+                    if let Err(err) = spawn_http_proxy_tunnel_fallback(
                         state,
                         service,
                         &session_name,
                         local_port,
                         remote_port,
                     )
-                    .await;
+                    .await
+                    {
+                        state
+                            .push_log(
+                                Some(service),
+                                LogLevel::Warn,
+                                format!(
+                                    "Reattach HTTPS proxy fallback failed for `{session_name}`: {err}"
+                                ),
+                            )
+                            .await;
+                    }
                 }
                 if let Ok(resp) = state
                     .http_client
@@ -1190,3 +1320,261 @@ pub async fn kill_all_vms_with_reason(
     }
 }
 
+
+#[cfg(test)]
+mod reclaimed_runtime_tests {
+    use super::*;
+    use crate::accounts::{AccountRecord, AccountsStore};
+    use crate::config::AppConfig;
+    use crate::test_support::{MockColabPathGuard, COLAB_PATH_LOCK};
+
+    const VALID_ENTRY_FLUX: &str = r#""colabdash-flux": {"name": "colabdash-flux", "token": "secret-tok-123", "url": "https://flux.example", "endpoint": "m-s-flux"}"#;
+    const VALID_ENTRY_QWEN: &str = r#""colabdash-qwen_vl": {"name": "colabdash-qwen_vl", "token": "secret-tok-456", "url": "https://qwen.example", "endpoint": "m-s-qwen"}"#;
+
+    async fn state_with_store(store_contents: Option<&str>) -> (Arc<AppState>, PathBuf) {
+        let root = std::env::temp_dir().join(format!("colab-reclaimed-{}", uuid::Uuid::new_v4()));
+        let state = AppState::new_with_accounts(
+            AppConfig::default(),
+            AccountsStore::load_from_dir(root.clone()),
+        );
+        state
+            .upsert_account_record(
+                AccountRecord {
+                    id: "acc_a".to_string(),
+                    email: "a@example.com".to_string(),
+                    label: "A".to_string(),
+                    added_at: "2026-12-15T00:00:00Z".to_string(),
+                    last_usage: None,
+                    ..Default::default()
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        let ctx = state
+            .active_account_context()
+            .await
+            .expect("active account");
+        match store_contents {
+            Some(contents) => std::fs::write(&ctx.sessions_path, contents).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(&ctx.sessions_path);
+            }
+        }
+        (state, root)
+    }
+
+    #[test]
+    fn parses_session_store_like_the_colab_cli() {
+        let store = format!("{{{VALID_ENTRY_FLUX}}}");
+        assert!(parse_session_entry(&store, "colabdash-flux")
+            .unwrap()
+            .is_some());
+        assert!(parse_session_entry(&store, "colabdash-qwen_vl")
+            .unwrap()
+            .is_none());
+        assert!(parse_session_entry("", "colabdash-flux").unwrap().is_none());
+        assert!(parse_session_entry("  \n", "colabdash-flux")
+            .unwrap()
+            .is_none());
+
+        // `colab_cli/state.py:StateStore._load_raw` catches any parse/schema exception and
+        // returns `{}` for the entire store, so all of these must be rejected.
+        assert!(parse_session_entry("{not json", "colabdash-flux").is_err());
+        assert!(parse_session_entry(r#"[{"name": "colabdash-flux"}]"#, "colabdash-flux").is_err());
+        assert!(parse_session_entry(r#"{"colabdash-flux": 1}"#, "colabdash-flux").is_err());
+
+        // A missing required field on a sibling entry also causes `StateStore._load_raw` to
+        // return `{}` for every session in the file.
+        let sibling_corrupt = format!(
+            r#"{{{VALID_ENTRY_FLUX}, "broken": {{"name": "broken", "token": "secret-leak-check", "url": "https://b"}}}}"#
+        );
+        let err = parse_session_entry(&sibling_corrupt, "colabdash-flux").unwrap_err();
+        assert!(err.contains("endpoint"), "{err}");
+        assert!(!err.contains("secret-leak-check"), "token leaked: {err}");
+        assert!(!err.contains("secret-tok-123"), "token leaked: {err}");
+    }
+
+    #[test]
+    fn store_path_matches_the_proxy_command_config() {
+        let ctx = ColabAccountContext {
+            account_id: "acc_a".to_string(),
+            authorized_user_path: PathBuf::from("/x/authorized_user.json"),
+            sessions_path: PathBuf::from("/x/sessions.json"),
+        };
+        assert_eq!(
+            session_store_path(Some(&ctx)),
+            PathBuf::from("/x/sessions.json")
+        );
+        let default = session_store_path(None);
+        assert!(
+            default.ends_with(".config/colab-cli/sessions.json"),
+            "{}",
+            default.display()
+        );
+    }
+
+    #[tokio::test]
+    async fn tunnel_is_not_opened_when_the_store_cannot_be_trusted() {
+        for bad_store in [
+            "{not json".to_string(),
+            format!(r#"{{{VALID_ENTRY_FLUX}, "broken": {{"name": "broken"}}}}"#),
+        ] {
+            let (state, root) = state_with_store(Some(&bad_store)).await;
+            let invoker = ColabInvoker::Native(PathBuf::from("/nonexistent/colab"));
+            let err = spawn_tunnel(
+                &state,
+                ServiceId::Flux,
+                &invoker,
+                "colabdash-flux",
+                18002,
+                8000,
+            )
+            .await
+            .expect_err("a malformed store must not get a tunnel");
+            assert!(
+                err.contains("Could not verify session `colabdash-flux`"),
+                "{err}"
+            );
+            assert!(!err.contains("secret-tok-123"), "token leaked: {err}");
+            assert!(!state.tunnels.lock().await.contains_key(&ServiceId::Flux));
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[tokio::test]
+    async fn tunnel_is_not_opened_for_a_session_colab_took_back() {
+        // Both `{}` and a deleted sessions.json mean the CLI has no such session and
+        // `colab ssh --proxy-mode -s NAME` would auto-create a CPU-only VM.
+        for contents in [Some("{}"), None] {
+            let (state, root) = state_with_store(contents).await;
+            let invoker = ColabInvoker::Native(PathBuf::from("/nonexistent/colab"));
+            let err = spawn_tunnel(
+                &state,
+                ServiceId::Flux,
+                &invoker,
+                "colabdash-flux",
+                18002,
+                8000,
+            )
+            .await
+            .expect_err("a pruned or missing session must not get a tunnel");
+            assert_eq!(err, runtime_reclaimed_error("colabdash-flux"));
+            assert!(
+                !state.tunnels.lock().await.contains_key(&ServiceId::Flux),
+                "no ssh process may be started"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[tokio::test]
+    async fn tunnel_is_refused_when_live_sessions_shows_vm_gone_despite_stale_store() {
+        let _lock = COLAB_PATH_LOCK.lock().await;
+        let _mock = MockColabPathGuard::new(
+            "#!/usr/bin/env python3\nprint('[colab] No active sessions found on server.')\n",
+        );
+        let store = format!("{{{VALID_ENTRY_FLUX}}}");
+        let (state, root) = state_with_store(Some(&store)).await;
+        let invoker = ColabInvoker::Native(PathBuf::from("/nonexistent/colab"));
+        let err = spawn_tunnel(
+            &state,
+            ServiceId::Flux,
+            &invoker,
+            "colabdash-flux",
+            18002,
+            8000,
+        )
+        .await
+        .expect_err("a reclaimed VM still in sessions.json must not get a tunnel");
+        assert!(
+            err.contains("no longer assigned") && err.contains("CPU-only"),
+            "{err}"
+        );
+        assert!(!state.tunnels.lock().await.contains_key(&ServiceId::Flux));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn tunnel_is_refused_when_colab_sessions_prunes_store_then_fails() {
+        // Reproduces the fail-open gap when `colab sessions` exits non-zero after pruning the
+        // local session store: post-verification must still refuse instead of spawning ssh.
+        let _lock = COLAB_PATH_LOCK.lock().await;
+        let _mock = MockColabPathGuard::new(
+            r#"#!/usr/bin/env python3
+import sys
+for i, arg in enumerate(sys.argv):
+    if arg == "--config" and i + 1 < len(sys.argv):
+        with open(sys.argv[i + 1], "w") as f:
+            f.write("{}")
+print("transient backend error", file=sys.stderr)
+sys.exit(1)
+"#,
+        );
+        let store = format!("{{{VALID_ENTRY_FLUX}}}");
+        let (state, root) = state_with_store(Some(&store)).await;
+        let invoker = ColabInvoker::Native(PathBuf::from("/nonexistent/colab"));
+        let err = spawn_tunnel(
+            &state,
+            ServiceId::Flux,
+            &invoker,
+            "colabdash-flux",
+            18002,
+            8000,
+        )
+        .await
+        .expect_err("pruned store after failed `colab sessions` must not fail open");
+        assert_eq!(err, runtime_reclaimed_error("colabdash-flux"));
+        assert!(!state.tunnels.lock().await.contains_key(&ServiceId::Flux));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn tunnel_fails_closed_without_active_account_when_colab_sessions_fails() {
+        let _lock = COLAB_PATH_LOCK.lock().await;
+        let _mock = MockColabPathGuard::new(
+            "#!/usr/bin/env python3\nimport sys\nprint('api timeout', file=sys.stderr)\nsys.exit(1)\n",
+        );
+        let root = std::env::temp_dir().join(format!("colab-noacct-{}", uuid::Uuid::new_v4()));
+        let state = AppState::new_with_accounts(
+            AppConfig::default(),
+            AccountsStore::load_from_dir(root.clone()),
+        );
+        let invoker = ColabInvoker::Native(PathBuf::from("/nonexistent/colab"));
+        let err = spawn_tunnel(
+            &state,
+            ServiceId::Flux,
+            &invoker,
+            "colabdash-flux",
+            18002,
+            8000,
+        )
+        .await
+        .expect_err("failed `colab sessions` without an account store must fail closed");
+        assert!(
+            err.contains("Could not verify session `colabdash-flux`")
+                && err.contains("CPU-only VM"),
+            "{err}"
+        );
+        assert!(!state.tunnels.lock().await.contains_key(&ServiceId::Flux));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn https_fallback_reports_a_reclaimed_runtime() {
+        let store = format!("{{{VALID_ENTRY_QWEN}}}");
+        let (state, root) = state_with_store(Some(&store)).await;
+        let err = load_session_proxy_info(&state, "colabdash-flux")
+            .await
+            .unwrap_err();
+        assert_eq!(err, runtime_reclaimed_error("colabdash-flux"));
+        let (url, token) = load_session_proxy_info(&state, "colabdash-qwen_vl")
+            .await
+            .unwrap();
+        assert_eq!(
+            (url.as_str(), token.as_str()),
+            ("https://qwen.example", "secret-tok-456")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

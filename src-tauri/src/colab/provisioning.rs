@@ -2628,9 +2628,15 @@ async fn start_service_inner(
                     .push_log(
                         Some(service),
                         LogLevel::Warn,
-                        format!(
-                            "SSH tunnel exited prematurely with status {exit_status} ({tail}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
-                        ),
+                        if tail.is_empty() {
+                            format!(
+                                "SSH tunnel exited prematurely ({exit_status}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
+                            )
+                        } else {
+                            format!(
+                                "SSH tunnel exited prematurely ({exit_status}: {tail}); retrying ({tunnel_attempts}/{MAX_TUNNEL_SPAWN_ATTEMPTS})..."
+                            )
+                        },
                     )
                     .await;
                 tokio::select! {
@@ -2676,11 +2682,11 @@ async fn start_service_inner(
                     Err(proxy_err) => {
                         let msg = if tail.is_empty() {
                             format!(
-                                "SSH tunnel exited with status {exit_status}; HTTPS proxy fallback failed: {proxy_err}"
+                                "SSH tunnel exited ({exit_status}); HTTPS proxy fallback failed: {proxy_err}"
                             )
                         } else {
                             format!(
-                                "SSH tunnel exited with status {exit_status}: {tail}; HTTPS proxy fallback failed: {proxy_err}"
+                                "SSH tunnel exited ({exit_status}: {tail}); HTTPS proxy fallback failed: {proxy_err}"
                             )
                         };
                         return Err(msg);
@@ -2688,9 +2694,9 @@ async fn start_service_inner(
                 }
             }
             let msg = if tail.is_empty() {
-                format!("SSH tunnel exited prematurely with status {exit_status}")
+                format!("SSH tunnel exited prematurely ({exit_status})")
             } else {
-                format!("SSH tunnel exited prematurely with status {exit_status}: {tail}")
+                format!("SSH tunnel exited prematurely ({exit_status}: {tail})")
             };
             return Err(msg);
         }
