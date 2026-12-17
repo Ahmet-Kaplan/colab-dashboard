@@ -355,11 +355,11 @@ export async function testNotification(): Promise<{ title: string; body: string 
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (!isTauriEnv()) {
     return {
-      current_version: '0.6.0',
-      latest_version: '0.6.0',
+      current_version: '0.7.0',
+      latest_version: '0.7.0',
       update_available: false,
       no_releases_yet: false,
-      release_name: 'v0.6.0',
+      release_name: 'v0.7.0',
       release_notes: 'Browser preview mode.',
       release_url: 'https://github.com/mbilalbenli/colab-dashboard/releases',
       published_at: new Date().toISOString(),

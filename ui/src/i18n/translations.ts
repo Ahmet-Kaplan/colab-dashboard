@@ -882,6 +882,7 @@ export interface Translations {
     fastModeLabel: string;
     fastModeHint: string;
     driveReadyPill: string;
+    driveConfiguredPill: string;
     driveSetupPill: string;
     driveConfiguringPill: string;
     fallbackActiveNotice: string;
@@ -1787,7 +1788,7 @@ export const translations: Record<Language, Translations> = {
       driveConnect: 'VM\'de Drive Bağla',
       driveRetry: 'VM Drive Bağlantısını Yeniden Dene',
       driveVerify: 'VM Drive Bağlantısını Yenile',
-      driveAuthPrompt: 'Colab VM\'nin Drive\'a erişebilmesi için tarayıcıda izin verin, ardından burada onaylayın.',
+      driveAuthPrompt: 'Tarayıcıda Colab’a Drive erişimi verin. Her yeni sanal makine için tekrar izin gerekebilir.',
       driveConfirmAuth: 'Drive Yetkisini Onayla (VM)',
       driveCopyUrl: 'URL Kopyala',
       guardrailsSection: 'CU Limitleri',
@@ -1939,6 +1940,7 @@ export const translations: Record<Language, Translations> = {
       fastModeLabel: 'Hızlı Mod (L4/T4)',
       fastModeHint: 'A100 kullanılamazsa otomatik olarak L4/T4 uyumlu modele geçer',
       driveReadyPill: 'Drive Hazır',
+      driveConfiguredPill: 'Drive yapılandırıldı',
       driveSetupPill: 'Drive Bağla',
       driveConfiguringPill: 'Bağlanıyor...',
       fallbackActiveNotice: 'Hızlı mod aktif — asıl model: {model}',
@@ -2856,7 +2858,7 @@ export const translations: Record<Language, Translations> = {
       driveConnect: 'Connect Drive on VM',
       driveRetry: 'Retry Drive on VM',
       driveVerify: 'Reconnect Drive on VM',
-      driveAuthPrompt: 'Grant Colab VM Drive access in your browser, then confirm here.',
+      driveAuthPrompt: 'Allow Colab to access Drive in your browser. Each new runtime may need fresh approval.',
       driveConfirmAuth: 'Confirm Drive Authorized (VM)',
       driveCopyUrl: 'Copy URL',
       guardrailsSection: 'CU Limits',
@@ -3008,6 +3010,7 @@ export const translations: Record<Language, Translations> = {
       fastModeLabel: 'Fast Mode (L4/T4)',
       fastModeHint: 'Switches to an L4/T4-ready model when A100 is unavailable',
       driveReadyPill: 'Drive Ready',
+      driveConfiguredPill: 'Drive configured',
       driveSetupPill: 'Connect Drive',
       driveConfiguringPill: 'Connecting...',
       fallbackActiveNotice: 'Fast fallback active (primary: {model})',

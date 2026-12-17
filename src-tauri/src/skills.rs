@@ -1291,10 +1291,15 @@ mod tests {
             "{text}"
         );
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&shim).unwrap().permissions().mode() & 0o777,
-            0o755
-        );
+        // A per-user launcher must respect the caller's umask. Compare with
+        // the same creation mode under this process's mask without changing it.
+        use std::os::unix::fs::OpenOptionsExt;
+        let reference = std::fs::OpenOptions::new()
+            .write(true).create_new(true).mode(0o755)
+            .open(bin.join("mode-reference")).unwrap();
+        let mode = std::fs::metadata(&shim).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, reference.metadata().unwrap().permissions().mode() & 0o777);
+        assert_eq!(mode & 0o700, 0o700);
         assert!(st.installed && st.on_path && !st.needs_reinstall && st.target_exists);
         assert_eq!(st.target_version.as_deref(), Some("9.9.9"));
         assert_eq!(st.command, "colab-blender");

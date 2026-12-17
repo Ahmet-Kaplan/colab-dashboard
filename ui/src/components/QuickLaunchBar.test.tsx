@@ -133,7 +133,11 @@ describe('QuickLaunchBar', () => {
     expect(onSetupDrive).toHaveBeenCalledTimes(1);
   });
 
-  it('shows Drive Ready badge and fallback notice when persistent Drive and fallback are active', () => {
+  it.each([
+    ['configured', true, 'Drive configured'],
+    ['mounted', false, 'Drive Ready'],
+    ['mounted', true, 'Drive Ready'],
+  ] as const)('shows the %s VM state with saved login %s and a fallback notice', (status, saved, label) => {
     const services = makeServices();
     services.flux.fallback_from_model_id = 'krea-2-turbo-standard';
     render(
@@ -141,7 +145,7 @@ describe('QuickLaunchBar', () => {
         t={translations.en}
         fastMode={true}
         useDriveCache={true}
-        driveState={{ ...baseDrive, drive_persistent_configured: true }}
+        driveState={{ ...baseDrive, drive_status: status, drive_persistent_configured: saved }}
         services={services}
         onToggleFastMode={vi.fn()}
         onSetupDrive={vi.fn()}
@@ -149,7 +153,7 @@ describe('QuickLaunchBar', () => {
       />
     );
 
-    expect(screen.getByTestId('quick-launch-drive-pill').textContent).toContain('Drive Ready');
+    expect(screen.getByTestId('quick-launch-drive-pill').textContent).toBe(label);
     expect(screen.getByTestId('quick-launch-fallback-notice').textContent).toContain(
       'krea-2-turbo-standard'
     );

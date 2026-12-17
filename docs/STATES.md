@@ -19,6 +19,8 @@ The runtime connection is independent of the current step. Connecting a runtime 
 | `mounted` | The backend verified Drive on the runtime. |
 | `error` | The connection failed. The user can retry. |
 
+With `use_drive_cache` enabled, [Quick Launch](../ui/src/components/QuickLaunchBar.tsx) shows **Drive configured** for `configured` with a saved desktop login (`drive_persistent_configured`). The button still opens Drive setup. Only `mounted` with caching enabled shows **Drive Ready**, regardless of desktop login.
+
 The Google Drive step keeps the inspection result and busy state locally. Desktop Drive can connect or disconnect with caching on or off. During browser authorization the user can cancel the wait and retry. A cancelled or failed attempt preserves any previously saved login. Reading the saved cache folder can update shared storage figures without changing the mount status. See [Drive access](backend-config.md#google-drive-access) for the mount policy.
 
 The top bar can include assignments from other Colab sessions. The settings hint refers to services managed by this dashboard. A VM count alone does not establish whether a Drive mount is available.
@@ -50,6 +52,8 @@ Every service start (Dashboard, existing-machine deploy, API auto-wake, MCP) run
 - A shared pure helper in [ttsLanguages](../ui/src/lib/ttsLanguages.ts) classifies TTS models via stable MMS/Piper catalog IDs into single-language + per-language-weight checkpoints above shared-weight multilingual engines, with `unspecified` custom models in a separate group.
 
 ## System tray
+
+In the tray detail window, **Stop** opens an inline prompt for one VM and focuses the confirmation button. **Cancel** and Escape immediately return focus to that row’s **Stop** button. Reopening the prompt puts focus back on confirmation so Enter acts on the current prompt.
 
 Both **Stop all VMs** and **Quit** bring the main window forward for confirmation. If the window or listener is unavailable, neither action runs. Cancelling or dismissing the prompt leaves the app, connections and VMs running.
 

@@ -1399,6 +1399,8 @@ describe('SettingsPage own Google OAuth client for the Drive login', () => {
         onResetAllTours={vi.fn().mockResolvedValue(undefined)}
       />
     );
+    expect(screen.getByTestId('drive-auth-box')).not.toHaveTextContent(/then confirm here/i);
+    expect(screen.queryByTestId('settings-drive-auth-manual-fallback')).not.toBeInTheDocument();
     expect(screen.getByTestId('settings-drive-auth-auto-checking')).toHaveTextContent(
       t.drive.authAutoChecking
     );

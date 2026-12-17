@@ -119,11 +119,12 @@ describe('TrayDetailView stop actions', () => {
 
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('tray-stop-confirm')).not.toBeInTheDocument();
-    await waitFor(() => expect(first).toHaveFocus());
+    expect(first).toHaveFocus();
     expect(stopSpy).not.toHaveBeenCalled();
 
     await user.click(first);
     await user.click(within(await screen.findByTestId('tray-stop-confirm')).getByRole('button', { name: /Cancel|Vazgeç/ }));
+    expect(first).toHaveFocus();
     expect(stopSpy).not.toHaveBeenCalled();
 
     await user.click(first);

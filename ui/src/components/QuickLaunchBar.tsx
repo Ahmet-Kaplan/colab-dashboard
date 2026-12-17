@@ -45,9 +45,9 @@ export const QuickLaunchBar: React.FC<QuickLaunchBarProps> = ({
   const [prompt, setPrompt] = useState('');
   const [driveBusy, setDriveBusy] = useState(false);
 
-  const driveReady =
-    useDriveCache &&
-    (Boolean(driveState.drive_persistent_configured) || driveState.drive_status === 'mounted');
+  const driveReady = useDriveCache && driveState.drive_status === 'mounted';
+  const driveConfigured = useDriveCache && driveState.drive_status === 'configured'
+    && driveState.drive_persistent_configured;
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,7 +181,9 @@ export const QuickLaunchBar: React.FC<QuickLaunchBarProps> = ({
               <span>
                 {driveBusy
                   ? t.quickLaunch.driveConfiguringPill
-                  : t.quickLaunch.driveSetupPill}
+                  : driveConfigured
+                    ? t.quickLaunch.driveConfiguredPill
+                    : t.quickLaunch.driveSetupPill}
               </span>
             </button>
           )}

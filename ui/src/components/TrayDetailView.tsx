@@ -305,7 +305,7 @@ export const TrayDetailView: React.FC = () => {
   const cancelConfirm = (key: string) => {
     setConfirmKey(null);
     // Return focus to the control that opened the confirmation.
-    requestAnimationFrame(() => stopBtnRefs.current.get(key)?.focus());
+    stopBtnRefs.current.get(key)?.focus();
   };
 
   const handleStop = async (row: MergedMachineRow) => {

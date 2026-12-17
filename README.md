@@ -61,9 +61,9 @@ To browse models or manage cached weights while Colab is offline, select **Conne
 </table>
 
 <details>
-<summary>More screenshots (Settings, Idle Timeouts, Retry, Drive Cache &amp; own Google OAuth client)</summary>
+<summary>Settings — Model access and Google Drive</summary>
 <br/>
-<img src="docs/screenshots/settings.png" alt="Settings" />
+<img src="docs/screenshots/settings.png" alt="Model access settings with Google Drive cache and connection details" />
 </details>
 
 Screenshots show the browser preview with sample data.
@@ -288,12 +288,26 @@ wsl bash -lc "pip install google-colab-cli && colab auth login"
 
 ### Development Mode
 
+Open two terminals at the repository root. Start Vite in the first and leave it running. Tauri expects this project's UI on port `5173`.
+
 ```bash
-cd ui && bun install && cd ..   # or: npm install
-cd src-tauri && cargo tauri dev
+cd ui
+bun install
+bun run dev
 ```
 
-Checks before committing:
+Open [the browser preview](http://127.0.0.1:5173) to explore the dashboard with sample data. For the desktop app, run the Tauri v2 CLI in the second terminal.
+
+```bash
+cd src-tauri
+cargo tauri dev
+```
+
+If the Cargo subcommand is unavailable, run `bunx @tauri-apps/cli@2 dev` from `src-tauri`. The desktop window should show the dashboard without the browser preview badge.
+
+If another app uses port `5173`, choose a free port in both terminals to avoid loading the wrong UI. For example, run `bun run dev --port 54173` in `ui` and `cargo tauri dev --config '{"build":{"devUrl":"http://127.0.0.1:54173"}}'` in `src-tauri`.
+
+Run these checks from the repository root before committing.
 
 ```bash
 cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings

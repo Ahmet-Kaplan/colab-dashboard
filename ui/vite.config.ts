@@ -14,5 +14,11 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     minify: 'esbuild',
+    rollupOptions: {
+      output: {
+        // Keep both built-in languages available synchronously and cache them independently of app changes.
+        manualChunks: { translations: ['./src/i18n/translations.ts'] },
+      },
+    },
   },
 });

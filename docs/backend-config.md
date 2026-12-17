@@ -154,9 +154,14 @@ Stop active services and refresh before moving a verified repository to Drive tr
 Trashed files can still count toward the Drive quota.
 
 **Runtime.** Manual, API, MCP and automatic recovery starts can reuse a verified Drive mount.
-For a manual start that needs a mount, the dashboard runs `colab drivemount`. Approve
-Google's prompt within five minutes. If automatic detection is unavailable, choose
-**Confirm Drive Authorized** after granting access. The dashboard verifies the mount.
+A new runtime may need fresh Google approval even with a saved desktop login.
+For a manual start that needs a mount, the dashboard runs `colab drivemount`.
+If Google asks for access, approve in the browser within five minutes. The dashboard
+resumes automatically when Colab confirms approval for the same account and runtime
+through a read-only check. If the check is unavailable or repeatedly fails, choose
+**Confirm Drive Authorized** after granting access. Both paths verify the mount.
+Cancelling startup or reaching the timeout stops the checks.
+
 Unattended starts never wait for a browser prompt. If no mount is available, a Hugging
 Face model can start without the optional cache. A model stored on Drive requires a
 verified mount even when caching is disabled. See also [Blender's mount policy](blender.md#google-drive).

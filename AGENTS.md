@@ -14,7 +14,7 @@ Guidance and mandatory rules for AI coding agents working in this repository.
 - Evaluate findings based on evidence, severity, and actual impact rather than speculation or hypothetical edge cases.
 - Fix blocking issues at their root cause and verify the fix. Record all non-blocking findings, improvements, refactoring suggestions, and speculative concerns in `GitHub Issues` with a brief rationale, then continue the original task.
 - Do not enter repeated review cycles or delay completion without new, concrete evidence of a blocking issue. Prefer shipping verified, working changes over pursuing theoretical perfection.
-- Follow request in `docs/PROJECT_TARGET.md` exatly please.
+- Use [Why Colab Dashboard?](README.md#why-colab-dashboard) for project goals. Use the current request and its [GitHub issue](https://github.com/mbilalbenli/colab-dashboard/issues), when present, for acceptance criteria. Verify the requested behavior against the relevant tests and the [checks below](#testing--verification).
 - Document and maintain system architecture, DDD boundaries, Clean Architecture layers, and microservice interactions in `docs/ARCHITECTURE.md`, updating it whenever structural changes are made.
 - Define and keep all API endpoints, request/response schemas, and cross-service contracts synchronized in `docs/API_CONTRACT.md` when building or modifying backend and client integrations.
 - Follow and maintain UI/UX design guidelines, color palettes, typography, and layout rules in `docs/DESIGN.md` to ensure visual consistency across the web dashboard and mobile app.

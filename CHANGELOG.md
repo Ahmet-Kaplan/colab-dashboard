@@ -4,6 +4,41 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
+## v0.7.0 (2026-12-17)
+
+### English
+
+- **Quick Launch** shows **Drive configured** for a saved login while the VM connection
+  is pending. **Drive Ready** requires caching to be on and the mount to be verified (#9).
+- **Drive setup** explains when a new runtime needs Google approval, how Colab confirms
+  it automatically and when to confirm manually after granting access (#13).
+- **System tray** returns focus to **Stop** immediately after Cancel or Escape so you
+  can reopen the prompt and confirm with Enter (#10).
+- **Builds and tests** package translations separately so browsers can cache them
+  across app changes. The Unix launcher test respects the caller’s `umask` (#12, #11).
+- **Contributor docs** link project goals and acceptance criteria, refresh the README
+  screenshots and explain how to start Vite alongside Tauri (#8, #16).
+- **Releases** require a version tag to publish. Branches still support dry runs (#17).
+
+### Türkçe
+
+- **Tek Tıkla Başlat & Çalıştır** bölümünde oturum kayıtlıysa ve sanal makine bağlantısı
+  bekleniyorsa **Drive yapılandırıldı** yazıyor. **Drive Hazır** yalnızca önbellek
+  açıkken ve bağlantı doğrulandığında görünüyor (#9).
+- **Drive kurulum kılavuzu** yeni bir sanal makinenin ne zaman Google izni isteyebileceğini,
+  Colab’ın izni nasıl doğruladığını ve izin verdikten sonra hangi durumlarda elle
+  onay vermeniz gerektiğini açıklıyor (#13).
+- **Sistem tepsisinde** Vazgeç’e veya Escape tuşuna bastığınızda odak hemen **Durdur**
+  düğmesine dönüyor. Onay penceresini tekrar açıp Enter ile onaylayabilirsiniz (#10).
+- **Derleme ve testler** kapsamında çeviriler ayrı bir pakete taşındı. Böylece uygulama
+  değiştiğinde tarayıcı önbellekteki çevirileri kullanabiliyor. Unix başlatıcısının
+  testi artık kullanıcının `umask` ayarını dikkate alıyor (#12, #11).
+- **Katkıda bulunanlar için** proje hedeflerine ve kabul ölçütlerine bağlantılar eklendi.
+  README’deki ekran görüntüleri yenilendi ve Vite ile Tauri’nin birlikte nasıl
+  başlatılacağı açıklandı (#8, #16).
+- **Sürüm yayımlamak** için sürüm etiketi gerekiyor. Dallarda yayımlama yapmadan
+  deneme derlemesi çalıştırabilirsiniz (#17).
+
 ## v0.6.0 (2026-12-16)
 
 ### English
