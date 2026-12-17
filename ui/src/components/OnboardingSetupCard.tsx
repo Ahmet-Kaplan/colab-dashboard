@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -46,14 +46,12 @@ export const OnboardingSetupCard: React.FC<OnboardingSetupCardProps> = ({
   onSkip,
   onStartTour,
 }) => {
-  const [pathDraft, setPathDraft] = useState(driveCachePath);
+  // Follow snapshots until the first edit. Clearing the field is an edit too.
+  const [editedPath, setEditedPath] = useState<string | null>(null);
+  const pathDraft = editedPath ?? driveCachePath;
   const [enabling, setEnabling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-
-  useEffect(() => {
-    setPathDraft(driveCachePath);
-  }, [driveCachePath]);
 
   const cliOk = setupStatus ? setupStatus.cli_found : null;
   const authOk = setupStatus ? accountsCount > 0 || setupStatus.authenticated : accountsCount > 0;
@@ -221,7 +219,7 @@ export const OnboardingSetupCard: React.FC<OnboardingSetupCardProps> = ({
                     className="input"
                     data-testid="onboarding-drive-path"
                     value={pathDraft}
-                    onChange={(e) => setPathDraft(e.target.value)}
+                    onChange={(e) => setEditedPath(e.target.value)}
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
                   />
                 </label>

@@ -12,6 +12,8 @@ Turkish (Türkçe). Older releases are described on the
   is pending. **Drive Ready** requires caching to be on and the mount to be verified (#9).
 - **Drive setup** explains when a new runtime needs Google approval, how Colab confirms
   it automatically and when to confirm manually after granting access (#13).
+- **Initial setup** preserves edits to the Drive cache path during refreshes, even
+  when you clear the field. Submitting a blank field uses the configured path.
 - **System tray** returns focus to **Stop** immediately after Cancel or Escape so you
   can reopen the prompt and confirm with Enter (#10).
 - **Builds and tests** package translations separately so browsers can cache them
@@ -28,6 +30,8 @@ Turkish (Türkçe). Older releases are described on the
 - **Drive kurulum kılavuzu** yeni bir sanal makinenin ne zaman Google izni isteyebileceğini,
   Colab’ın izni nasıl doğruladığını ve izin verdikten sonra hangi durumlarda elle
   onay vermeniz gerektiğini açıklıyor (#13).
+- **İlk kurulumda** ayarlar yenilendiğinde Drive önbellek yolunda yaptığınız değişiklikler
+  korunuyor. Alanı temizlerseniz boş kalıyor. Boş gönderirseniz kayıtlı yol kullanılıyor.
 - **Sistem tepsisinde** Vazgeç’e veya Escape tuşuna bastığınızda odak hemen **Durdur**
   düğmesine dönüyor. Onay penceresini tekrar açıp Enter ile onaylayabilirsiniz (#10).
 - **Derleme ve testler** kapsamında çeviriler ayrı bir pakete taşındı. Böylece uygulama

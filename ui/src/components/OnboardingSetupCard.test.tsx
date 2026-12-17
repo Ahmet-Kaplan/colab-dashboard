@@ -24,12 +24,12 @@ function status(over: Partial<ColabSetupStatus> = {}): ColabSetupStatus {
 }
 
 function renderCard(props: Partial<React.ComponentProps<typeof OnboardingSetupCard>> = {}) {
-  return render(
+  const card = (path: string) => (
     <OnboardingSetupCard
       setupStatus={status()}
       accountsCount={0}
       useDriveCache={false}
-      driveCachePath="/content/drive/MyDrive/colab-dashboard-cache"
+      driveCachePath={path}
       checking={false}
       t={t}
       onRecheckSetup={vi.fn()}
@@ -39,11 +39,28 @@ function renderCard(props: Partial<React.ComponentProps<typeof OnboardingSetupCa
       {...props}
     />
   );
+  const { rerender } = render(card('/content/drive/MyDrive/colab-dashboard-cache'));
+  return (path: string) => rerender(card(path));
 }
 
 describe('OnboardingSetupCard guidance', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('keeps an edited path when a new dashboard snapshot arrives', async () => {
+    const user = userEvent.setup();
+    const enable = vi.fn().mockResolvedValue(undefined);
+    const refresh = renderCard({ onEnableDriveCache: enable });
+    const input = screen.getByTestId('onboarding-drive-path');
+    refresh('/content/drive/MyDrive/first');
+    expect(input).toHaveValue('/content/drive/MyDrive/first');
+    await user.clear(input);
+    refresh('/content/drive/MyDrive/second');
+    expect(input).toHaveValue('');
+    await user.type(input, '/content/drive/MyDrive/custom');
+    await user.click(screen.getByTestId('onboarding-enable-drive'));
+    expect(enable).toHaveBeenCalledWith('/content/drive/MyDrive/custom');
   });
 
   it('shows why the checklist exists and how far along the user is', () => {

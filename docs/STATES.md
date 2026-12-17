@@ -1,5 +1,7 @@
 # Settings and Drive state
 
+[OnboardingSetupCard](../ui/src/components/OnboardingSetupCard.tsx) follows the configured Drive cache path until the first edit. Configuration refreshes then preserve the draft, even if the user clears the field. A blank or whitespace-only submission uses the current configured path.
+
 [SettingsPage](../ui/src/components/SettingsPage.tsx) starts on General and owns one configuration draft across tabs. Shortcuts can open Accounts, Updates or the Hugging Face step of Model access directly. Changing tabs or steps preserves pending edits without saving. Both the header and Review call the same save handler. It normalizes limits, ports and credentials before [useConfigActions](../ui/src/app/useConfigActions.ts) sends changed fields to `update_config` and applies the saved configuration.
 
 [DriveCacheSection](../ui/src/components/settings/DriveCacheSection.tsx) manages the Google Drive → Hugging Face → Review flow, credential visibility and transient action feedback. Users can jump to a step directly, move back and forth, or edit an earlier step from Review. The optional OAuth client belongs to Google Drive. Review never displays secret values.
