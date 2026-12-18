@@ -175,3 +175,42 @@ Only explicit confirmation invokes a command. Neither command takes client argum
 | --- | --- | --- |
 | `kill_all` | `kill_all_vms` | Updated `DashboardState` or `CommandError` |
 | `quit` | `confirm_tray_quit` | Requests app exit with code 0, no response data |
+
+## Machines & multi-account listing
+
+`list_machines({ refresh?: boolean })` and `probe_machine_load()` return `MachinesSnapshot`:
+
+```ts
+type MachineAccountInfo = { id: string; email: string; label: string; is_active: boolean };
+
+type MachineInfo = {
+  id: string;                 // stable: endpoint when known, otherwise session name
+  account_id: string | null;  // null in legacy single-account CLI mode
+  name: string | null;
+  endpoint: string | null;
+  hardware: string | null;
+  shape: string | null;
+  variant: string | null;
+  origin: 'dashboard' | 'cli' | 'external';
+  service: ServiceId | null;
+  first_seen_at: string;
+  can_stop: boolean;
+  load: MachineLoad | null;
+};
+
+type MachinesSnapshot = {
+  machines: MachineInfo[];    // cached machines across every configured account
+  fetched_at: string | null;
+  error: string | null;       // latest listing failure(s), including partial account errors
+  usage: UsageSnapshot;       // active account only
+  account_id: string | null;  // active account, null in legacy mode
+  accounts: MachineAccountInfo[];
+  request?: MachineRequestInfo | null;
+};
+```
+
+- `list_machines({ refresh: true })` runs `colab sessions` with each configured account's own credentials (up to 4 concurrent calls). A failure for one account is reported in `error` without hiding other accounts' cached machines. With no configured accounts it falls back to the legacy single-account context (`account_id: null`).
+- `machines-updated` carries `MachineInfo[]` for every cached account. Consumers that are scoped to the active account (Dashboard machine picker, tray summary/window, machine-request release watcher) filter `account_id === snapshot.account_id` (where `null === null` is own in legacy mode).
+- `stop_machine({ machineId, accountId?: string | null })` only stops machines owned by the active account. A non-active `accountId`, or a target found under another account, is rejected as read-only; direct IPC calls cannot bypass the read-only rule. On success it refreshes listings and returns the new snapshot.
+- `probe_machine_load()` samples every cached machine with a valid endpoint, grouping helper calls by owning account and authenticating each helper with that account's context. Partial helper failures mark only the failed group's machines with load errors; all-groups failure returns an error.
+- Only active-account machines are offered for service deployment (`adopt_machine_for_service`) and automatic spare-machine release (`on_sessions_listed`). The credit section (`usage`, `get_usage_history`, machine request panel) stays scoped to the active account; the Machines page filter never changes those.

@@ -342,7 +342,11 @@ export const App: React.FC = () => {
   const serviceStatusKey = state
     ? SERVICE_IDS.map((sid) => state.services[sid]?.status ?? '').join('|')
     : '';
-  const machines = useMachinesList(stateLoaded && view === 'dashboard', serviceStatusKey);
+  const machines = useMachinesList(
+    stateLoaded && view === 'dashboard',
+    serviceStatusKey,
+    state?.active_account_id ?? null
+  );
 
   const activeVmCount = useMemo(() => {
     if (!state) return 0;
@@ -748,7 +752,12 @@ export const App: React.FC = () => {
             )}
 
             {view === 'machines' && (
-              <MachinesPage t={t} language={language} onToast={showToast} />
+              <MachinesPage
+                t={t}
+                language={language}
+                onToast={showToast}
+                activeAccountId={activeAccountId}
+              />
             )}
 
             {view === 'models' && (

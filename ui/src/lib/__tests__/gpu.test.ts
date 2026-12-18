@@ -148,6 +148,7 @@ describe('model selection patch', () => {
 describe('idle machines a model can be deployed to', () => {
   const machine = (over: Partial<MachineInfo>): MachineInfo => ({
     id: 'ep',
+    account_id: null,
     name: 'colabdash-machine-ab12cd',
     endpoint: 'ep',
     hardware: 'A100',

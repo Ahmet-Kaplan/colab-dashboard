@@ -114,7 +114,16 @@ fn summary_from_vm_resources(
 pub async fn collect_tray_summary(state: &AppState) -> TraySummary {
     let services_map = state.services.read().await.clone();
     let usage = state.usage.read().await.clone();
-    let cached_machines = state.machines.lock().await.last.clone();
+    let active_account_id = state.active_account_id().await;
+    let cached_machines: Vec<crate::machines::MachineInfo> = state
+        .machines
+        .lock()
+        .await
+        .last
+        .iter()
+        .filter(|m| m.account_id == active_account_id)
+        .cloned()
+        .collect();
     let turkish = state.config.read().await.language.trim().eq_ignore_ascii_case("tr");
 
     let mut entries: Vec<TrayMachineSummary> = Vec::new();
@@ -836,6 +845,7 @@ sys.exit(0)
             mc.last = vec![
                 MachineInfo {
                     id: "ep-1".to_string(),
+                    account_id: None,
                     name: Some("colabdash-qwen-vl".to_string()),
                     endpoint: Some("ep-1".to_string()),
                     hardware: Some("A100".to_string()),
@@ -868,6 +878,7 @@ sys.exit(0)
                 },
                 MachineInfo {
                     id: "ep-ext".to_string(),
+                    account_id: None,
                     name: None,
                     endpoint: Some("ep-ext".to_string()),
                     hardware: Some("T4".to_string()),
@@ -879,11 +890,26 @@ sys.exit(0)
                     can_stop: true,
                     load: None,
                 },
+                MachineInfo {
+                    id: "ep-other-account".to_string(),
+                    account_id: Some("acc_other".to_string()),
+                    name: Some("other".to_string()),
+                    endpoint: Some("ep-other-account".to_string()),
+                    hardware: Some("L4".to_string()),
+                    shape: None,
+                    variant: None,
+                    origin: MachineOrigin::Cli,
+                    service: None,
+                    first_seen_at: Utc::now(),
+                    can_stop: true,
+                    load: None,
+                },
             ];
         }
 
         let summary = collect_tray_summary(&state).await;
-        // ep-1 (QwenVl) + ep-ext (External) + Flux (Starting, not yet in machines.last) = 3
+        // ep-1 (QwenVl) + ep-ext (External) + Flux (Starting, not yet in machines.last) = 3;
+        // ep-other-account is filtered out because this state's active account is legacy None.
         assert_eq!(summary.active_count, 3);
         assert_eq!(summary.machines.len(), 3);
         assert_eq!(summary.machines[0].label, "Chat & Vision");

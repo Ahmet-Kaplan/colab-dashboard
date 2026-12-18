@@ -210,9 +210,132 @@ describe('MachinesPage', () => {
   });
 });
 
-describe('MachinesPage concurrency', () => {
-  const machine = (id: string, name: string): MachineInfo => ({
+describe('MachinesPage account filter', () => {
+  const t = translations.en;
+  const acctA = { id: 'acc-a', email: 'alpha@example.com', label: 'Alpha', is_active: true };
+  const acctB = { id: 'acc-b', email: 'beta@example.com', label: 'Beta', is_active: false };
+  const mk = (id: string, name: string, accountId: string): MachineInfo => ({
     id,
+    account_id: accountId,
+    name,
+    endpoint: id,
+    hardware: 'L4',
+    shape: 'Standard',
+    variant: 'GPU',
+    origin: 'cli',
+    service: null,
+    first_seen_at: '2026-12-10T10:00:00Z',
+    can_stop: true,
+    load: null,
+  });
+  const usage = (accountId: string): UsageSnapshot => ({
+    balance_cu: 50,
+    usage_rate_per_hour: 1,
+    active_assignments: 1,
+    session_cu_spent: 0,
+    daily_cu_spent: 0,
+    daily_date: '2026-12-10',
+    last_updated_at: '2026-12-10T12:00:00Z',
+    last_refreshed_at: '2026-12-10T12:00:00Z',
+    account_id: accountId,
+    guardrail_triggered: false,
+    guardrail_reason: null,
+    raw_output: null,
+  });
+  const snapFor = (activeId: string, machines: MachineInfo[]): MachinesSnapshot => ({
+    machines,
+    fetched_at: new Date().toISOString(),
+    error: null,
+    usage: usage(activeId),
+    account_id: activeId,
+    accounts: [acctA, acctB].map((a) => ({ ...a, is_active: a.id === activeId })),
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the total across accounts and filters the list to a selected account', async () => {
+    const a = mk('a-1', 'alpha', 'acc-a');
+    const b = mk('b-1', 'bravo', 'acc-b');
+    vi.spyOn(api, 'listMachines').mockResolvedValue(snapFor('acc-a', [a, b]));
+    vi.spyOn(api, 'probeMachineLoad').mockImplementation(() => new Promise(() => {}));
+    const user = userEvent.setup();
+    render(<MachinesPage t={t} language="en" activeAccountId="acc-a" />);
+
+    await screen.findByTestId('machine-a-1');
+    expect(screen.getByTestId('machine-b-1')).toBeInTheDocument();
+    expect(screen.getByText(t.machines.countMany.replace('{count}', '2'))).toBeInTheDocument();
+
+    // Account badges appear in the all-accounts view.
+    expect(screen.getByText('Alpha')).toBeInTheDocument();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+
+    // The non-active account machine is read-only: no Stop button, read-only marker instead.
+    const cardB = screen.getByTestId('machine-b-1');
+    expect(within(cardB).queryByRole('button', { name: t.machines.stop })).toBeNull();
+    expect(within(cardB).getByText(t.machines.readOnly)).toBeInTheDocument();
+    const cardA = screen.getByTestId('machine-a-1');
+    expect(within(cardA).getByRole('button', { name: t.machines.stop })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: t.machines.accountFilter }));
+    const allOption = screen.getByRole('option', { name: new RegExp(t.machines.allAccounts) });
+    expect(within(allOption).getByText('2')).toBeInTheDocument();
+    const betaOption = screen.getByRole('option', { name: /Beta/ });
+    expect(within(betaOption).getByText('1')).toBeInTheDocument();
+    await user.click(betaOption);
+    expect(screen.getByTestId('machine-b-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('machine-a-1')).not.toBeInTheDocument();
+    expect(screen.getByText(t.machines.countOne.replace('{count}', '1'))).toBeInTheDocument();
+  });
+
+  it('refreshes machines, history and stop permissions when the active account switches', async () => {
+    const a = mk('a-1', 'alpha', 'acc-a');
+    const b = mk('b-1', 'bravo', 'acc-b');
+    const listSpy = vi
+      .spyOn(api, 'listMachines')
+      .mockResolvedValueOnce(snapFor('acc-a', [a, b]))
+      .mockResolvedValueOnce(snapFor('acc-b', [a, b]));
+    vi.spyOn(api, 'probeMachineLoad').mockImplementation(() => new Promise(() => {}));
+    const historySpy = vi.spyOn(api, 'getUsageHistory');
+    const view = render(
+      <MachinesPage t={t} language="en" activeAccountId="acc-a" />
+    );
+    await screen.findByTestId('machine-a-1');
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(historySpy).toHaveBeenCalled());
+
+    view.rerender(<MachinesPage t={t} language="en" activeAccountId="acc-b" />);
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(historySpy.mock.calls.length).toBeGreaterThan(1));
+
+    // Permissions follow the new active account: Beta can stop, Alpha is now read-only.
+    await waitFor(() => {
+      const cardB = screen.getByTestId('machine-b-1');
+      expect(within(cardB).getByRole('button', { name: t.machines.stop })).toBeInTheDocument();
+      const cardA = screen.getByTestId('machine-a-1');
+      expect(within(cardA).queryByRole('button', { name: t.machines.stop })).toBeNull();
+      expect(within(cardA).getByText(t.machines.readOnly)).toBeInTheDocument();
+    });
+  });
+
+  it('passes the machine account id to stopMachine when stopping an active-account machine', async () => {
+    const a = mk('a-1', 'alpha', 'acc-a');
+    vi.spyOn(api, 'listMachines').mockResolvedValue(snapFor('acc-a', [a]));
+    vi.spyOn(api, 'probeMachineLoad').mockImplementation(() => new Promise(() => {}));
+    const stopSpy = vi.spyOn(api, 'stopMachine').mockResolvedValue(snapFor('acc-a', []));
+    const user = userEvent.setup();
+    render(<MachinesPage t={t} language="en" activeAccountId="acc-a" />);
+    const card = await screen.findByTestId('machine-a-1');
+    await user.click(within(card).getByRole('button', { name: t.machines.stop }));
+    const dialog = screen.getByRole('dialog', { name: t.machines.confirmTitle });
+    await user.click(within(dialog).getByRole('button', { name: t.machines.confirmYes }));
+    await waitFor(() => expect(stopSpy).toHaveBeenCalledWith('a-1', 'acc-a'));
+  });
+});
+
+describe('MachinesPage concurrency', () => {
+  const machine = (id: string, name: string, accountId: string | null = 'acc-a'): MachineInfo => ({
+    id,
+    account_id: accountId,
     name,
     endpoint: id,
     hardware: 'T4',
@@ -244,6 +367,9 @@ describe('MachinesPage concurrency', () => {
     error: null,
     usage: usage(accountId, balance),
     account_id: accountId,
+    accounts: accountId
+      ? [{ id: accountId, email: `${accountId}@example.com`, label: accountId, is_active: true }]
+      : [],
   });
   function deferred<T>() {
     let resolve!: (v: T) => void;

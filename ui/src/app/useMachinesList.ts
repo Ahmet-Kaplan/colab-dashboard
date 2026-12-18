@@ -6,12 +6,21 @@ const POLL_MS = 10_000;
 // One read-only HTTP sample per machine (no kernel is created), at most this often.
 const PROBE_MS = 60_000;
 
+function sameAccount(machine: MachineInfo, accountId: string | null): boolean {
+  return (machine.account_id ?? null) === (accountId ?? null);
+}
+
 /**
- * Every running machine on the account, for the dashboard's "deploy to a running machine"
- * picker. Reads the backend's cached list (no `colab` call of its own) and follows the
- * `machines-updated` pushes; `refreshKey` forces a re-read, e.g. when a service changes state.
+ * Every running machine on the active account, for the dashboard's "deploy to a running
+ * machine" picker. Reads the backend's cached multi-account list (no `colab` call of its own),
+ * filters it to the active account and follows `machines-updated` pushes; `refreshKey` forces
+ * a re-read, e.g. when a service changes state.
  */
-export function useMachinesList(enabled: boolean, refreshKey: string): MachineInfo[] {
+export function useMachinesList(
+  enabled: boolean,
+  refreshKey: string,
+  activeAccountId: string | null
+): MachineInfo[] {
   const [machines, setMachines] = useState<MachineInfo[]>([]);
 
   useEffect(() => {
@@ -22,15 +31,20 @@ export function useMachinesList(enabled: boolean, refreshKey: string): MachineIn
       listMachines(false)
         .then((snap) => {
           if (cancelled) return;
-          setMachines(snap.machines);
+          const own = snap.machines.filter((m) => sameAccount(m, activeAccountId));
+          setMachines(own);
           // A machine is only offered as free when its VRAM use is known: sample the ones no
           // service owns.
-          const unsampled = snap.machines.some((m) => m.service == null && m.endpoint && !m.load);
+          const unsampled = own.some((m) => m.service == null && m.endpoint && !m.load);
           if (unsampled && Date.now() - lastProbeAt >= PROBE_MS) {
             lastProbeAt = Date.now();
             probeMachineLoad()
               .then((probed) => {
-                if (!cancelled) setMachines(probed.machines);
+                if (!cancelled) {
+                  setMachines(
+                    probed.machines.filter((m) => sameAccount(m, activeAccountId))
+                  );
+                }
               })
               .catch(() => {
                 /* the backend samples again before deploying */
@@ -46,7 +60,9 @@ export function useMachinesList(enabled: boolean, refreshKey: string): MachineIn
     let dispose: (() => void) | undefined;
     void subscribeToBackendEvents({
       onMachinesUpdated: (next) => {
-        if (!cancelled) setMachines(next);
+        if (!cancelled) {
+          setMachines(next.filter((m) => sameAccount(m, activeAccountId)));
+        }
       },
     }).then((fn) => {
       if (cancelled) fn();
@@ -57,7 +73,7 @@ export function useMachinesList(enabled: boolean, refreshKey: string): MachineIn
       clearInterval(id);
       dispose?.();
     };
-  }, [enabled, refreshKey]);
+  }, [enabled, refreshKey, activeAccountId]);
 
   return machines;
 }

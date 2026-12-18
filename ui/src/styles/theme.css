@@ -4697,7 +4697,7 @@ a.btn {
 .machines-page { display: flex; flex-direction: column; gap: 16px; }
 .machines-header { align-items: flex-start; }
 .section-sub { margin-top: 4px; font-size: 12.5px; color: var(--text-secondary); }
-.machines-toolbar { display: flex; align-items: center; gap: 10px; }
+.machines-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .machines-toggle {
   display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
   font-size: 12.5px; color: var(--text-secondary);
@@ -4729,9 +4729,18 @@ a.btn {
 .machine-identity { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .machine-title { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .machine-hw { font-size: 11.5px; color: var(--text-secondary); }
+.machine-badge-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .machine-origin {
   align-self: flex-start; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
   padding: 2px 7px; border-radius: 99px; border: 1px solid var(--border);
+}
+.machine-account {
+  font-size: 10px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; max-width: 190px;
+}
+.machine-readonly {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted);
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
 .machine-origin.origin-dashboard { color: var(--accent-hover); background: var(--accent-soft); }
 .machine-origin.origin-cli { color: var(--sky); background: var(--sky-soft); }

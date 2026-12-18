@@ -417,6 +417,10 @@ where
     );
 
     if should_reconcile {
+        // Capture the account before the async CLI call so the sessions are always cached under
+        // the account whose credentials produced them, even if the active account switches while
+        // `colab sessions` is in flight.
+        let sessions_account_id = state.active_account_id().await;
         let live_sessions_res = fetch_sessions().await;
         if let Ok(live) = &live_sessions_res {
             let blender_session = ServiceId::Blender.session_name();
@@ -424,6 +428,7 @@ where
         }
         reconcile_sessions(
             state,
+            sessions_account_id,
             live_sessions_res,
             &mut loop_state.last_reconcile_warnings,
             &mut loop_state.last_external_sessions,
@@ -817,6 +822,7 @@ pub(crate) async fn reconcile_drive_idle_if_no_active_services(state: &Arc<AppSt
 
 async fn reconcile_sessions(
     state: &Arc<AppState>,
+    sessions_account_id: Option<String>,
     live_sessions_res: Result<Vec<LiveSessionInfo>, String>,
     last_reconcile_warnings: &mut HashMap<ServiceId, String>,
     last_external_sessions: &mut Vec<String>,
@@ -838,7 +844,12 @@ async fn reconcile_sessions(
         }
     };
 
-    crate::machines::ingest_sessions(state, &live_sessions).await;
+    crate::machines::ingest_sessions_for_account(
+        state,
+        sessions_account_id,
+        Ok(live_sessions.clone()),
+    )
+    .await;
 
     let starting_locked: Vec<ServiceId> = ServiceId::all()
         .into_iter()
@@ -2265,7 +2276,7 @@ mod tests {
         }
         let mut warnings = HashMap::new();
         let mut external = Vec::new();
-        reconcile_sessions(&state, Ok(vec![]), &mut warnings, &mut external).await;
+        reconcile_sessions(&state, None, Ok(vec![]), &mut warnings, &mut external).await;
         let svcs = state.services.read().await;
         assert_eq!(svcs[&ServiceId::Flux].status, ServiceStatus::Sleeping);
         assert_eq!(svcs[&ServiceId::Flux].error_message, None);

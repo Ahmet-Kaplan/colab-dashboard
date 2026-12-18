@@ -165,6 +165,9 @@ export const TrayDetailView: React.FC = () => {
       onMachinesUpdated: () => {
         void loadAll(false);
       },
+      onAccountsUpdated: () => {
+        void loadAll(false);
+      },
     }).then((fn) => {
       unsub = fn;
     });
@@ -199,7 +202,11 @@ export const TrayDetailView: React.FC = () => {
     const result: MergedMachineRow[] = [];
     const coveredServices = new Set<ServiceId>();
 
-    const machines: MachineInfo[] = machinesSnap?.machines ?? [];
+    const rowsAccountId =
+      dashboard?.active_account_id ?? machinesSnap?.account_id ?? null;
+    const machines: MachineInfo[] = (machinesSnap?.machines ?? []).filter(
+      (m) => (m.account_id ?? null) === (rowsAccountId ?? null)
+    );
     for (const m of machines) {
       let rt: ServiceRuntimeState | undefined;
       if (m.service && services) {

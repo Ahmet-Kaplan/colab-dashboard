@@ -2274,6 +2274,7 @@ describe('App Tauri IPC & Live Events Integration', () => {
           machines: [
             {
               id: 'ep-idle-1',
+              account_id: currentDashboard.active_account_id,
               name: 'idle-l4',
               origin: 'cli',
               hardware: 'L4',

@@ -23,3 +23,11 @@ The hierarchy below describes the existing React components and the controls the
 | Organism | [TtsPlayground](../ui/src/components/TtsPlayground.tsx) | Language-first TTS Studio paired with a shared pure language-grouping helper in [ttsLanguages](../ui/src/lib/ttsLanguages.ts) (keyed by stable MMS/Piper catalog IDs to separate single-language and per-language-weight checkpoints from multilingual engines and unknown custom languages), engine/language voice presets, reference-audio cloning inputs, explicit model-selection gating on incompatible language switches, client-side validation, and localized TR/EN clip history. |
 | Molecule | Service error box (`.service-error-box`) | Pairs an alert icon, concise localized message, conditional next-step hint, and tailored actions (direct jump to Settings → Model access → Hugging Face, canonical `https://huggingface.co/<owner>/<repo>` link, account settings, or capacity GPU fallbacks). |
 | Organism | [TtsPlayground](../ui/src/components/TtsPlayground.tsx) | Synthesizes speech clips and probes backend `AudioPlaybackCapabilities`; mounts HTML `<audio>` only when `webview_audio_supported` is `true`, and otherwise falls back to native Play/Stop controls (or Download-only) with a concise `gst-plugins-good` status notice. |
+
+## Machines page components
+
+| Level | Element | Responsibility |
+| --- | --- | --- |
+| Template | [MachinesPage](../ui/src/components/MachinesPage.tsx) | Lists machines across accounts, owns the `DarkSelect` account filter, active-account stop permissions, read-only markers and credit history refresh on account switch. |
+| Organism | `MachineCard` (inside MachinesPage) | Shows origin/account badges, live load meters, uptime and either Stop (active account) or the read-only marker (other accounts). |
+| Atom | [DarkSelect](../ui/src/components/DarkSelect.tsx) | Account filter options with per-account machine count badges (`All accounts` shows the total). |

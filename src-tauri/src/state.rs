@@ -1913,6 +1913,29 @@ impl AppState {
         guard.account_context(id)
     }
 
+    /// Resolves a specific account's CLI auth context; `None` for an account id means the
+    /// legacy/default CLI context (no explicit account credentials).
+    pub async fn account_context_for(&self, account_id: Option<&str>) -> Option<ColabAccountContext> {
+        let id = account_id?;
+        let guard = self.accounts.read().await;
+        guard.account_context(id)
+    }
+
+    /// Lightweight account metadata for the Machines page filter (no usage balances).
+    pub async fn list_machine_accounts(&self) -> Vec<crate::machines::MachineAccount> {
+        let guard = self.accounts.read().await;
+        guard
+            .accounts
+            .iter()
+            .map(|acct| crate::machines::MachineAccount {
+                id: acct.id.clone(),
+                email: acct.email.clone(),
+                label: acct.label.clone(),
+                is_active: guard.active_account_id.as_deref() == Some(acct.id.as_str()),
+            })
+            .collect()
+    }
+
     pub async fn list_account_summaries(&self) -> Vec<ColabAccountSummary> {
         let guard = self.accounts.read().await;
         let usage_map = self.usage_by_account.read().await;
@@ -2151,6 +2174,7 @@ impl AppState {
         } else {
             self.emit_accounts_snapshot().await;
         }
+        crate::machines::forget_account(self, account_id).await;
 
         Ok((new_active, dir_to_remove))
     }

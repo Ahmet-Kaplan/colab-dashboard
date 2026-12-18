@@ -15,10 +15,12 @@ describe('TrayDetailView', () => {
     expect(await screen.findByTestId('tray-detail-view')).toBeInTheDocument();
     await waitFor(
       () => {
-        expect(screen.getByTestId('tray-detail-count').textContent).toContain('3');
+        expect(screen.getByTestId('tray-detail-count').textContent).toContain('2');
       },
       { timeout: 3000 }
     );
+    // The second mock account's CLI machine is not part of the active account's tray.
+    expect(screen.queryByText('ball2')).not.toBeInTheDocument();
 
     // Probed resource usage metrics (VRAM / RAM / GPU) should appear
     await waitFor(
@@ -73,7 +75,7 @@ describe('TrayDetailView stop actions', () => {
     // Tray language follows the (mock) dashboard config.
     const confirmYes = new RegExp(`^(${translations.tr.machines.confirmYes}|${translations.en.machines.confirmYes})$`);
     const stopName = new RegExp(`^(${translations.tr.services.stop}|${translations.en.services.stop})$`);
-    await waitFor(() => expect(screen.getAllByRole('button', { name: stopName }).length).toBe(3));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: stopName }).length).toBe(2));
     const [first, second] = screen.getAllByRole('button', { name: stopName });
 
     const confirmStop = async (btn: HTMLElement) => {
@@ -107,7 +109,7 @@ describe('TrayDetailView stop actions', () => {
     const user = userEvent.setup();
     render(<TrayDetailView />);
     const stopName = new RegExp(`^(${translations.tr.services.stop}|${translations.en.services.stop})$`);
-    await waitFor(() => expect(screen.getAllByRole('button', { name: stopName }).length).toBe(3));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: stopName }).length).toBe(2));
     const [first] = screen.getAllByRole('button', { name: stopName });
 
     await user.click(first);

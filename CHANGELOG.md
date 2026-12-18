@@ -4,6 +4,38 @@ Release notes for Colab Dashboard, newest first. Each entry is written in Englis
 Turkish (Türkçe). Older releases are described on the
 [GitHub Releases](https://github.com/mbilalbenli/colab-dashboard/releases) page.
 
+## v0.7.1 (2026-12-18)
+
+### English
+
+- **Machines** now lists open Colab machines from every connected account in one view.
+  The account filter shows the total active machine count or narrows the list to one
+  account, with per-account machine counts and account badges on each card.
+- **Non-active accounts** are read-only in the machine list: their machines stay
+  visible, but stopping is disabled in the UI and rejected by the backend. Switch
+  accounts to stop them.
+- **Account switching** immediately refreshes the machine list, stop permissions and
+  credit history. Stale machines or history from the previous account are no longer
+  shown as active.
+- **Live load** samples every account's machines with that account's own credentials.
+  The dashboard deploy picker and tray details show only the active account's machines.
+  A listing error on one account no longer hides other accounts' machines.
+
+### Türkçe
+
+- **Makineler** artık bağlı her hesabın açık Colab makinelerini tek görünümde listeliyor.
+  Hesap filtresi toplam aktif makine sayısını gösteriyor ya da listeyi tek bir hesaba
+  daraltıyor; hesap başına makine sayıları ve kartlarda hesap etiketleri bulunuyor.
+- **Aktif olmayan hesaplar** makine listesinde salt okunur: makineler görünmeye devam
+  ediyor ancak durdurma arayüzde kapatılıyor ve backend tarafından da reddediliyor.
+  Durdurmak için o hesaba geçin.
+- **Hesap değiştirmek** makine listesini, durdurma yetkilerini ve kredi geçmişini hemen
+  yeniliyor. Önceki hesabın eski makineleri veya geçmişi artık aktif hesap gibi
+  gösterilmiyor.
+- **Canlı yük** her hesabın makinelerini kendi kimlik bilgileriyle örnekliyor. Kontrol
+  Paneli makine seçici ve tepsi ayrıntıları yalnız aktif hesabın makinelerini gösteriyor.
+  Bir hesaptaki listeleme hatası diğer hesapların makinelerini artık gizlemiyor.
+
 ## v0.7.0 (2026-12-17)
 
 ### English

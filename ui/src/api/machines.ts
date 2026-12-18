@@ -9,11 +9,15 @@ import type {
 import { invoke, isTauriEnv } from './client';
 import { mockDelay, mockState } from './mock';
 
+const MOCK_ACTIVE_ACCOUNT = 'acc-mock-1';
+const MOCK_SECOND_ACCOUNT = 'acc-mock-2';
+
 const MOCK_T0 = Date.now();
 function initialMockMachines(): MachineInfo[] {
   return [
     {
       id: 'gpu-a100-s-mock-dashboard',
+      account_id: MOCK_ACTIVE_ACCOUNT,
       name: 'colabdash-qwen_vl',
       endpoint: 'gpu-a100-s-mock-dashboard',
       hardware: 'A100',
@@ -27,6 +31,7 @@ function initialMockMachines(): MachineInfo[] {
     },
     {
       id: 'gpu-l4-s-mock-cli',
+      account_id: MOCK_SECOND_ACCOUNT,
       name: 'ball2',
       endpoint: 'gpu-l4-s-mock-cli',
       hardware: 'L4',
@@ -40,6 +45,7 @@ function initialMockMachines(): MachineInfo[] {
     },
     {
       id: 'gpu-t4-s-mock-browser',
+      account_id: MOCK_ACTIVE_ACCOUNT,
       name: null,
       endpoint: 'gpu-t4-s-mock-browser',
       hardware: 'T4',
@@ -96,13 +102,21 @@ function mockLoadFor(m: MachineInfo): MachineInfo['load'] {
 }
 
 function buildMockMachinesSnapshot(): MachinesSnapshot {
-  mockState.usage.active_assignments = mockMachines.length;
+  mockState.usage.active_assignments = mockMachines.filter(
+    (m) => m.account_id === mockState.active_account_id
+  ).length;
   return {
     machines: structuredClone(mockMachines),
     fetched_at: new Date().toISOString(),
     error: null,
     usage: structuredClone(mockState.usage),
     account_id: mockState.active_account_id,
+    accounts: mockState.accounts.map((a) => ({
+      id: a.id,
+      email: a.email,
+      label: a.label,
+      is_active: a.id === mockState.active_account_id,
+    })),
     request: mockRequest ? structuredClone(mockRequest) : null,
   };
 }
@@ -154,6 +168,7 @@ export async function requestMachine(
         ...mockMachines,
         {
           id: `gpu-${gpu.toLowerCase()}-s-mock-${sessionName.slice(-6)}`,
+          account_id: mockState.active_account_id,
           name: sessionName,
           endpoint: `gpu-${gpu.toLowerCase()}-s-mock-${sessionName.slice(-6)}`,
           hardware: gpu,
@@ -194,14 +209,24 @@ export async function listMachines(refresh = true): Promise<MachinesSnapshot> {
   return invoke<MachinesSnapshot>('list_machines', { refresh });
 }
 
-export async function stopMachine(machineId: string): Promise<MachinesSnapshot> {
+export async function stopMachine(
+  machineId: string,
+  accountId?: string | null
+): Promise<MachinesSnapshot> {
   if (!isTauriEnv()) {
+    const target = mockMachines.find((m) => m.id === machineId);
+    if (
+      (accountId != null && accountId !== mockState.active_account_id) ||
+      (target && target.account_id !== mockState.active_account_id)
+    ) {
+      throw new Error('Machine belongs to another account and is read-only.');
+    }
     const gen = mockMachinesGen;
     await new Promise((r) => setTimeout(r, 400));
     if (gen === mockMachinesGen) mockMachines = mockMachines.filter((m) => m.id !== machineId);
     return buildMockMachinesSnapshot();
   }
-  return invoke<MachinesSnapshot>('stop_machine', { machineId });
+  return invoke<MachinesSnapshot>('stop_machine', { machineId, accountId: accountId ?? null });
 }
 
 export async function probeMachineLoad(): Promise<MachinesSnapshot> {

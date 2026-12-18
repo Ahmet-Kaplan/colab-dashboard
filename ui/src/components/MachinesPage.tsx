@@ -6,6 +6,7 @@ import {
   Gauge,
   HardDrive,
   Loader2,
+  Lock,
   MemoryStick,
   RefreshCw,
   Server,
@@ -18,6 +19,7 @@ import type { Translations } from '../i18n/translations';
 import { formatStatusMessage, formatUserError } from '../i18n/errorMessages';
 import { formatNumber } from '../lib/format';
 import { parseEligibleGpus } from '../lib/gpu';
+import { DarkSelect } from './DarkSelect';
 import { MachineRequestPanel } from './MachineRequestPanel';
 import type {
   LanguageCode,
@@ -51,11 +53,28 @@ function pageActive(): boolean {
 }
 const HISTORY_INTERVAL_MS = 60_000;
 const SERIES_COLOR = '#818cf8';
+const ALL_ACCOUNTS = '__all__';
 
 interface MachinesPageProps {
   t: Translations;
   language: LanguageCode;
   onToast?: (msg: string, tone?: 'info' | 'error') => void;
+  /** From the dashboard state; used to refresh the list/credits immediately on account switch. */
+  activeAccountId?: string | null;
+}
+
+function sameAccount(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? null) === (b ?? null);
+}
+
+/** Internal key that keeps same-id machines on different accounts distinct. */
+function machineKey(m: Pick<MachineInfo, 'id' | 'account_id'>): string {
+  return `${m.account_id ?? ''}\u0000${m.id}`;
+}
+
+function accountDisplayName(account: { label: string; email: string }): string {
+  const label = account.label.trim() || account.email;
+  return label === account.email ? label : `${label} (${account.email})`;
 }
 
 // ---------- formatting helpers ----------
@@ -223,11 +242,27 @@ const MachineCard: React.FC<{
   language: LanguageCode;
   liveLoad: boolean;
   stopping: boolean;
+  /** Whether this machine belongs to the currently active account (only those are stoppable). */
+  isOwnAccount: boolean;
+  showAccountBadge: boolean;
+  accountLabel: string | null;
   /** When a load probe is in flight, ms timestamp it started. */
   probeStartedAt: number | null;
   onStop: (m: MachineInfo) => void;
   onRetryLoad: () => void;
-}> = ({ m, t, language, liveLoad, stopping, probeStartedAt, onStop, onRetryLoad }) => {
+}> = ({
+  m,
+  t,
+  language,
+  liveLoad,
+  stopping,
+  isOwnAccount,
+  showAccountBadge,
+  accountLabel,
+  probeStartedAt,
+  onStop,
+  onRetryLoad,
+}) => {
   const tm = t.machines;
   const sampled = isSampled(m);
   const load = sampled ? m.load : null;
@@ -269,9 +304,16 @@ const MachineCard: React.FC<{
     >
       <div className="machine-head">
         <div className="machine-identity">
-          <span className={`machine-origin origin-${m.origin}`} title={tm.originHint[m.origin]}>
-            {tm.origin[m.origin]}
-          </span>
+          <div className="machine-badge-row">
+            <span className={`machine-origin origin-${m.origin}`} title={tm.originHint[m.origin]}>
+              {tm.origin[m.origin]}
+            </span>
+            {showAccountBadge && accountLabel && (
+              <span className="machine-account" title={accountLabel}>
+                {accountLabel}
+              </span>
+            )}
+          </div>
           <strong className="machine-title" title={m.endpoint ?? undefined}>
             {title}
           </strong>
@@ -287,7 +329,7 @@ const MachineCard: React.FC<{
             {tm.uptime}: {uptimeIsLowerBound ? '≥ ' : ''}
             {fmtDuration(uptimeSecs, t)}
           </span>
-          {m.can_stop && (
+          {m.can_stop && isOwnAccount && (
             <button
               type="button"
               className="btn btn-sm btn-danger-soft"
@@ -297,6 +339,12 @@ const MachineCard: React.FC<{
               {stopping ? <Loader2 size={13} className="spin" /> : <Square size={12} />}
               <span>{stopping ? tm.stopping : tm.stop}</span>
             </button>
+          )}
+          {m.can_stop && !isOwnAccount && (
+            <span className="machine-readonly" title={tm.readOnlyHint}>
+              <Lock size={11} aria-hidden="true" />
+              {tm.readOnly}
+            </span>
           )}
         </div>
       </div>
@@ -690,14 +738,20 @@ const StatTile: React.FC<{ label: string; value: string; sub?: string }> = ({ la
 );
 
 // ---------- page ----------
-export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast }) => {
+export const MachinesPage: React.FC<MachinesPageProps> = ({
+  t,
+  language,
+  onToast,
+  activeAccountId,
+}) => {
   const tm = t.machines;
   const [snap, setSnap] = useState<MachinesSnapshot | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   // Kept as the original Error so a backend error code survives until it is formatted.
   const [listError, setListError] = useState<string | Error | null>(null);
   const [liveLoad, setLiveLoad] = useState(true);
-  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [stoppingKeys, setStoppingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [accountFilter, setAccountFilter] = useState<string>(ALL_ACCOUNTS);
   const [confirm, setConfirm] = useState<MachineInfo | null>(null);
   const [requestBusy, setRequestBusy] = useState(false);
   const [range, setRange] = useState<UsageHistoryRange>('24h');
@@ -712,6 +766,9 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
   const snapEpochRef = useRef(0);
   const [probeStartedAt, setProbeStartedAt] = useState<number | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const activeAccountIdRef = useRef(activeAccountId);
+  const effectiveActiveAccountId =
+    activeAccountId !== undefined ? activeAccountId : snap?.account_id ?? null;
 
   const refreshList = useCallback(async () => {
     const epoch = ++listEpochRef.current;
@@ -744,14 +801,15 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
         setSnap(s);
       } else {
         // The machine list changed while probing: keep the newer list, only take the readings.
-        const loads = new Map(s.machines.map((m) => [m.id, m.load] as const));
+        const loads = new Map(s.machines.map((m) => [machineKey(m), m.load] as const));
         setSnap((prev) =>
           prev
             ? {
                 ...prev,
-                machines: prev.machines.map((m) =>
-                  loads.has(m.id) ? { ...m, load: loads.get(m.id) ?? m.load } : m
-                ),
+                machines: prev.machines.map((m) => {
+                  const key = machineKey(m);
+                  return loads.has(key) ? { ...m, load: loads.get(key) ?? m.load } : m;
+                }),
               }
             : prev
         );
@@ -786,8 +844,31 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
     return () => clearInterval(id);
   }, [refreshList]);
 
-  const machineCount = snap?.machines.length ?? 0;
-  const sampledCount = snap?.machines.filter(isSampled).length ?? 0;
+  // Account switch: the prop is the immediate source of truth; re-read the snapshot and
+  // account-scoped history right away instead of waiting for the polling interval.
+  useEffect(() => {
+    if (activeAccountId === undefined) return;
+    if (activeAccountIdRef.current === activeAccountId) return;
+    activeAccountIdRef.current = activeAccountId;
+    setConfirm(null);
+    void refreshList();
+  }, [activeAccountId, refreshList]);
+
+  const accounts = useMemo(() => snap?.accounts ?? [], [snap?.accounts]);
+  const hasAccountFilter = accounts.length > 1;
+  const effectiveFilter =
+    accountFilter !== ALL_ACCOUNTS && accounts.some((a) => a.id === accountFilter)
+      ? accountFilter
+      : ALL_ACCOUNTS;
+  const visibleMachines = useMemo(
+    () =>
+      effectiveFilter === ALL_ACCOUNTS
+        ? snap?.machines ?? []
+        : (snap?.machines ?? []).filter((m) => m.account_id === effectiveFilter),
+    [snap?.machines, effectiveFilter]
+  );
+  const machineCount = visibleMachines.length;
+  const sampledCount = visibleMachines.filter(isSampled).length;
   useEffect(() => {
     if (!liveLoad || sampledCount === 0) return;
     void refreshLoad();
@@ -809,7 +890,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
     void refreshHistory();
     const id = setInterval(() => void refreshHistory(), HISTORY_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [refreshHistory]);
+  }, [refreshHistory, effectiveActiveAccountId]);
 
   // Live updates pushed by the backend (watchdog, probes).
   useEffect(() => {
@@ -841,10 +922,11 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
 
   const doStop = async (m: MachineInfo) => {
     setConfirm(null);
-    if (stoppingIds.has(m.id)) return;
-    setStoppingIds((prev) => new Set(prev).add(m.id));
+    const key = machineKey(m);
+    if (stoppingKeys.has(key)) return;
+    setStoppingKeys((prev) => new Set(prev).add(key));
     try {
-      const s = await stopMachine(m.id);
+      const s = await stopMachine(m.id, m.account_id);
       snapEpochRef.current += 1;
       setSnap(s);
       onToast?.(`${m.name ?? m.endpoint ?? m.id}: ${tm.stop} ✓`);
@@ -852,9 +934,9 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
     } catch (e) {
       onToast?.(formatUserError(e, t), 'error');
     } finally {
-      setStoppingIds((prev) => {
+      setStoppingKeys((prev) => {
         const next = new Set(prev);
-        next.delete(m.id);
+        next.delete(key);
         return next;
       });
     }
@@ -904,6 +986,33 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
     [history]
   );
 
+  const filterOptions = useMemo(() => {
+    const options = [
+      {
+        value: ALL_ACCOUNTS,
+        label: tm.allAccounts,
+        badge: String(snap?.machines.length ?? 0),
+      },
+      ...accounts.map((a) => {
+        const isActive = a.is_active || a.id === effectiveActiveAccountId;
+        const name = accountDisplayName(a);
+        return {
+          value: a.id,
+          label: isActive ? `${name} · ${tm.activeAccountTag}` : name,
+          badge: String(
+            (snap?.machines ?? []).filter((m) => m.account_id === a.id).length
+          ),
+        };
+      }),
+    ];
+    return options;
+  }, [accounts, snap?.machines, tm.activeAccountTag, tm.allAccounts, effectiveActiveAccountId]);
+  const accountLabelFor = (accountId: string | null): string | null => {
+    if (!accountId) return null;
+    const account = accounts.find((a) => a.id === accountId);
+    return account ? account.label.trim() || account.email : accountId;
+  };
+
   return (
     <div className="machines-page" data-testid="machines-page">
       <div className="section-header machines-header">
@@ -912,6 +1021,15 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
           <p className="section-sub">{tm.subtitle}</p>
         </div>
         <div className="machines-toolbar">
+          {hasAccountFilter && (
+            <DarkSelect
+              value={effectiveFilter}
+              options={filterOptions}
+              onChange={setAccountFilter}
+              ariaLabel={tm.accountFilter}
+              style={{ width: 210 }}
+            />
+          )}
           <label className="machines-toggle" title={tm.liveLoadHint}>
             <input
               type="checkbox"
@@ -983,7 +1101,11 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
             </span>
           </div>
         )}
-        {snap && machineCount === 0 && !listError && <div className="machines-empty">{tm.empty}</div>}
+        {snap && machineCount === 0 && !listError && (
+          <div className="machines-empty">
+            {effectiveFilter === ALL_ACCOUNTS ? tm.empty : tm.noMachinesInAccount}
+          </div>
+        )}
         {!snap && !listError && (
           <>
             <p className="machines-loading-hint">{tm.loadingHint}</p>
@@ -994,14 +1116,17 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ t, language, onToast
           </>
         )}
         <div className="machines-grid">
-          {snap?.machines.map((m) => (
+          {visibleMachines.map((m) => (
             <MachineCard
-              key={m.id}
+              key={machineKey(m)}
               m={m}
               t={t}
               language={language}
               liveLoad={liveLoad}
-              stopping={stoppingIds.has(m.id)}
+              stopping={stoppingKeys.has(machineKey(m))}
+              isOwnAccount={sameAccount(m.account_id, effectiveActiveAccountId)}
+              showAccountBadge={effectiveFilter === ALL_ACCOUNTS && accounts.length > 1}
+              accountLabel={accountLabelFor(m.account_id)}
               probeStartedAt={liveLoad ? probeStartedAt : null}
               onStop={setConfirm}
               onRetryLoad={() => void refreshLoad()}

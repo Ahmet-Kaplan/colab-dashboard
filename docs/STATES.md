@@ -61,3 +61,11 @@ Both **Stop all VMs** and **Quit** bring the main window forward for confirmatio
 
 - Confirming **Stop all VMs** starts the [shutdown sequence](../src-tauri/src/colab/tunnel.rs). The dashboard cancels pending Drive authorization and machine requests, stops its services and checks for remaining `colabdash-` sessions.
 - Confirming **Quit** exits the app and closes local tunnels. In-flight requests can fail and remote VMs can keep consuming credits without local monitoring.
+
+## Machines page account filter & read-only state
+
+- The Machines page shows machines from every configured account in `MachinesSnapshot.machines`. The account filter defaults to **All accounts**; the heading count reflects the visible machines and each filter option shows its machine count (All = total active machines). If a selected account disappears from `snapshot.accounts`, the effective filter falls back to All.
+- Credit stats, charts and the "Request a machine" panel are never filtered and stay scoped to the active account.
+- Only machines whose `account_id` equals the active account (`null === null` in legacy mode) show **Stop**. Other accounts' cards are read-only with a localized read-only marker; the backend rejects non-active stops as well.
+- Account switch (`activeAccountId` prop change) triggers an immediate `listMachines(true)` and reloads `get_usage_history`, clears any open stop confirmation and updates stop permissions. `usage-updated` events for a different account than the snapshot are ignored.
+- Dashboard `useMachinesList` and `TrayDetailView` derive their rows from the same multi-account snapshot but filter to the active account. The tray backend does the same for its summary.

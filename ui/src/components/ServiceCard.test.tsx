@@ -893,6 +893,7 @@ describe('ServiceCard fallback GPU approval and machine picker', () => {
         machines={[
           {
             id: 'ep-spare',
+            account_id: null,
             name: 'colabdash-machine-ab12cd',
             endpoint: 'ep-spare',
             hardware: 'L4',

@@ -1,19 +1,22 @@
-//! "Machines" page backend: every Colab runtime assigned to the active account, including the
-//! ones opened outside this app (browser notebooks, plain `colab new`, other tools).
+//! "Machines" page backend: open Colab runtimes, including ones opened outside this app.
 //!
-//! Listing comes from `colab sessions`, which prints one line per server-side assignment. Lines
-//! whose local name is `?` have no `colab` CLI state on this machine (typically a notebook opened
-//! in the browser). Those cannot be stopped with `colab stop`, so we unassign them by endpoint
-//! through the CLI's own Python environment (see [`HELPER_PY`]).
+//! The page can list machines from every configured account (the UI filters by account) while
+//! active-account consumers (dashboard picker, tray, service reconciliation, machine requests)
+//! stay scoped to the active account. Listing comes from `colab sessions`, which prints one line
+//! per server-side assignment under the credentials it was invoked with. Lines whose local name
+//! is `?` have no `colab` CLI state on this machine (typically a notebook opened in the browser).
+//! Those cannot be stopped with `colab stop`, so we unassign them by endpoint through the CLI's
+//! own Python environment (see [`HELPER_PY`]).
 
 use crate::accounts::ColabAccountContext;
-use crate::colab::{self, ColabInvoker, LiveSessionInfo};
+use crate::colab::{self, AccountSessions, ColabInvoker, LiveSessionInfo};
 use crate::config::ServiceId;
 use crate::process::{configure_detached_session, ProcessGroupDropGuard};
 use crate::state::{AppState, LogLevel, UsageSnapshot};
 use chrono::{DateTime, Utc};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +25,14 @@ use tokio::process::Command;
 
 const UNASSIGN_TIMEOUT_SECS: u64 = 45;
 const PROBE_TIMEOUT_SECS: u64 = 45;
+const LISTING_CONCURRENCY: usize = 4;
+
+type MachineKey = (Option<String>, String);
+type ProbeGroupResult = (
+    Option<String>,
+    Vec<String>,
+    Result<(bool, String, String), String>,
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,10 +45,23 @@ pub enum MachineOrigin {
     External,
 }
 
+/// Account metadata exposed alongside a machines snapshot so the UI can render an account filter
+/// without a separate settings fetch. `account_id: None` is the legacy single-account CLI mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineAccount {
+    pub id: String,
+    pub email: String,
+    pub label: String,
+    pub is_active: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MachineInfo {
     /// Stable id for the UI: the endpoint when known, otherwise the session name.
     pub id: String,
+    /// Owning Colab account; `None` in the legacy single-account CLI mode.
+    #[serde(default)]
+    pub account_id: Option<String>,
     pub name: Option<String>,
     pub endpoint: Option<String>,
     pub hardware: Option<String>,
@@ -58,7 +82,11 @@ pub struct MachinesSnapshot {
     pub fetched_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
     pub usage: UsageSnapshot,
+    /// Currently active account id (`None` in legacy mode).
     pub account_id: Option<String>,
+    /// Configured accounts for the page filter; empty in legacy mode.
+    #[serde(default)]
+    pub accounts: Vec<MachineAccount>,
     /// The current "request a machine" search, if any (see `machine_request`).
     #[serde(default)]
     pub request: Option<crate::colab::machine_request::MachineRequestInfo>,
@@ -66,14 +94,52 @@ pub struct MachinesSnapshot {
 
 #[derive(Default)]
 pub struct MachinesCache {
+    /// Flattened view of every cached account's machines.
     pub last: Vec<MachineInfo>,
     pub fetched_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
-    /// First-seen timestamps keyed by machine id; survives across refreshes.
-    first_seen: HashMap<String, DateTime<Utc>>,
-    /// Latest load per machine id.
-    loads: HashMap<String, MachineLoad>,
-    account_id: Option<String>,
+    /// First-seen timestamps keyed by `(account_id, machine id)`; survives refreshes.
+    first_seen: HashMap<MachineKey, DateTime<Utc>>,
+    /// Latest load per `(account_id, machine id)`.
+    loads: HashMap<MachineKey, MachineLoad>,
+    /// Latest listing failure per account, if any.
+    account_errors: BTreeMap<Option<String>, String>,
+}
+
+impl MachinesCache {
+    fn recompute_error(&mut self) {
+        self.error = if self.account_errors.is_empty() {
+            None
+        } else if self.account_errors.len() == 1 {
+            self.account_errors.values().next().cloned()
+        } else {
+            Some(
+                self.account_errors
+                    .iter()
+                    .map(|(acct, err)| {
+                        format!("{}: {err}", acct.as_deref().unwrap_or("default"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        };
+    }
+
+    fn retain_accounts(&mut self, valid: &HashSet<Option<String>>) {
+        self.last.retain(|m| valid.contains(&m.account_id));
+        self.first_seen.retain(|(acct, _), _| valid.contains(acct));
+        self.loads.retain(|(acct, _), _| valid.contains(acct));
+        self.account_errors.retain(|acct, _| valid.contains(acct));
+        self.recompute_error();
+    }
+
+    fn forget_account(&mut self, account_id: &Option<String>) {
+        self.last.retain(|m| &m.account_id != account_id);
+        self.first_seen.retain(|(acct, _), _| acct != account_id);
+        self.loads.retain(|(acct, _), _| acct != account_id);
+        self.account_errors.remove(account_id);
+        self.recompute_error();
+    }
 }
 
 /// Session-name prefix of machines requested without a service ("request a machine").
@@ -115,18 +181,38 @@ pub(crate) fn is_valid_endpoint(endpoint: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Turns raw `colab sessions` rows into machines, carrying first-seen times forward.
+fn sort_machines(machines: &mut [MachineInfo]) {
+    let rank = |o: MachineOrigin| match o {
+        MachineOrigin::Dashboard => 0,
+        MachineOrigin::Cli => 1,
+        MachineOrigin::External => 2,
+    };
+    machines.sort_by(|a, b| {
+        rank(a.origin)
+            .cmp(&rank(b.origin))
+            .then_with(|| a.first_seen_at.cmp(&b.first_seen_at))
+            .then_with(|| a.account_id.cmp(&b.account_id))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Turns raw `colab sessions` rows for one account into machines, carrying first-seen times
+/// forward. Entries no longer present are cleaned up by the ingest layer (scoped to the account,
+/// so other accounts' first-seen entries are preserved).
 pub(crate) fn build_machines(
+    account_id: Option<&str>,
     sessions: &[LiveSessionInfo],
-    first_seen: &mut HashMap<String, DateTime<Utc>>,
+    first_seen: &mut HashMap<MachineKey, DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> Vec<MachineInfo> {
+    let account_id = account_id.map(str::to_string);
     let mut machines: Vec<MachineInfo> = sessions
         .iter()
         .map(|s| {
             let id = machine_id(s);
             let (name, origin, service) = classify(s);
-            let first = *first_seen.entry(id.clone()).or_insert(now);
+            let key = (account_id.clone(), id.clone());
+            let first = *first_seen.entry(key).or_insert(now);
             let can_stop = match origin {
                 MachineOrigin::Dashboard | MachineOrigin::Cli => true,
                 MachineOrigin::External => s
@@ -137,6 +223,7 @@ pub(crate) fn build_machines(
             };
             MachineInfo {
                 id,
+                account_id: account_id.clone(),
                 name,
                 endpoint: s.endpoint.clone(),
                 hardware: s.hardware.clone(),
@@ -150,99 +237,181 @@ pub(crate) fn build_machines(
             }
         })
         .collect();
-    let live_ids: Vec<String> = machines.iter().map(|m| m.id.clone()).collect();
-    first_seen.retain(|k, _| live_ids.contains(k));
-    machines.sort_by(|a, b| {
-        let rank = |o: MachineOrigin| match o {
-            MachineOrigin::Dashboard => 0,
-            MachineOrigin::Cli => 1,
-            MachineOrigin::External => 2,
-        };
-        rank(a.origin)
-            .cmp(&rank(b.origin))
-            .then_with(|| a.first_seen_at.cmp(&b.first_seen_at))
-    });
+    sort_machines(&mut machines);
     machines
 }
 
-/// Called by the watchdog whenever it already fetched `colab sessions`, so the page stays fresh
-/// without extra CLI calls.
-pub async fn ingest_sessions(state: &Arc<AppState>, sessions: &[LiveSessionInfo]) {
-    let account_id = state.active_account_id().await;
-    let snapshot = {
-        let mut cache = state.machines.lock().await;
-        if cache.account_id != account_id {
-            *cache = MachinesCache {
-                account_id: account_id.clone(),
-                ..Default::default()
-            };
+fn apply_account_sessions(
+    cache: &mut MachinesCache,
+    account_id: Option<String>,
+    result: Result<Vec<LiveSessionInfo>, String>,
+    now: DateTime<Utc>,
+) {
+    match result {
+        Ok(sessions) => {
+            cache.account_errors.remove(&account_id);
+            cache.last.retain(|m| m.account_id != account_id);
+            let mut machines = build_machines(
+                account_id.as_deref(),
+                &sessions,
+                &mut cache.first_seen,
+                now,
+            );
+            let live_ids: HashSet<String> = machines.iter().map(|m| m.id.clone()).collect();
+            cache
+                .first_seen
+                .retain(|(acct, id), _| acct != &account_id || live_ids.contains(id));
+            cache
+                .loads
+                .retain(|(acct, id), _| acct != &account_id || live_ids.contains(id));
+            for m in machines.iter_mut() {
+                m.load = cache.loads.get(&(account_id.clone(), m.id.clone())).cloned();
+            }
+            cache.last.extend(machines);
+            sort_machines(&mut cache.last);
+            cache.fetched_at = Some(now);
         }
-        let now = Utc::now();
-        let mut machines = build_machines(sessions, &mut cache.first_seen, now);
-        let live: Vec<String> = machines.iter().map(|m| m.id.clone()).collect();
-        cache.loads.retain(|k, _| live.contains(k));
-        for m in machines.iter_mut() {
-            m.load = cache.loads.get(&m.id).cloned();
+        Err(err) => {
+            // Keep the account's last known machines on a transient listing failure.
+            cache.account_errors.insert(account_id, err);
         }
-        cache.last = machines;
-        cache.fetched_at = Some(now);
-        cache.error = None;
-        cache.last.clone()
-    };
-    state.emit_machines(&snapshot).await;
-    let named: Vec<(String, DateTime<Utc>)> = snapshot
-        .iter()
-        .filter_map(|m| m.name.clone().map(|n| (n, m.first_seen_at)))
-        .collect();
-    colab::machine_request::on_sessions_listed(state, &named).await;
+    }
+    cache.recompute_error();
 }
 
-async fn record_list_error(state: &Arc<AppState>, err: &str) {
-    let mut cache = state.machines.lock().await;
-    cache.error = Some(err.to_string());
+/// Applies per-account listing results, emits the combined list and notifies the machine-request
+/// release watcher only with the active account's machines.
+pub async fn ingest_listings(state: &Arc<AppState>, listings: Vec<AccountSessions>) {
+    let active_account_id = state.active_account_id().await;
+    let now = Utc::now();
+    let (machines, active_ok) = {
+        let mut cache = state.machines.lock().await;
+        let mut active_ok = false;
+        for listing in listings {
+            if listing.account_id == active_account_id && listing.result.is_ok() {
+                active_ok = true;
+            }
+            apply_account_sessions(&mut cache, listing.account_id, listing.result, now);
+        }
+        (cache.last.clone(), active_ok)
+    };
+    state.emit_machines(&machines).await;
+    if active_ok && state.active_account_id().await == active_account_id {
+        let named: Vec<(String, DateTime<Utc>)> = machines
+            .iter()
+            .filter(|m| m.account_id == active_account_id)
+            .filter_map(|m| m.name.clone().map(|n| (n, m.first_seen_at)))
+            .collect();
+        colab::machine_request::on_sessions_listed(state, &named).await;
+    }
+}
+
+/// Updates only one account's cached machine slice (used by the watchdog for active-account
+/// session reconciliation) while preserving every other account's cached slice.
+pub async fn ingest_sessions_for_account(
+    state: &Arc<AppState>,
+    account_id: Option<String>,
+    result: Result<Vec<LiveSessionInfo>, String>,
+) {
+    ingest_listings(
+        state,
+        vec![AccountSessions { account_id, result }],
+    )
+    .await;
+}
+
+/// Drops a removed account's cached machines and notifies listeners.
+pub async fn forget_account(state: &AppState, account_id: &str) {
+    let account_key = Some(account_id.to_string());
+    let machines = {
+        let mut cache = state.machines.lock().await;
+        cache.forget_account(&account_key);
+        cache.last.clone()
+    };
+    state.emit_machines(&machines).await;
 }
 
 pub async fn snapshot(state: &Arc<AppState>) -> MachinesSnapshot {
     let account_id = state.active_account_id().await;
     let usage = state.usage.read().await.clone();
-    let cache = state.machines.lock().await;
-    let same_account = cache.account_id == account_id;
+    let accounts = state.list_machine_accounts().await;
+    let valid_accounts: HashSet<Option<String>> = if accounts.is_empty() {
+        HashSet::from([None])
+    } else {
+        accounts
+            .iter()
+            .map(|acct| Some(acct.id.clone()))
+            .collect()
+    };
+    let (machines, fetched_at, error) = {
+        let mut cache = state.machines.lock().await;
+        cache.retain_accounts(&valid_accounts);
+        (cache.last.clone(), cache.fetched_at, cache.error.clone())
+    };
     MachinesSnapshot {
-        machines: if same_account { cache.last.clone() } else { Vec::new() },
-        fetched_at: if same_account { cache.fetched_at } else { None },
-        error: if same_account { cache.error.clone() } else { None },
+        machines,
+        fetched_at,
+        error,
         usage,
         account_id,
+        accounts,
         request: crate::colab::machine_request::current(state),
     }
 }
 
-/// Fetches the live list (and, best-effort, a fresh CU reading) and returns the snapshot.
+/// Fetches the live list across every configured account (and, best-effort, a fresh CU reading
+/// for the active account) and returns the snapshot.
 pub async fn list_machines(state: &Arc<AppState>, refresh: bool) -> MachinesSnapshot {
     if refresh {
-        match colab::list_sessions_for_state(state).await {
-            Ok(sessions) => ingest_sessions(state, &sessions).await,
-            Err(e) => record_list_error(state, &e).await,
-        }
+        let listings = colab::list_sessions_by_account(state).await;
+        ingest_listings(state, listings).await;
         colab::refresh_usage_best_effort(state, "list_machines").await;
     }
     snapshot(state).await
 }
 
-/// Stops one machine by id. Dashboard machines go through the normal service stop path so tunnels
-/// and runtime state are cleaned up; other named CLI sessions use `colab stop`; nameless external
-/// assignments are unassigned by endpoint.
-pub async fn stop_machine(state: &Arc<AppState>, machine_id: &str) -> Result<MachinesSnapshot, String> {
-    let sessions = colab::list_sessions_for_state(state).await?;
-    ingest_sessions(state, &sessions).await;
+fn read_only_stop_error(machine_id: &str) -> String {
+    format!(
+        "Machine `{machine_id}` belongs to another account and is read-only while that account is not active."
+    )
+}
 
-    let target = sessions
-        .iter()
-        .find(|s| self::machine_id(s) == machine_id)
-        .cloned()
-        .ok_or_else(|| {
-            format!("Machine `{machine_id}` is no longer active (it may have already stopped).")
-        })?;
+/// Stops one machine by id. Only the active account's machines can be stopped; other accounts'
+/// machines are listed read-only. Dashboard machines go through the normal service stop path so
+/// tunnels and runtime state are cleaned up; other named CLI sessions use `colab stop`; nameless
+/// external assignments are unassigned by endpoint.
+pub async fn stop_machine(
+    state: &Arc<AppState>,
+    machine_id: &str,
+    account_id: Option<String>,
+) -> Result<MachinesSnapshot, String> {
+    let active_account_id = state.active_account_id().await;
+    if let Some(requested) = account_id.as_ref() {
+        if Some(requested) != active_account_id.as_ref() {
+            return Err(read_only_stop_error(machine_id));
+        }
+    }
+
+    let sessions = colab::list_sessions_for_state(state).await?;
+    ingest_sessions_for_account(state, active_account_id.clone(), Ok(sessions.clone())).await;
+
+    let target = match sessions.iter().find(|s| self::machine_id(s) == machine_id) {
+        Some(session) => session.clone(),
+        None => {
+            let belongs_to_other = {
+                let cache = state.machines.lock().await;
+                cache
+                    .last
+                    .iter()
+                    .any(|m| m.id == machine_id && m.account_id != active_account_id)
+            };
+            return Err(if belongs_to_other {
+                read_only_stop_error(machine_id)
+            } else {
+                format!("Machine `{machine_id}` is no longer active (it may have already stopped).")
+            });
+        }
+    };
     let (name, origin, service) = classify(&target);
     let label = name.clone().unwrap_or_else(|| machine_id.to_string());
     let hw = target.hardware.clone().unwrap_or_else(|| "?".to_string());
@@ -274,7 +443,11 @@ pub async fn stop_machine(state: &Arc<AppState>, machine_id: &str) -> Result<Mac
     match &result {
         Ok(()) => {
             state
-                .push_log(service, LogLevel::Info, format!("Machine `{label}` stopped."))
+                .push_log(
+                    service,
+                    LogLevel::Info,
+                    format!("Machine `{label}` stopped."),
+                )
                 .await
         }
         Err(e) => {
@@ -655,10 +828,22 @@ async fn run_helper(
     subcommand_args: &[&str],
     timeout_secs: u64,
 ) -> Result<(bool, String, String), String> {
+    let auth = state.active_account_context().await;
+    run_helper_with_auth(state, auth.as_ref(), subcommand_args, timeout_secs).await
+}
+
+/// Runs [`HELPER_PY`] authenticated as a specific account context (or the default CLI context
+/// when `auth` is `None`). Used by the live-load probe to sample machines owned by accounts
+/// other than the active one.
+async fn run_helper_with_auth(
+    state: &Arc<AppState>,
+    auth: Option<&ColabAccountContext>,
+    subcommand_args: &[&str],
+    timeout_secs: u64,
+) -> Result<(bool, String, String), String> {
     let invoker = colab::resolve_colab_invoker()
         .ok_or("google-colab-cli (`colab`) not found in PATH (or WSL2 on Windows)")?;
-    let auth = state.active_account_context().await;
-    let mut cmd = build_helper_command(&invoker, auth.as_ref(), subcommand_args)?;
+    let mut cmd = build_helper_command(&invoker, auth, subcommand_args)?;
     configure_detached_session(&mut cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1028,51 +1213,164 @@ pub(crate) fn parse_probe_output(stdout: &str, now: DateTime<Utc>) -> HashMap<St
     out
 }
 
-/// Endpoints the load probe may touch: every assigned machine with a valid endpoint.
+/// Endpoints the load probe may touch: every assigned machine with a valid endpoint, tagged
+/// with its owning account so each account's helper runs with that account's auth context.
 /// Probing only calls the runtime proxy's read-only `GET /api/colab/resources` endpoint and never
 /// creates, connects to, or shuts down a Jupyter kernel.
-pub(crate) fn probe_targets(machines: &[MachineInfo]) -> Vec<String> {
-    machines
-        .iter()
-        .filter_map(|m| m.endpoint.clone())
-        .filter(|e| is_valid_endpoint(e))
-        .collect()
+pub(crate) fn probe_targets(machines: &[MachineInfo]) -> Vec<(Option<String>, String)> {
+    let mut seen: HashSet<(Option<String>, String)> = HashSet::new();
+    let mut out = Vec::new();
+    for m in machines {
+        let Some(endpoint) = m.endpoint.as_deref().filter(|e| is_valid_endpoint(e)) else {
+            continue;
+        };
+        let key = (m.account_id.clone(), endpoint.to_string());
+        if seen.insert(key.clone()) {
+            out.push(key);
+        }
+    }
+    out
 }
 
-/// Samples live load on the machines this app owns (see [`probe_targets`]). Overlapping calls are
-/// skipped (the in-flight probe's result is returned to both callers via the cache).
+pub(crate) fn group_probe_targets(machines: &[MachineInfo]) -> Vec<(Option<String>, Vec<String>)> {
+    let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    for (account_id, endpoint) in probe_targets(machines) {
+        if let Some((_, endpoints)) = groups.iter_mut().find(|(acct, _)| acct == &account_id) {
+            endpoints.push(endpoint);
+        } else {
+            groups.push((account_id, vec![endpoint]));
+        }
+    }
+    groups
+}
+
+/// Samples live load on every cached machine with a valid endpoint, grouping the helper calls by
+/// account so each account uses its own auth context. Overlapping calls are skipped (the
+/// in-flight probe's result is returned to both callers via the cache).
 pub async fn probe_machine_load(state: &Arc<AppState>) -> Result<MachinesSnapshot, String> {
     let Ok(_guard) = state.machine_probe_lock.try_lock() else {
         return Ok(snapshot(state).await);
     };
-    let targets = probe_targets(&state.machines.lock().await.last);
-    if targets.is_empty() {
+    let groups = {
+        let cache = state.machines.lock().await;
+        group_probe_targets(&cache.last)
+    };
+    if groups.is_empty() {
         return Ok(snapshot(state).await);
     }
-    let mut args: Vec<&str> = vec!["dash-probe"];
-    args.extend(targets.iter().map(String::as_str));
-    let (ok, stdout, stderr) = run_helper(state, &args, PROBE_TIMEOUT_SECS).await?;
-    let loads = parse_probe_output(&stdout, Utc::now());
-    if loads.is_empty() && !ok {
-        let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
-        let last = detail.lines().last().unwrap_or("unknown error");
-        return Err(format!("Load probe failed: {last}"));
+
+    let results: Vec<ProbeGroupResult> = stream::iter(groups)
+        .map(|(account_id, endpoints)| {
+            let state = Arc::clone(state);
+            async move {
+                let lookup_id = account_id.clone();
+                let auth = match lookup_id.as_deref() {
+                    Some(id) => match state.account_context_for(Some(id)).await {
+                        Some(ctx) => Some(ctx),
+                        None => {
+                            return (
+                                account_id,
+                                endpoints,
+                                Err(format!("Account context unavailable for `{id}`")),
+                            )
+                        }
+                    },
+                    None => None,
+                };
+                let mut args: Vec<&str> = Vec::with_capacity(endpoints.len() + 1);
+                args.push("dash-probe");
+                args.extend(endpoints.iter().map(String::as_str));
+                let res =
+                    run_helper_with_auth(&state, auth.as_ref(), &args, PROBE_TIMEOUT_SECS).await;
+                (account_id, endpoints, res)
+            }
+        })
+        .buffer_unordered(LISTING_CONCURRENCY)
+        .collect()
+        .await;
+
+    let now = Utc::now();
+    let mut successful_groups = 0usize;
+    let mut first_err: Option<String> = None;
+    let mut updates: Vec<(Option<String>, String, MachineLoad)> = Vec::new();
+
+    for (account_id, endpoints, result) in results {
+        match result {
+            Ok((ok, stdout, stderr)) => {
+                let loads = parse_probe_output(&stdout, now);
+                if loads.is_empty() && !ok {
+                    let detail = if stderr.trim().is_empty() {
+                        stdout.trim()
+                    } else {
+                        stderr.trim()
+                    };
+                    let last = detail.lines().last().unwrap_or("unknown error");
+                    let msg = format!("Load probe failed: {last}");
+                    if first_err.is_none() {
+                        first_err = Some(msg.clone());
+                    }
+                    for endpoint in endpoints {
+                        updates.push((
+                            account_id.clone(),
+                            endpoint,
+                            MachineLoad {
+                                sampled_at: Some(now),
+                                error: Some(msg.clone()),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                } else {
+                    successful_groups += 1;
+                    for (endpoint, load) in loads {
+                        updates.push((account_id.clone(), endpoint, load));
+                    }
+                }
+            }
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err.clone());
+                }
+                for endpoint in endpoints {
+                    updates.push((
+                        account_id.clone(),
+                        endpoint,
+                        MachineLoad {
+                            sampled_at: Some(now),
+                            error: Some(err.clone()),
+                            ..Default::default()
+                        },
+                    ));
+                }
+            }
+        }
     }
+
+    if successful_groups == 0 {
+        return match first_err {
+            Some(err) => Err(err),
+            None => Ok(snapshot(state).await),
+        };
+    }
+
     let machines = {
         let mut cache = state.machines.lock().await;
-        for (endpoint, load) in loads {
+        for (account_id, endpoint, load) in updates {
             // Keep the last good reading if this round failed for a machine.
+            let key = (account_id, endpoint);
             if load.error.is_some() {
-                if let Some(prev) = cache.loads.get_mut(&endpoint) {
+                if let Some(prev) = cache.loads.get_mut(&key) {
                     prev.error = load.error;
                     continue;
                 }
             }
-            cache.loads.insert(endpoint, load);
+            cache.loads.insert(key, load);
         }
         let loads = cache.loads.clone();
         for m in cache.last.iter_mut() {
-            m.load = loads.get(&m.id).cloned();
+            m.load = loads
+                .get(&(m.account_id.clone(), m.id.clone()))
+                .cloned();
         }
         cache.last.clone()
     };
@@ -1205,6 +1503,76 @@ mod tests {
         }
     }
 
+    fn test_account_record(id: &str) -> crate::accounts::AccountRecord {
+        crate::accounts::AccountRecord {
+            id: id.to_string(),
+            email: format!("{id}@example.com"),
+            label: id.to_string(),
+            added_at: "2026-12-18T00:00:00Z".to_string(),
+            reauth_required: false,
+            last_usage: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_exposes_account_metadata_and_all_account_machines() {
+        let state = AppState::new(crate::config::AppConfig::default());
+        state
+            .upsert_account_record(test_account_record("acc_a"), true)
+            .await
+            .unwrap();
+        state
+            .upsert_account_record(test_account_record("acc_b"), false)
+            .await
+            .unwrap();
+        ingest_listings(
+            &state,
+            vec![
+                AccountSessions {
+                    account_id: Some("acc_a".into()),
+                    result: Ok(vec![sess("ball2", Some("ep-a"), "L4")]),
+                },
+                AccountSessions {
+                    account_id: Some("acc_b".into()),
+                    result: Ok(vec![sess("?", Some("ep-b"), "T4")]),
+                },
+            ],
+        )
+        .await;
+
+        let snap = snapshot(&state).await;
+        assert_eq!(snap.account_id.as_deref(), Some("acc_a"));
+        assert_eq!(snap.accounts.len(), 2);
+        assert!(snap.accounts.iter().any(|a| a.id == "acc_a" && a.is_active));
+        assert!(snap.accounts.iter().any(|a| a.id == "acc_b" && !a.is_active));
+        assert_eq!(snap.machines.len(), 2);
+        assert!(snap.machines.iter().any(|m| m.id == "ep-a" && m.account_id.as_deref() == Some("acc_a")));
+        assert!(snap.machines.iter().any(|m| m.id == "ep-b" && m.account_id.as_deref() == Some("acc_b")));
+
+        // Removing a cached account only drops that account's machines and metadata.
+        forget_account(&state, "acc_b").await;
+        let snap = snapshot(&state).await;
+        assert_eq!(snap.machines.len(), 1);
+        assert_eq!(snap.machines[0].id, "ep-a");
+    }
+
+    #[tokio::test]
+    async fn stopping_a_non_active_account_machine_is_rejected_as_read_only() {
+        let state = AppState::new(crate::config::AppConfig::default());
+        state
+            .upsert_account_record(test_account_record("acc_a"), true)
+            .await
+            .unwrap();
+        state
+            .upsert_account_record(test_account_record("acc_b"), false)
+            .await
+            .unwrap();
+        let err = stop_machine(&state, "ep-b", Some("acc_b".into()))
+            .await
+            .unwrap_err();
+        assert!(err.contains("read-only"), "{err}");
+    }
+
     #[test]
     fn requested_machines_are_dashboard_machines_without_a_service() {
         let (n, o, s) = classify(&sess("colabdash-machine-ab12cd", Some("ep9"), "L4"));
@@ -1295,11 +1663,18 @@ mod tests {
         let t0 = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
         let t1 = t0 + chrono::Duration::minutes(5);
         let mut seen = HashMap::new();
-        let first = build_machines(&[sess("?", Some("ext-1"), "A100")], &mut seen, t0);
+        let first = build_machines(
+            Some("acc_a"),
+            &[sess("?", Some("ext-1"), "A100")],
+            &mut seen,
+            t0,
+        );
         assert_eq!(first[0].first_seen_at, t0);
+        assert_eq!(first[0].account_id.as_deref(), Some("acc_a"));
         assert!(first[0].can_stop);
 
         let second = build_machines(
+            Some("acc_a"),
             &[sess("?", Some("ext-1"), "A100"), sess("colabdash-qwen_vl", Some("d-1"), "L4")],
             &mut seen,
             t1,
@@ -1308,15 +1683,62 @@ mod tests {
         assert_eq!(second[1].id, "ext-1");
         assert_eq!(second[1].first_seen_at, t0, "first-seen must survive refreshes");
 
-        let third = build_machines(&[], &mut seen, t1);
+        let third = build_machines(Some("acc_a"), &[], &mut seen, t1);
         assert!(third.is_empty());
-        assert!(seen.is_empty(), "gone machines are forgotten");
+    }
+
+    #[test]
+    fn cache_keeps_accounts_isolated_and_forgets_only_the_replenished_account() {
+        let t0 = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        let t1 = t0 + chrono::Duration::minutes(5);
+        let mut cache = MachinesCache::default();
+        apply_account_sessions(
+            &mut cache,
+            Some("acc_a".into()),
+            Ok(vec![sess("?", Some("same-id"), "L4")]),
+            t0,
+        );
+        apply_account_sessions(
+            &mut cache,
+            Some("acc_b".into()),
+            Ok(vec![sess("?", Some("same-id"), "L4")]),
+            t0,
+        );
+        assert_eq!(cache.last.len(), 2);
+        assert!(cache.last.iter().any(|m| m.account_id.as_deref() == Some("acc_a")));
+        assert!(cache.last.iter().any(|m| m.account_id.as_deref() == Some("acc_b")));
+
+        apply_account_sessions(
+            &mut cache,
+            Some("acc_a".into()),
+            Ok(vec![sess("?", Some("a-new"), "T4")]),
+            t1,
+        );
+        assert_eq!(cache.last.iter().filter(|m| m.account_id.as_deref() == Some("acc_a")).count(), 1);
+        assert_eq!(cache.last.iter().filter(|m| m.account_id.as_deref() == Some("acc_b")).count(), 1);
+        assert!(cache.last.iter().any(|m| m.account_id.as_deref() == Some("acc_b") && m.id == "same-id"));
+
+        // A transient error keeps the previous machines for that account.
+        apply_account_sessions(&mut cache, Some("acc_a".into()), Err("boom".into()), t1);
+        assert_eq!(cache.last.iter().filter(|m| m.account_id.as_deref() == Some("acc_a")).count(), 1);
+        assert_eq!(cache.error.as_deref(), Some("boom"));
+
+        // An empty successful listing clears only that account.
+        apply_account_sessions(&mut cache, Some("acc_a".into()), Ok(vec![]), t1);
+        assert_eq!(cache.last.iter().filter(|m| m.account_id.as_deref() == Some("acc_a")).count(), 0);
+        assert_eq!(cache.last.iter().filter(|m| m.account_id.as_deref() == Some("acc_b")).count(), 1);
+        assert_eq!(cache.error, None);
     }
 
     #[test]
     fn external_without_valid_endpoint_cannot_be_stopped() {
         let mut seen = HashMap::new();
-        let m = build_machines(&[sess("?", Some("bad endpoint;rm"), "T4")], &mut seen, Utc::now());
+        let m = build_machines(
+            Some("acc_a"),
+            &[sess("?", Some("bad endpoint;rm"), "T4")],
+            &mut seen,
+            Utc::now(),
+        );
         assert!(!m[0].can_stop);
         assert!(is_valid_endpoint("gpu-l4-s-ass1a0-1ah2ojz5du96i"));
         assert!(!is_valid_endpoint(""));
@@ -1377,9 +1799,10 @@ mod tests {
     }
 
     #[test]
-    fn probe_targets_includes_all_machines_with_valid_endpoints() {
+    fn probe_targets_includes_all_machines_with_valid_endpoints_grouped_by_account() {
         let mut seen = HashMap::new();
-        let machines = build_machines(
+        let mut machines = build_machines(
+            Some("acc_a"),
             &[
                 sess("colabdash-flux", Some("own-1"), "L4"),
                 sess("hs-l4", Some("cli-1"), "L4"),
@@ -1390,9 +1813,34 @@ mod tests {
             &mut seen,
             Utc::now(),
         );
+        machines.extend(build_machines(
+            Some("acc_b"),
+            &[sess("?", Some("b-ext-1"), "T4"), sess("?", Some("ext-1"), "L4")],
+            &mut seen,
+            Utc::now(),
+        ));
         assert_eq!(
             probe_targets(&machines),
-            vec!["own-1".to_string(), "cli-1".to_string(), "ext-1".to_string()]
+            vec![
+                (Some("acc_a".to_string()), "own-1".to_string()),
+                (Some("acc_a".to_string()), "cli-1".to_string()),
+                (Some("acc_a".to_string()), "ext-1".to_string()),
+                (Some("acc_b".to_string()), "b-ext-1".to_string()),
+                (Some("acc_b".to_string()), "ext-1".to_string()),
+            ]
+        );
+        assert_eq!(
+            group_probe_targets(&machines),
+            vec![
+                (
+                    Some("acc_a".to_string()),
+                    vec!["own-1".to_string(), "cli-1".to_string(), "ext-1".to_string()]
+                ),
+                (
+                    Some("acc_b".to_string()),
+                    vec!["b-ext-1".to_string(), "ext-1".to_string()]
+                ),
+            ]
         );
     }
 

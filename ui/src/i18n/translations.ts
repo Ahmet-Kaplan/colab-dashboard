@@ -214,6 +214,12 @@ export interface Translations {
     /** Machine count heading; `{count}` is replaced. */
     countOne: string;
     countMany: string;
+    accountFilter: string;
+    allAccounts: string;
+    activeAccountTag: string;
+    readOnly: string;
+    readOnlyHint: string;
+    noMachinesInAccount: string;
     refresh: string;
     lastUpdated: string;
     empty: string;
@@ -1230,6 +1236,12 @@ export const translations: Record<Language, Translations> = {
       subtitle: 'Hesaptaki tüm açık Colab makineleri — bu uygulama dışında açılanlar dahil.',
       countOne: '{count} makine',
       countMany: '{count} makine',
+      accountFilter: 'Hesap filtresi',
+      allAccounts: 'Tüm hesaplar',
+      activeAccountTag: 'aktif',
+      readOnly: 'Salt okunur',
+      readOnlyHint: 'Bu makine şu an aktif olmayan bir hesaba ait. Durdurmak için Ayarlar → Hesaplar\'dan o hesaba geçin.',
+      noMachinesInAccount: 'Bu hesapta açık makine yok.',
       refresh: 'Yenile',
       lastUpdated: 'Son güncelleme',
       empty: 'Şu anda açık makine yok.',
@@ -2300,6 +2312,12 @@ export const translations: Record<Language, Translations> = {
       subtitle: 'Every open Colab machine on the account — including ones opened outside this app.',
       countOne: '{count} machine',
       countMany: '{count} machines',
+      accountFilter: 'Account filter',
+      allAccounts: 'All accounts',
+      activeAccountTag: 'active',
+      readOnly: 'Read-only',
+      readOnlyHint: 'This machine belongs to an account that is not currently active. Switch to that account in Settings → Accounts to stop it.',
+      noMachinesInAccount: 'No machines are running on this account.',
       refresh: 'Refresh',
       lastUpdated: 'Last updated',
       empty: 'No machines are running right now.',

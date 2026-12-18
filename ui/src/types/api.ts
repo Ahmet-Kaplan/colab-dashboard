@@ -551,8 +551,18 @@ export interface MachineLoad {
   error: string | null;
 }
 
+/** Account metadata for the Machines page filter (no usage balances). */
+export interface MachineAccountInfo {
+  id: string;
+  email: string;
+  label: string;
+  is_active: boolean;
+}
+
 export interface MachineInfo {
   id: string;
+  /** Owning Colab account; null in legacy single-account CLI mode. */
+  account_id: string | null;
   name: string | null;
   endpoint: string | null;
   hardware: string | null;
@@ -588,7 +598,10 @@ export interface MachinesSnapshot {
   fetched_at: string | null;
   error: string | null;
   usage: UsageSnapshot;
+  /** Currently active Colab account id; null in legacy mode. */
   account_id: string | null;
+  /** Configured accounts for the Machines page filter; empty in legacy mode. */
+  accounts: MachineAccountInfo[];
   request?: MachineRequestInfo | null;
 }
 

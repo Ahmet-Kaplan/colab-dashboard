@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use futures_util::stream::{self, StreamExt};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::watch;
@@ -1238,9 +1239,90 @@ pub async fn list_sessions() -> Result<Vec<LiveSessionInfo>, String> {
     list_sessions_with_auth(None).await
 }
 
+/// Per-account result of listing live sessions. `account_id` is `None` for the legacy
+/// single-account (no configured account store) CLI mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountSessions {
+    pub account_id: Option<String>,
+    pub result: Result<Vec<LiveSessionInfo>, String>,
+}
+
 pub async fn list_sessions_for_state(state: &AppState) -> Result<Vec<LiveSessionInfo>, String> {
     let auth = state.active_account_context().await;
     list_sessions_with_auth_and_pgids(auth.as_ref(), Some(Arc::clone(&state.child_pgids))).await
+}
+
+/// Lists live sessions for every configured account using each account's own auth context,
+/// bounded to a few concurrent `colab sessions` calls. A failure for one account is returned
+/// alongside the other accounts' results. With no configured accounts it falls back to the
+/// legacy default CLI context (`account_id: None`).
+pub async fn list_sessions_by_account(state: &AppState) -> Vec<AccountSessions> {
+    struct Target {
+        order: usize,
+        account_id: Option<String>,
+        context: Option<ColabAccountContext>,
+        error: Option<String>,
+    }
+
+    let targets: Vec<Target> = {
+        let guard = state.accounts.read().await;
+        if guard.accounts.is_empty() {
+            vec![Target {
+                order: 0,
+                account_id: None,
+                context: None,
+                error: None,
+            }]
+        } else {
+            guard
+                .accounts
+                .iter()
+                .enumerate()
+                .map(|(order, acct)| {
+                    let context = guard.account_context(&acct.id);
+                    let error = if context.is_none() {
+                        Some(format!(
+                            "Account context unavailable for `{}`",
+                            acct.id
+                        ))
+                    } else {
+                        None
+                    };
+                    Target {
+                        order,
+                        account_id: Some(acct.id.clone()),
+                        context,
+                        error,
+                    }
+                })
+                .collect()
+        }
+    };
+
+    let pgids = Some(Arc::clone(&state.child_pgids));
+    let mut results: Vec<(usize, AccountSessions)> = stream::iter(targets)
+        .map(|target| {
+            let pgids = pgids.clone();
+            async move {
+                let result = if let Some(err) = target.error {
+                    Err(err)
+                } else {
+                    list_sessions_with_auth_and_pgids(target.context.as_ref(), pgids).await
+                };
+                (
+                    target.order,
+                    AccountSessions {
+                        account_id: target.account_id,
+                        result,
+                    },
+                )
+            }
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+    results.sort_by_key(|(order, _)| *order);
+    results.into_iter().map(|(_, entry)| entry).collect()
 }
 
 async fn list_sessions_with_auth(

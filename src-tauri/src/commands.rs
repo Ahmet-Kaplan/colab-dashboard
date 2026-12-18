@@ -423,8 +423,9 @@ pub async fn list_machines(
 pub async fn stop_machine(
     state: State<'_, Arc<AppState>>,
     machine_id: String,
+    account_id: Option<String>,
 ) -> Result<crate::machines::MachinesSnapshot, CommandError> {
-    crate::machines::stop_machine(state.inner(), &machine_id)
+    crate::machines::stop_machine(state.inner(), &machine_id, account_id)
         .await
         .map_err(CommandError::from)
 }
