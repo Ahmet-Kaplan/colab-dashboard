@@ -241,7 +241,7 @@ describe('SettingsPage (R3 Drive & R4 Multi-Account)', () => {
     );
     const children = Array.from(container.querySelector('.settings-grid')!.children);
     expect(children).toHaveLength(4);
-    expect(screen.getAllByRole('tab')).toHaveLength(6);
+    expect(screen.getAllByRole('tab')).toHaveLength(7);
     expect(screen.getByRole('tabpanel')).toHaveAccessibleName('General');
     for (const child of children) {
       expect(child).toHaveClass('settings-grid-item');

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { Translations } from '../i18n/translations';
 import { formatStatusMessage, formatUserError } from '../i18n/errorMessages';
+import { getInsights } from '../api/tauri';
 import { formatNumber } from '../lib/format';
 import { parseEligibleGpus } from '../lib/gpu';
 import { DarkSelect } from './DarkSelect';
@@ -24,6 +25,7 @@ import { MachineRequestPanel } from './MachineRequestPanel';
 import type {
   LanguageCode,
   MachineInfo,
+  MachineInsight,
   MachinesSnapshot,
   SpendBucket,
   UsageHistoryRange,
@@ -248,6 +250,7 @@ const MachineCard: React.FC<{
   accountLabel: string | null;
   /** When a load probe is in flight, ms timestamp it started. */
   probeStartedAt: number | null;
+  insight?: MachineInsight | null;
   onStop: (m: MachineInfo) => void;
   onRetryLoad: () => void;
 }> = ({
@@ -260,6 +263,7 @@ const MachineCard: React.FC<{
   showAccountBadge,
   accountLabel,
   probeStartedAt,
+  insight = null,
   onStop,
   onRetryLoad,
 }) => {
@@ -350,6 +354,24 @@ const MachineCard: React.FC<{
       </div>
 
       {m.endpoint && <code className="machine-endpoint">{m.endpoint}</code>}
+
+      {insight && (insight.rate_per_hour != null || insight.cost_cu != null) && (
+        <div className="machine-cost" data-testid={`machine-cost-${m.id}`}>
+          {insight.rate_per_hour != null && (
+            <span>
+              {insight.rate_estimated ? '≈' : ''}
+              {fmtNum(insight.rate_per_hour, 2, t.locale)} CU{t.machines.perHour}
+              {insight.rate_estimated ? ` (${tm.estimatedRate})` : ''}
+            </span>
+          )}
+          {insight.cost_cu != null && <span>{fmtNum(insight.cost_cu, 2, t.locale)} CU</span>}
+          {insight.idle_cost_cu != null && insight.idle_cost_cu > 0 && (
+            <span>
+              {tm.idleCost}: {fmtNum(insight.idle_cost_cu, 2, t.locale)} CU
+            </span>
+          )}
+        </div>
+      )}
 
       {hasReading && load ? (
         <>
@@ -756,6 +778,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({
   const [requestBusy, setRequestBusy] = useState(false);
   const [range, setRange] = useState<UsageHistoryRange>('24h');
   const [history, setHistory] = useState<UsageHistoryReport | null>(null);
+  const [machineInsights, setMachineInsights] = useState<Record<string, MachineInsight>>({});
   const [showTable, setShowTable] = useState(false);
   const probingRef = useRef(false);
   const lastProbeAtRef = useRef(0);
@@ -891,6 +914,26 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({
     const id = setInterval(() => void refreshHistory(), HISTORY_INTERVAL_MS);
     return () => clearInterval(id);
   }, [refreshHistory, effectiveActiveAccountId]);
+
+  // Per-machine cost estimates (MON-2) follow the list and a 30 s refresh.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      getInsights()
+        .then((data) => {
+          if (!cancelled) setMachineInsights(data.machines ?? {});
+        })
+        .catch(() => {
+          /* cost figures are optional; the list still works without them */
+        });
+    };
+    load();
+    const id = setInterval(load, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [snap?.fetched_at]);
 
   // Live updates pushed by the backend (watchdog, probes).
   useEffect(() => {
@@ -1128,6 +1171,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({
               showAccountBadge={effectiveFilter === ALL_ACCOUNTS && accounts.length > 1}
               accountLabel={accountLabelFor(m.account_id)}
               probeStartedAt={liveLoad ? probeStartedAt : null}
+              insight={machineInsights[m.id] ?? null}
               onStop={setConfirm}
               onRetryLoad={() => void refreshLoad()}
             />

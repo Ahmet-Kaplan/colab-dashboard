@@ -1010,6 +1010,36 @@ async fn start_service_impl(
     machine_id: Option<String>,
     interactive: bool,
 ) -> Result<(), String> {
+    let request = serde_json::json!({
+        "service": service.as_str(),
+        "model_id": model_id_override,
+        "gpu": serde_json::to_value(gpu_override).unwrap_or(serde_json::Value::Null),
+        "high_mem": high_mem_override,
+        "machine_id": machine_id,
+    });
+    crate::job_ledger::record_service_action(state, "service_start", service, request, || {
+        start_service_impl_inner(
+            state,
+            service,
+            model_id_override,
+            gpu_override,
+            high_mem_override,
+            machine_id,
+            interactive,
+        )
+    })
+    .await
+}
+
+async fn start_service_impl_inner(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    model_id_override: Option<String>,
+    gpu_override: Option<GpuType>,
+    high_mem_override: Option<bool>,
+    machine_id: Option<String>,
+    interactive: bool,
+) -> Result<(), String> {
     let lock = state
         .start_locks
         .get(&service)

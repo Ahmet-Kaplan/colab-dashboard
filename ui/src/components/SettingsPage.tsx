@@ -41,9 +41,10 @@ import { DriveCacheSection } from './settings/DriveCacheSection';
 import { AccountsSection } from './settings/AccountsSection';
 import { ModelsSection } from './settings/ModelsSection';
 import { UpdatesSection } from './settings/UpdatesSection';
+import { AlertsSection } from './settings/AlertsSection';
 import { NumberField } from './settings/NumberField';
 
-const sections = ['general', 'access', 'accounts', 'models', 'api', 'updates'] as const;
+const sections = ['general', 'access', 'accounts', 'models', 'api', 'alerts', 'updates'] as const;
 type Section = (typeof sections)[number];
 export type SettingsRequest = { section: Section; focusToken?: boolean };
 const icons = {
@@ -52,6 +53,7 @@ const icons = {
   accounts: Users,
   models: Boxes,
   api: Network,
+  alerts: Bell,
   updates: Download,
 };
 
@@ -805,6 +807,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      <div
+        role="tabpanel"
+        id="settings-panel-alerts"
+        aria-labelledby="settings-tab-alerts"
+        hidden={section !== 'alerts'}
+      >
+        <AlertsSection draft={draft} setDraft={setDraft} t={t} />
       </div>
 
       <div

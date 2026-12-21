@@ -31,3 +31,11 @@ The hierarchy below describes the existing React components and the controls the
 | Template | [MachinesPage](../ui/src/components/MachinesPage.tsx) | Lists machines across accounts, owns the `DarkSelect` account filter, active-account stop permissions, read-only markers and credit history refresh on account switch. |
 | Organism | `MachineCard` (inside MachinesPage) | Shows origin/account badges, live load meters, uptime and either Stop (active account) or the read-only marker (other accounts). |
 | Atom | [DarkSelect](../ui/src/components/DarkSelect.tsx) | Account filter options with per-account machine count badges (`All accounts` shows the total). |
+
+## Jobs and monitoring components
+
+- **`JobsPage`** (`ui/src/components/JobsPage.tsx`): job rows with state badge, progress bar, ETA/speed, metric chips and last error; detail pane with log, error line highlighting, "Jump to last error" and SVG metric charts; sessions history; persistent job ledger with retry.
+- **`AttentionPanel`** (`ui/src/components/AttentionPanel.tsx`): dashboard card listing attention items (critical first) with kind label, message, copyable command and a link to Jobs or Machines.
+- **`CommandPalette`** (`ui/src/components/CommandPalette.tsx`): modal search over pages, machines and jobs.
+- **`AlertsSection`** (`ui/src/components/settings/AlertsSection.tsx`): threshold NumberFields, job folder list editor and backup export/restore.
+- **`MetricChart`** (inside JobsPage): dependency-free SVG polyline for one metric series.

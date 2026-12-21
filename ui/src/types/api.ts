@@ -226,6 +226,10 @@ export interface AppConfig {
   drive_client_secret?: string | null;
   daily_cu_limit: number | null;
   session_cu_limit: number | null;
+  idle_alert_minutes?: number;
+  stall_alert_minutes?: number;
+  runway_alert_hours?: number;
+  job_log_dirs?: string[];
   language: LanguageCode;
   tutorial_completed: boolean;
   onboarding_dismissed?: boolean;
@@ -677,4 +681,161 @@ export interface AudioPlaybackCapabilities {
   native_playback_available: boolean;
   native_player: string | null;
   missing_gstreamer_elements: string[];
+}
+
+// --- Jobs, session history, insights, backup (MON / CDX) ---
+
+export type JobState = 'failed' | 'stalled' | 'running' | 'finished' | 'quiet';
+
+export interface JobMetric {
+  name: string;
+  value: number;
+}
+
+export interface JobInfo {
+  name: string;
+  path: string;
+  session: string | null;
+  size: number;
+  mtime: string | null;
+  silent_s: number | null;
+  stalled: boolean;
+  state: JobState;
+  progress: number | null;
+  eta_s: number | null;
+  speed: string | null;
+  metrics: JobMetric[];
+  last_error: string | null;
+}
+
+export interface MetricPoint {
+  line: number;
+  step: number | null;
+  value: number;
+}
+
+export interface MetricSeries {
+  name: string;
+  count: number;
+  points: MetricPoint[];
+}
+
+export interface HistoryEvent {
+  timestamp: string | null;
+  type: string | null;
+  code?: string;
+  output?: string;
+  images?: number;
+  error?: string;
+  details?: Record<string, string>;
+}
+
+export interface ActivityEntry extends HistoryEvent {
+  session: string;
+}
+
+export interface RunBucket {
+  ok: number;
+  failed: number;
+}
+
+export interface RunCounts {
+  '24h': RunBucket;
+  '7d': RunBucket;
+}
+
+export type Severity = 'critical' | 'warning';
+export type AttentionKind = 'orphan' | 'runway' | 'idle' | 'stalled' | 'failed';
+
+export interface AttentionItem {
+  severity: Severity;
+  kind: AttentionKind;
+  subject: string;
+  message: string;
+  command: string | null;
+  machine_id?: string | null;
+  session?: string | null;
+  path?: string | null;
+}
+
+export interface Thresholds {
+  idle_minutes: number;
+  stall_minutes: number;
+  runway_hours: number;
+}
+
+export interface SpendSummary {
+  today: number | null;
+  '7d': number | null;
+  '30d': number | null;
+  measured_since: string | null;
+}
+
+export interface Runway {
+  hours: number | null;
+  empty_at: string | null;
+}
+
+export interface MachineInsight {
+  uptime_s: number | null;
+  idle_s: number | null;
+  rate_per_hour: number | null;
+  rate_estimated: boolean;
+  cost_cu: number | null;
+  idle_cost_cu: number | null;
+}
+
+export interface Insights {
+  schema: number;
+  generated_at: string;
+  spend: SpendSummary;
+  runway: Runway;
+  machines: Record<string, MachineInsight>;
+  idle_cost_cu: number;
+  machine_hours_7d: Record<string, number>;
+  runs: RunCounts;
+  jobs: JobInfo[];
+  attention: AttentionItem[];
+  thresholds: Thresholds;
+}
+
+export interface BackupSummary {
+  config_restored: boolean;
+  usage_files: number;
+  chats_restored: boolean;
+  previous_config_backup: string | null;
+  restored_at: string;
+}
+
+export type LedgerJobStatus =
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'needs_attention';
+
+export interface LedgerJobEvent {
+  seq: number;
+  ts: string;
+  stage: string;
+  message: string;
+}
+
+export interface LedgerJob {
+  id: string;
+  kind: string;
+  status: LedgerJobStatus;
+  service: string | null;
+  request: unknown;
+  effective_params: unknown;
+  stage: string | null;
+  progress: number | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  retry_of: string | null;
+  request_key: string | null;
+  events: LedgerJobEvent[];
 }

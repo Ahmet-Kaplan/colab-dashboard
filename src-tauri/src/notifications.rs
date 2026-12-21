@@ -52,6 +52,30 @@ pub enum NotificationEvent {
         /// Why the stop failed; `None` when the VM was stopped.
         stop_error: Option<String>,
     },
+    /// Compute units run out soon at the current rate (MON-7).
+    RunwayLow {
+        hours: f64,
+    },
+    /// A machine has been idle longer than the alert threshold (MON-7).
+    MachineIdle {
+        name: String,
+        idle_minutes: u32,
+    },
+    /// A job log has been silent too long while its machine runs (MON-7).
+    JobStalled {
+        name: String,
+        minutes: u32,
+    },
+    /// A job's log ended with an error (MON-7).
+    JobFailed {
+        name: String,
+        error: Option<String>,
+    },
+    /// A machine is assigned on Colab without a local colab CLI session (MON-7).
+    MachineUnmanaged {
+        name: String,
+        can_stop: bool,
+    },
     TestNotification,
 }
 
@@ -412,6 +436,111 @@ pub fn format_notification(event: &NotificationEvent, language: &str) -> Notific
                 urgency: NotificationUrgency::Critical,
             },
         },
+        NotificationEvent::RunwayLow { hours } => {
+            let title = if is_tr {
+                "Hesaplanan Krediler Azalıyor".to_string()
+            } else {
+                "Compute Units Running Low".to_string()
+            };
+            let body = if is_tr {
+                format!(
+                    "Mevcut kullanım hızıyla hesaplanan krediler yaklaşık {} sonra tükeniyor.",
+                    crate::insights::human_duration(hours * 3600.0)
+                )
+            } else {
+                format!(
+                    "Compute units run out in about {} at the current rate.",
+                    crate::insights::human_duration(hours * 3600.0)
+                )
+            };
+            NotificationPayload {
+                title,
+                body: sanitize_notification_text(&body, 180),
+                urgency: NotificationUrgency::Critical,
+            }
+        }
+        NotificationEvent::MachineIdle { name, idle_minutes } => {
+            let title = if is_tr {
+                format!("{name} Boşta")
+            } else {
+                format!("{name} Is Idle")
+            };
+            let body = if is_tr {
+                format!("{name} en az {idle_minutes} dakikadır boşta ve kredi yakıyor.")
+            } else {
+                format!("{name} has been idle for at least {idle_minutes} min and still bills.")
+            };
+            NotificationPayload {
+                title,
+                body: sanitize_notification_text(&body, 180),
+                urgency: NotificationUrgency::Normal,
+            }
+        }
+        NotificationEvent::JobStalled { name, minutes } => {
+            let title = if is_tr {
+                format!("{name} Sessiz Kaldı")
+            } else {
+                format!("{name} Stalled")
+            };
+            let body = if is_tr {
+                format!("{name} en az {minutes} dakikadır çıktı vermiyor; iş takılmış olabilir.")
+            } else {
+                format!("{name} has printed nothing for at least {minutes} min; it may be stuck.")
+            };
+            NotificationPayload {
+                title,
+                body: sanitize_notification_text(&body, 180),
+                urgency: NotificationUrgency::Normal,
+            }
+        }
+        NotificationEvent::JobFailed { name, error } => {
+            let title = if is_tr {
+                format!("{name} Başarısız Oldu")
+            } else {
+                format!("{name} Failed")
+            };
+            let body = match (error, is_tr) {
+                (Some(err), true) => format!("{name} hata ile sonlandı: {err}"),
+                (Some(err), false) => format!("{name} ended with an error: {err}"),
+                (None, true) => format!("{name} hata ile sonlandı."),
+                (None, false) => format!("{name} ended with an error."),
+            };
+            NotificationPayload {
+                title,
+                body: sanitize_notification_text(&body, 180),
+                urgency: NotificationUrgency::Critical,
+            }
+        }
+        NotificationEvent::MachineUnmanaged { name, can_stop } => {
+            let title = if is_tr {
+                "CLI Kaydı Olmayan Makine".to_string()
+            } else {
+                "Machine Without CLI Session".to_string()
+            };
+            let body = match (can_stop, is_tr) {
+                (true, true) => format!(
+                    "{name} Colab'da atanmış ama colab CLI kaydı yok; durdurulana kadar kredi yakıyor."
+                ),
+                (true, false) => format!(
+                    "{name} is assigned on Colab without a colab CLI session; it keeps billing until you stop it."
+                ),
+                (false, true) => format!(
+                    "{name} Colab'da atanmış ama colab CLI kaydı yok ve buradan durdurulamıyor."
+                ),
+                (false, false) => format!(
+                    "{name} is assigned on Colab without a colab CLI session and cannot be stopped here."
+                ),
+            };
+            NotificationPayload {
+                title,
+                body: sanitize_notification_text(&body, 180),
+                urgency: if *can_stop {
+                    NotificationUrgency::Normal
+                } else {
+                    NotificationUrgency::Critical
+                },
+            }
+        }
         NotificationEvent::TestNotification => NotificationPayload {
             title: if is_tr {
                 "Colab Dashboard Bildirimleri Aktif".to_string()
@@ -686,6 +815,55 @@ async fn dispatch_os_notification(
         let _ = (payload, sound_enabled);
         Ok(())
     }
+}
+
+
+/// Periodically evaluates the "needs attention" list and emits a notification for each new item
+/// (MON-7). Cooldown keys are per kind and subject, so a persistent problem notifies once an hour.
+pub async fn notify_attention_once(state: &Arc<AppState>) {
+    let enabled = { state.config.read().await.notifications_enabled };
+    if !enabled {
+        return;
+    }
+    let insights = crate::insights::insights_for_state(state).await;
+    for item in &insights.attention {
+        let key = format!("attention:{:?}:{}", item.kind, item.subject);
+        if !state.should_emit_critical_alert(&key, std::time::Duration::from_secs(3600)) {
+            continue;
+        }
+        let event = match item.kind {
+            crate::insights::AttentionKind::Runway => NotificationEvent::RunwayLow {
+                hours: insights.runway.hours.unwrap_or(0.0),
+            },
+            crate::insights::AttentionKind::Idle => NotificationEvent::MachineIdle {
+                name: item.subject.clone(),
+                idle_minutes: insights.thresholds.idle_minutes,
+            },
+            crate::insights::AttentionKind::Stalled => NotificationEvent::JobStalled {
+                name: item.subject.clone(),
+                minutes: insights.thresholds.stall_minutes,
+            },
+            crate::insights::AttentionKind::Failed => NotificationEvent::JobFailed {
+                name: item.subject.clone(),
+                error: None,
+            },
+            crate::insights::AttentionKind::Orphan => NotificationEvent::MachineUnmanaged {
+                name: item.subject.clone(),
+                can_stop: item.severity == crate::insights::Severity::Warning,
+            },
+        };
+        send_system_notification(state, event).await;
+    }
+}
+
+/// Background loop for [`notify_attention_once`]; runs every 60 seconds while the app is open.
+pub fn spawn_attention_monitor(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            notify_attention_once(&state).await;
+        }
+    });
 }
 
 #[cfg(test)]

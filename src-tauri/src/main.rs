@@ -7,6 +7,10 @@ fn main() {
 
     // Blender CLI (`colab-blender ...` / `colab-dashboard blender ...`). Runs before `--mcp`
     // and before Tauri / the single-instance lock; it never loads or writes the app config.
+    if let Some(rest) = colab_dashboard_lib::status_cli::dispatch_args(&args) {
+        std::process::exit(colab_dashboard_lib::status_cli::run(rest));
+    }
+
     let argv0_env = std::env::var("ARGV0").ok();
     if let Some(rest) = colab_dashboard_lib::blender_cli::dispatch_args(
         argv0.as_deref(),

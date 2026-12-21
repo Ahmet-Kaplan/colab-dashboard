@@ -39,6 +39,7 @@ export interface Translations {
     machines: string;
     models: string;
     driveCache: string;
+    jobs: string;
     groupStudios: string;
     groupSystem: string;
   };
@@ -257,6 +258,8 @@ export interface Translations {
     cancel: string;
     liveLoad: string;
     liveLoadHint: string;
+    estimatedRate: string;
+    idleCost: string;
     loadPending: string;
     loadError: string;
     loadFirstHint: string;
@@ -643,8 +646,91 @@ export interface Translations {
     emptyHistoryHint: string;
     presets: string[];
   };
+  jobs: {
+    title: string;
+    tabs: { logs: string; sessions: string; history: string };
+    refresh: string;
+    emptyTitle: string;
+    emptyBody: string;
+    noSessions: string;
+    state: { failed: string; stalled: string; running: string; finished: string; quiet: string };
+    progress: string;
+    eta: string;
+    speed: string;
+    silent: string;
+    session: string;
+    metrics: string;
+    lastError: string;
+    jumpToError: string;
+    selectJob: string;
+    noLogSelected: string;
+    noMetrics: string;
+    searchJobs: string;
+    logTitle: string;
+    runsSummary: string;
+    machineHours: string;
+    spendToday: string;
+    spend30d: string;
+    sessionsTitle: string;
+    sessionsEmpty: string;
+    eventsEmpty: string;
+    eventCode: string;
+    eventOutput: string;
+    eventError: string;
+    eventImages: string;
+    ledgerEmpty: string;
+    ledgerFilterAll: string;
+    ledgerFilterFailed: string;
+    ledgerRetry: string;
+    ledgerRetrying: string;
+    ledgerEvents: string;
+    ledgerStatus: {
+      queued: string;
+      running: string;
+      succeeded: string;
+      failed: string;
+      cancelled: string;
+      interrupted: string;
+      needs_attention: string;
+    };
+    ledgerKind: { service_start: string; service_stop: string; image: string };
+  };
+  attention: {
+    title: string;
+    allClear: string;
+    critical: string;
+    warning: string;
+    copyCommand: string;
+    kinds: { orphan: string; runway: string; idle: string; stalled: string; failed: string };
+  };
+  palette: {
+    placeholder: string;
+    pages: string;
+    noResults: string;
+    hint: string;
+  };
   settings: {
-    sections: { general: string; access: string; accounts: string; models: string; api: string; updates: string; };
+    sections: { general: string; access: string; accounts: string; models: string; api: string; updates: string; alerts: string; };
+    alerts: {
+      title: string;
+      idleLabel: string;
+      stallLabel: string;
+      runwayLabel: string;
+      logDirsLabel: string;
+      logDirsHint: string;
+      addDir: string;
+      removeDir: string;
+      backupTitle: string;
+      backupBody: string;
+      exportBackup: string;
+      importPathLabel: string;
+      importPathHint: string;
+      importBackup: string;
+      exportDone: string;
+      restoreDone: string;
+      minutesUnit: string;
+      hoursUnit: string;
+    };
     appPreferences: string;
     wizard: {
       driveHelp: string;
@@ -1024,6 +1110,9 @@ export interface Translations {
     hfAccessDenied: string;
     hfRepoNotFound: string;
     hfPreflightFailed: string;
+    jobPathNotAllowed: string;
+    backupInvalid: string;
+    externalEndpointInvalid: string;
     generic: string;
   };
 }
@@ -1062,6 +1151,7 @@ export const translations: Record<Language, Translations> = {
       machines: 'Makineler & Kredi',
       models: 'Modeller',
       driveCache: 'Drive Önbelleği',
+      jobs: 'İşler',
       groupStudios: 'Stüdyolar',
       groupSystem: 'Altyapı',
     },
@@ -1279,6 +1369,8 @@ export const translations: Record<Language, Translations> = {
       confirmYes: 'Evet, durdur',
       cancel: 'Vazgeç',
       liveLoad: 'Canlı yük',
+      estimatedRate: 'tahmini',
+      idleCost: 'boşta',
       liveLoadHint: 'GPU, VRAM, RAM ve disk kullanımını çalışan notebook’lara veya işlemlere dokunmadan okur. Bu sayfa kapalıyken ölçüm yapılmaz.',
       loadPending: 'Yük ölçülüyor…',
       loadError: 'Yük ölçülemedi',
@@ -1686,6 +1778,81 @@ export const translations: Record<Language, Translations> = {
         'Yerel OpenAI uyumlu API üzerinden farklı ses modellerini ve dilleri tek tıkla değiştirebilirsiniz.',
       ],
     },
+    jobs: {
+      title: 'İşler',
+      tabs: { logs: 'Günlükler', sessions: 'Oturumlar', history: 'Geçmiş' },
+      refresh: 'Yenile',
+      emptyTitle: 'İş günlüğü bulunamadı',
+      emptyBody: 'Ayarlar’daki klasörlere .log, .out veya .err dosyası yazıldığında burada görünür.',
+      noSessions: 'Henüz oturum geçmişi yok',
+      state: {
+        failed: 'Başarısız',
+        stalled: 'Sessiz',
+        running: 'Çalışıyor',
+        finished: 'Bitti',
+        quiet: 'Yeni çıktı yok',
+      },
+      progress: 'İlerleme',
+      eta: 'Kalan',
+      speed: 'Hız',
+      silent: 'Sessizlik',
+      session: 'Makine',
+      metrics: 'Metrikler',
+      lastError: 'Son hata',
+      jumpToError: 'Son hataya git',
+      selectJob: 'Bir iş seçin',
+      noLogSelected: 'Günlüğü görmek için bir iş seçin.',
+      noMetrics: 'Bu iş için grafiklenecek metrik yok.',
+      searchJobs: 'İşlerde ara...',
+      logTitle: 'Günlük',
+      runsSummary: 'Koşular',
+      machineHours: 'Makine-saati (7 gün)',
+      spendToday: 'Bugün',
+      spend30d: '30 gün',
+      sessionsTitle: 'Oturum geçmişi',
+      sessionsEmpty: 'Henüz oturum geçmişi yok.',
+      eventsEmpty: 'Bu oturum için kayıt yok.',
+      eventCode: 'Kod',
+      eventOutput: 'Çıktı',
+      eventError: 'Hata',
+      eventImages: 'görsel',
+      ledgerEmpty: 'Henüz kayıtlı görev yok.',
+      ledgerFilterAll: 'Tümü',
+      ledgerFilterFailed: 'Başarısızlar',
+      ledgerRetry: 'Yeniden dene',
+      ledgerRetrying: 'Deneniyor...',
+      ledgerEvents: 'Aşamalar',
+      ledgerStatus: {
+        queued: 'Sırada',
+        running: 'Çalışıyor',
+        succeeded: 'Başarılı',
+        failed: 'Başarısız',
+        cancelled: 'İptal',
+        interrupted: 'Kesildi',
+        needs_attention: 'İlgi gerekli',
+      },
+      ledgerKind: { service_start: 'Servis başlat', service_stop: 'Servis durdur', image: 'Görsel' },
+    },
+    attention: {
+      title: 'Dikkat gerektirenler',
+      allClear: 'Her şey yolunda.',
+      critical: 'Kritik',
+      warning: 'Uyarı',
+      copyCommand: 'Komutu kopyala',
+      kinds: {
+        orphan: 'CLI kaydı yok',
+        runway: 'Kredi azalıyor',
+        idle: 'Boşta',
+        stalled: 'Sessiz iş',
+        failed: 'Başarısız koşu',
+      },
+    },
+    palette: {
+      placeholder: 'Sayfa, makine veya iş ara...',
+      pages: 'Sayfalar',
+      noResults: 'Sonuç yok',
+      hint: 'Ctrl/⌘ K ile aç, Esc ile kapat',
+    },
     settings: {
       sections: {
         general: 'Genel',
@@ -1694,6 +1861,27 @@ export const translations: Record<Language, Translations> = {
         models: 'Modeller',
         api: 'API ve MCP',
         updates: 'Güncellemeler',
+        alerts: 'Uyarılar',
+      },
+      alerts: {
+        title: 'Uyarılar ve yedekleme',
+        idleLabel: 'Boşta uyarı eşiği',
+        stallLabel: 'Sessiz iş eşiği',
+        runwayLabel: 'Kredi uyarı eşiği',
+        logDirsLabel: 'İş günlüğü klasörleri',
+        logDirsHint: 'colab run çıktılarını bu klasörlere yönlendirin (her satır bir klasör).',
+        addDir: 'Klasör ekle',
+        removeDir: 'Kaldır',
+        backupTitle: 'Yedekleme',
+        backupBody: 'Ayarlar, kredi geçmişi ve sohbetler tek dosyaya yedeklenir. API anahtarları ve hesap oturumları yedeğe girmez.',
+        exportBackup: 'Yedek oluştur',
+        importPathLabel: 'Yedek dosyası',
+        importPathHint: 'Geri yüklenecek .json dosyasının yolu',
+        importBackup: 'Geri yükle',
+        exportDone: 'Yedek kaydedildi: {path}',
+        restoreDone: 'Yedek geri yüklendi. Değişikliklerin tamamı için uygulamayı yeniden başlatın.',
+        minutesUnit: 'dakika',
+        hoursUnit: 'saat',
       },
       appPreferences: 'Uygulama',
       wizard: {
@@ -2102,6 +2290,9 @@ export const translations: Record<Language, Translations> = {
       hfAccessDenied: 'Hugging Face hesabınızın bu modele erişim izni yok. Model sayfasından lisans şartlarını onaylayın.',
       hfRepoNotFound: 'Model deposu Hugging Face\'te bulunamadı veya gizli. Depo adını ve token erişimini kontrol edin.',
       hfPreflightFailed: 'Hugging Face erişimi şu an doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.',
+      jobPathNotAllowed: 'Bu günlük yolu Ayarlar’daki iş günlüğü klasörlerinin dışında.',
+      backupInvalid: 'Yedek dosyası okunamadı veya desteklenmeyen bir biçimde.',
+      externalEndpointInvalid: 'Harici uç nokta ayarı geçersiz.',
       generic: 'İşlem tamamlanamadı. Ayrıntılar için Günlükler sayfasına bakın.',
     },
   },
@@ -2138,6 +2329,7 @@ export const translations: Record<Language, Translations> = {
       machines: 'Machines & Credits',
       models: 'Models',
       driveCache: 'Drive Cache',
+      jobs: 'Jobs',
       groupStudios: 'Studios',
       groupSystem: 'Infrastructure',
     },
@@ -2355,6 +2547,8 @@ export const translations: Record<Language, Translations> = {
       confirmYes: 'Yes, stop it',
       cancel: 'Cancel',
       liveLoad: 'Live load',
+      estimatedRate: 'estimated',
+      idleCost: 'idle',
       liveLoadHint: 'Reads GPU, VRAM, RAM, and disk usage without touching running notebooks or workloads. Paused while this page is closed.',
       loadPending: 'Sampling load…',
       loadError: 'Could not sample load',
@@ -2762,6 +2956,81 @@ export const translations: Record<Language, Translations> = {
         'Switch models, voices, and languages from a single OpenAI-compatible local endpoint.',
       ],
     },
+    jobs: {
+      title: 'Jobs',
+      tabs: { logs: 'Logs', sessions: 'Sessions', history: 'History' },
+      refresh: 'Refresh',
+      emptyTitle: 'No job logs found',
+      emptyBody: 'Files ending in .log, .out or .err written to the folders in Settings appear here.',
+      noSessions: 'No session history yet',
+      state: {
+        failed: 'Failed',
+        stalled: 'Stalled',
+        running: 'Running',
+        finished: 'Finished',
+        quiet: 'No new output',
+      },
+      progress: 'Progress',
+      eta: 'Left',
+      speed: 'Speed',
+      silent: 'Silent',
+      session: 'Machine',
+      metrics: 'Metrics',
+      lastError: 'Last error',
+      jumpToError: 'Jump to last error',
+      selectJob: 'Select a job',
+      noLogSelected: 'Select a job to read its log.',
+      noMetrics: 'No chartable metrics for this job yet.',
+      searchJobs: 'Search jobs...',
+      logTitle: 'Log',
+      runsSummary: 'Runs',
+      machineHours: 'Machine hours (7 days)',
+      spendToday: 'Today',
+      spend30d: '30 days',
+      sessionsTitle: 'Session history',
+      sessionsEmpty: 'No session history yet.',
+      eventsEmpty: 'No events recorded for this session.',
+      eventCode: 'Code',
+      eventOutput: 'Output',
+      eventError: 'Error',
+      eventImages: 'images',
+      ledgerEmpty: 'No recorded jobs yet.',
+      ledgerFilterAll: 'All',
+      ledgerFilterFailed: 'Failed',
+      ledgerRetry: 'Retry',
+      ledgerRetrying: 'Retrying...',
+      ledgerEvents: 'Stages',
+      ledgerStatus: {
+        queued: 'Queued',
+        running: 'Running',
+        succeeded: 'Succeeded',
+        failed: 'Failed',
+        cancelled: 'Cancelled',
+        interrupted: 'Interrupted',
+        needs_attention: 'Needs attention',
+      },
+      ledgerKind: { service_start: 'Service start', service_stop: 'Service stop', image: 'Image' },
+    },
+    attention: {
+      title: 'Needs attention',
+      allClear: 'Nothing needs attention.',
+      critical: 'Critical',
+      warning: 'Warning',
+      copyCommand: 'Copy command',
+      kinds: {
+        orphan: 'No CLI session',
+        runway: 'Compute units low',
+        idle: 'Idle',
+        stalled: 'Stalled job',
+        failed: 'Failed run',
+      },
+    },
+    palette: {
+      placeholder: 'Search pages, machines or jobs...',
+      pages: 'Pages',
+      noResults: 'No results',
+      hint: 'Press Ctrl/⌘ K to open, Esc to close',
+    },
     settings: {
       sections: {
         general: 'General',
@@ -2770,6 +3039,27 @@ export const translations: Record<Language, Translations> = {
         models: 'Models',
         api: 'API & MCP',
         updates: 'Updates',
+        alerts: 'Alerts',
+      },
+      alerts: {
+        title: 'Alerts and backup',
+        idleLabel: 'Idle alert threshold',
+        stallLabel: 'Stalled job threshold',
+        runwayLabel: 'Compute units alert threshold',
+        logDirsLabel: 'Job log folders',
+        logDirsHint: 'Point colab run output at these folders (one folder per line).',
+        addDir: 'Add folder',
+        removeDir: 'Remove',
+        backupTitle: 'Backup',
+        backupBody: 'Settings, credit history and chats are saved to one file. API keys and account sessions are never included.',
+        exportBackup: 'Create backup',
+        importPathLabel: 'Backup file',
+        importPathHint: 'Path of the .json file to restore',
+        importBackup: 'Restore',
+        exportDone: 'Backup saved: {path}',
+        restoreDone: 'Backup restored. Restart the app for every change to apply.',
+        minutesUnit: 'minutes',
+        hoursUnit: 'hours',
       },
       appPreferences: 'Application',
       wizard: {
@@ -3178,6 +3468,9 @@ export const translations: Record<Language, Translations> = {
       hfAccessDenied: 'Your Hugging Face account does not have access to this model. Accept its license terms on the model page.',
       hfRepoNotFound: 'The model repository was not found on Hugging Face or is private. Check the repo name and token access.',
       hfPreflightFailed: 'Could not verify Hugging Face access right now. Check your connection and try again.',
+      jobPathNotAllowed: 'That log path is outside the job log folders in Settings.',
+      backupInvalid: 'The backup file could not be read or has an unsupported layout.',
+      externalEndpointInvalid: 'The external endpoint configuration is invalid.',
       generic: 'Action could not be completed. Check Logs for details.',
     },
   },

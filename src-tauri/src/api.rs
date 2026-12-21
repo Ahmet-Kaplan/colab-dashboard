@@ -1066,7 +1066,33 @@ async fn chat_completions(State(state): State<Arc<AppState>>, body: Bytes) -> Re
 }
 
 async fn images_generations(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
-    proxy_tracked(state, ServiceId::Flux, "/v1/images/generations", body).await
+    let request: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+    let job = state
+        .job_ledger
+        .start("image", Some("flux"), request, None)
+        .await;
+    state
+        .job_ledger
+        .stage(&job.id, "generating", "Sending the request to the image worker.", None)
+        .await;
+    let resp = proxy_tracked(Arc::clone(&state), ServiceId::Flux, "/v1/images/generations", body).await;
+    let status = resp.status();
+    if status.is_success() {
+        state
+            .job_ledger
+            .finish(&job.id, crate::job_ledger::JobStatus::Succeeded, None)
+            .await;
+    } else {
+        state
+            .job_ledger
+            .finish(
+                &job.id,
+                crate::job_ledger::JobStatus::Failed,
+                Some(format!("Image worker returned HTTP {}", status.as_u16())),
+            )
+            .await;
+    }
+    resp
 }
 
 async fn audio_speech(State(state): State<Arc<AppState>>, body: Bytes) -> Response {

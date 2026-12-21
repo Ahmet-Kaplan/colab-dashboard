@@ -54,6 +54,19 @@ export {
 } from './services';
 export { diffConfig, type ConfigPatch } from './configPatch';
 export {
+  exportBackup,
+  getInsights,
+  getJobLog,
+  getJobMetrics,
+  getRecentActivity,
+  importBackup,
+  listHistorySessions,
+  listJobs,
+  listJobsLedger,
+  listSessionHistory,
+  retryJob,
+} from './insights';
+export {
   getUsageHistory,
   cancelMachineRequest,
   listMachines,

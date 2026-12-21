@@ -452,6 +452,151 @@ pub async fn get_usage_history(
 }
 
 #[tauri::command]
+pub async fn list_jobs(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<crate::jobs::JobInfo>, CommandError> {
+    Ok(crate::jobs::list_jobs_for_state(state.inner()).await)
+}
+
+#[tauri::command]
+pub async fn get_job_log(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    lines: Option<usize>,
+) -> Result<Vec<String>, CommandError> {
+    crate::jobs::read_job_log(state.inner(), &path, lines)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn get_job_metrics(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    points: Option<usize>,
+) -> Result<Vec<crate::jobs::MetricSeries>, CommandError> {
+    crate::jobs::read_job_metrics(state.inner(), &path, points)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn get_insights(
+    state: State<'_, Arc<AppState>>,
+) -> Result<crate::insights::Insights, CommandError> {
+    Ok(crate::insights::insights_for_state(state.inner()).await)
+}
+
+#[tauri::command]
+pub async fn list_session_history(
+    state: State<'_, Arc<AppState>>,
+    session: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::history::HistoryEvent>, CommandError> {
+    Ok(crate::history::session_history_for_state(state.inner(), &session, limit).await)
+}
+
+#[tauri::command]
+pub async fn get_recent_activity(
+    state: State<'_, Arc<AppState>>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::history::ActivityEntry>, CommandError> {
+    Ok(crate::history::recent_activity_for_state(state.inner(), limit).await)
+}
+
+#[tauri::command]
+pub async fn export_backup(
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, CommandError> {
+    crate::backup::export_backup_for_state(state.inner())
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn import_backup(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<crate::backup::BackupSummary, CommandError> {
+    crate::backup::import_backup_for_state(state.inner(), &path)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn list_jobs_ledger(
+    state: State<'_, Arc<AppState>>,
+    status: Option<String>,
+    search: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::job_ledger::JobRecord>, CommandError> {
+    let status = status.as_deref().and_then(crate::job_ledger::JobStatus::parse);
+    Ok(state
+        .inner()
+        .job_ledger
+        .list(status, search.as_deref(), limit.unwrap_or(100))
+        .await)
+}
+
+/// Re-runs the last step of a failed/interrupted service job and links the new record to it.
+#[tauri::command]
+pub async fn retry_job(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<crate::job_ledger::JobRecord, CommandError> {
+    let st = state.inner();
+    let old = st
+        .job_ledger
+        .get(&id)
+        .await
+        .ok_or_else(|| CommandError::from("Job not found".to_string()))?;
+    if old.status.is_terminal() && old.status == crate::job_ledger::JobStatus::Succeeded {
+        return Err(CommandError::from("A finished job does not need a retry".to_string()));
+    }
+    let service = old
+        .service
+        .as_deref()
+        .and_then(|s| match s {
+            "qwen_vl" => Some(ServiceId::QwenVl),
+            "flux" => Some(ServiceId::Flux),
+            "tts_tr" => Some(ServiceId::TtsTr),
+            "blender" => Some(ServiceId::Blender),
+            _ => None,
+        })
+        .ok_or_else(|| CommandError::from("This job has no service to retry".to_string()))?;
+    match old.kind.as_str() {
+        "service_start" => {
+            colab::start_service_interactive(st, service, None, None, None)
+                .await
+                .map_err(CommandError::from)?;
+        }
+        "service_stop" => {
+            colab::stop_service(st, service)
+                .await
+                .map_err(CommandError::from)?;
+        }
+        other => {
+            return Err(CommandError::from(format!(
+                "Retrying `{other}` jobs is not supported from here"
+            )))
+        }
+    }
+    let newest = st
+        .job_ledger
+        .list(None, None, 50)
+        .await
+        .into_iter()
+        .find(|j| j.kind == old.kind && j.service == old.service)
+        .ok_or_else(|| CommandError::from("The retried job did not record a new entry".to_string()))?;
+    let linked = st
+        .job_ledger
+        .link_retry(&newest.id, &id)
+        .await
+        .unwrap_or(newest);
+    Ok(linked)
+}
+
+#[tauri::command]
 pub async fn connect_drive(
     state: State<'_, Arc<AppState>>,
 ) -> Result<DriveConnectionState, CommandError> {

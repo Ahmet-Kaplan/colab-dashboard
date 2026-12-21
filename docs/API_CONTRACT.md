@@ -214,3 +214,34 @@ type MachinesSnapshot = {
 - `stop_machine({ machineId, accountId?: string | null })` only stops machines owned by the active account. A non-active `accountId`, or a target found under another account, is rejected as read-only; direct IPC calls cannot bypass the read-only rule. On success it refreshes listings and returns the new snapshot.
 - `probe_machine_load()` samples every cached machine with a valid endpoint, grouping helper calls by owning account and authenticating each helper with that account's context. Partial helper failures mark only the failed group's machines with load errors; all-groups failure returns an error.
 - Only active-account machines are offered for service deployment (`adopt_machine_for_service`) and automatic spare-machine release (`on_sessions_listed`). The credit section (`usage`, `get_usage_history`, machine request panel) stays scoped to the active account; the Machines page filter never changes those.
+
+## Jobs, history, insights and backup (MON / CDX)
+
+Tauri commands (all registered in `lib.rs`):
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `list_jobs` | — | `JobInfo[]` for the active account's machines |
+| `get_job_log` | `path`, `lines?` (1..=5000, default 300) | `string[]`; paths outside `job_log_dirs` fail with `JOB_PATH_NOT_ALLOWED` |
+| `get_job_metrics` | `path`, `points?` (2..=1000, default 200) | `MetricSeries[]` from the last 4 MB of the log |
+| `get_insights` | — | `Insights` (schema 1): `spend`, `runway`, `machines`, `idle_cost_cu`, `machine_hours_7d`, `runs`, `jobs`, `attention[]`, `thresholds` |
+| `list_session_history` | `session`, `limit?` | `HistoryEvent[]`, oldest first |
+| `get_recent_activity` | `limit?` | `ActivityEntry[]`, newest first |
+| `list_jobs_ledger` | `status?`, `search?`, `limit?` | `JobRecord[]` newest first |
+| `retry_job` | `id` | new `JobRecord` linked with `retry_of`; only unsuccessful `service_start`/`service_stop` jobs |
+| `export_backup` | — | path of the written backup file |
+| `import_backup` | `path` | `BackupSummary` |
+
+`JobInfo`: `name, path, session, size, mtime, silent_s, stalled, state (failed|stalled|running|finished|quiet), progress, eta_s, speed, metrics[{name,value}], last_error`.
+
+`Insights.attention[]`: `severity (critical|warning)`, `kind (orphan|runway|idle|stalled|failed)`, `subject`, `message`, `command`, optional `machine_id`, `session`, `path`.
+
+`JobRecord` (ledger): `id, kind, status (queued|running|succeeded|failed|cancelled|interrupted|needs_attention), service, request, effective_params, stage, progress, error, created_at, updated_at, retry_of, request_key, events[{seq,ts,stage,message}]`.
+
+### Terminal status report (`colab-dashboard status --json`)
+
+`schema: 1`, `generated_at`, `source: "direct"`, `colab { enabled, ok, error }`, `compute_units { balance, rate_per_hour }`, `runway { hours, empty_at }`, `spend { today, "7d", "30d", measured_since }`, `machines[] { name, endpoint, hardware, uptime_s, idle_s, rate_per_hour, rate_estimated, cost_cu, idle_cost_cu }`, `jobs[]`, `runs { "24h": {ok,failed}, "7d": {ok,failed} }`, `machine_hours_7d`, `attention[]`, `thresholds { idle_minutes, stall_minutes, runway_hours }`. New fields may be added; existing ones are never renamed or removed. Exit codes: `0` ok, `2` usage error, `3` attention needed with `--exit-code`.
+
+### New error codes (append-only)
+
+`JOB_PATH_NOT_ALLOWED` (message prefix "Job log path is not inside the configured job log folders"), `BACKUP_INVALID` ("Backup file is invalid"), `EXTERNAL_ENDPOINT_INVALID` ("External endpoint is invalid", reserved for CDX-5).

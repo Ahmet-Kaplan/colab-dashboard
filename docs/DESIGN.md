@@ -39,3 +39,9 @@ Name the repository in the trash confirmation and warn that the next start may d
 - Put the account filter in the machines toolbar beside Live load and Refresh (use `DarkSelect`, hidden when fewer than two accounts). Options show account label/email with an active tag on the active account and a count badge; "All accounts" shows the total active machine count.
 - In the All-accounts view show a muted account badge on each card so ownership is clear. Do not aggregate credits across accounts; the credit card remains active-account scoped.
 - Non-active account machines are read-only: show a muted lock/label instead of a Stop button and expose the reason in the tooltip. Only the active account's cards use the destructive Stop button.
+
+## Monitoring surfaces
+
+- Attention items use a left border stripe (rose for critical, amber for warning) with a small uppercase badge; the panel sits above the quick-launch bar on the dashboard and shows a single green "Nothing needs attention." line when empty.
+- Job state badges reuse the palette: failed/rose, stalled/amber, running/sky, finished/emerald, quiet/neutral. Estimated per-machine costs always keep the `≈` marker and the localized "estimated" label.
+- The command palette is a centred modal (max 560 px) with grouped page entries and a muted hint line.

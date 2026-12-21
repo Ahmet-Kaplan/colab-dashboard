@@ -206,3 +206,14 @@ Known gap: the pins were validated with `pip install --dry-run` only, not on a r
 SSH tunnels and CLI helpers are spawned in their own process group. On Linux each child also gets
 `PR_SET_PDEATHSIG(SIGTERM)`, so a tunnel does not outlive the app when it dies without running its
 cleanup (display connection lost, crash, SIGKILL, OOM kill).
+
+## Alert thresholds and job log folders
+
+`config.json` accepts four optional keys; missing or unusable values are normalized back to the defaults:
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `idle_alert_minutes` | `30` | `0` falls back to 30 |
+| `stall_alert_minutes` | `15` | `0` falls back to 15 |
+| `runway_alert_hours` | `12` | non-finite/≤0 falls back to 12, capped at 8760 |
+| `job_log_dirs` | `["~/colab-runs"]` | trimmed, deduplicated; an empty list falls back to the default |

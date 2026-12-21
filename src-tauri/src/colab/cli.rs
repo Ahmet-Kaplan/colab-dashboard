@@ -1331,6 +1331,14 @@ async fn list_sessions_with_auth(
     list_sessions_with_auth_and_pgids(auth, None).await
 }
 
+/// Lists live sessions for an explicit account context (or the default CLI context for `None`).
+/// Used by the terminal `status` command, which has no `AppState`.
+pub async fn list_sessions_for_context(
+    auth: Option<&ColabAccountContext>,
+) -> Result<Vec<LiveSessionInfo>, String> {
+    list_sessions_with_auth_and_pgids(auth, None).await
+}
+
 pub(super) async fn list_sessions_with_auth_and_pgids(
     auth: Option<&ColabAccountContext>,
     pgids: Option<PgidRegistry>,

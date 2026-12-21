@@ -219,6 +219,22 @@ fn default_provision_retry_cooldown_secs() -> u64 {
     30
 }
 
+fn default_idle_alert_minutes() -> u32 {
+    30
+}
+
+fn default_stall_alert_minutes() -> u32 {
+    15
+}
+
+fn default_runway_alert_hours() -> f64 {
+    12.0
+}
+
+fn default_job_log_dirs() -> Vec<String> {
+    vec!["~/colab-runs".to_string()]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceConfig {
     pub selected_model_id: String,
@@ -465,6 +481,18 @@ pub struct AppConfig {
     pub daily_cu_limit: Option<f64>,
     #[serde(default)]
     pub session_cu_limit: Option<f64>,
+    /// A machine that has been idle at least this long is listed in "needs attention".
+    #[serde(default = "default_idle_alert_minutes")]
+    pub idle_alert_minutes: u32,
+    /// A running job whose log has been silent at least this long is listed as stalled.
+    #[serde(default = "default_stall_alert_minutes")]
+    pub stall_alert_minutes: u32,
+    /// Compute units that run out within this many hours raise a critical alert.
+    #[serde(default = "default_runway_alert_hours")]
+    pub runway_alert_hours: f64,
+    /// Folders whose `.log`, `.out` and `.err` files are tracked on the Jobs page.
+    #[serde(default = "default_job_log_dirs")]
+    pub job_log_dirs: Vec<String>,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default)]
@@ -515,6 +543,10 @@ impl Default for AppConfig {
             drive_client_secret: None,
             daily_cu_limit: None,
             session_cu_limit: None,
+            idle_alert_minutes: default_idle_alert_minutes(),
+            stall_alert_minutes: default_stall_alert_minutes(),
+            runway_alert_hours: default_runway_alert_hours(),
+            job_log_dirs: default_job_log_dirs(),
             language: default_language(),
             tutorial_completed: false,
             onboarding_dismissed: false,
@@ -639,6 +671,30 @@ impl AppConfig {
                 *limit = None;
             }
         }
+        // Alert thresholds and job log folders: unusable values fall back to the defaults so
+        // the attention panel and the Jobs page always have a working configuration.
+        if self.idle_alert_minutes == 0 {
+            self.idle_alert_minutes = default_idle_alert_minutes();
+        }
+        if self.stall_alert_minutes == 0 {
+            self.stall_alert_minutes = default_stall_alert_minutes();
+        }
+        if !(self.runway_alert_hours.is_finite() && self.runway_alert_hours > 0.0) {
+            self.runway_alert_hours = default_runway_alert_hours();
+        }
+        self.runway_alert_hours = self.runway_alert_hours.min(8760.0);
+        let mut dirs: Vec<String> = Vec::new();
+        for dir in &self.job_log_dirs {
+            let trimmed = dir.trim();
+            if !trimmed.is_empty() && !dirs.iter().any(|d| d == trimmed) {
+                dirs.push(trimmed.to_string());
+            }
+        }
+        self.job_log_dirs = if dirs.is_empty() {
+            default_job_log_dirs()
+        } else {
+            dirs
+        };
         if self.api_port == 0 {
             self.api_port = default_api_port();
         }
@@ -2130,5 +2186,47 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_alert_thresholds_and_job_log_dirs() {
+        let mut cfg = AppConfig {
+            idle_alert_minutes: 0,
+            stall_alert_minutes: 0,
+            runway_alert_hours: f64::NAN,
+            job_log_dirs: vec![
+                "  ".to_string(),
+                " ~/colab-runs ".to_string(),
+                "~/colab-runs".to_string(),
+                "~/more-runs".to_string(),
+            ],
+            ..Default::default()
+        };
+        cfg.normalize();
+        assert_eq!(cfg.idle_alert_minutes, 30);
+        assert_eq!(cfg.stall_alert_minutes, 15);
+        assert_eq!(cfg.runway_alert_hours, 12.0);
+        assert_eq!(
+            cfg.job_log_dirs,
+            vec!["~/colab-runs".to_string(), "~/more-runs".to_string()]
+        );
+
+        let mut empty = AppConfig {
+            job_log_dirs: Vec::new(),
+            runway_alert_hours: -3.0,
+            ..Default::default()
+        };
+        empty.normalize();
+        assert_eq!(empty.job_log_dirs, vec!["~/colab-runs".to_string()]);
+        assert_eq!(empty.runway_alert_hours, 12.0);
+    }
+
+    #[test]
+    fn status_fields_deserialize_with_defaults_when_absent() {
+        let cfg: AppConfig = serde_json::from_str("{}").expect("an empty object must parse");
+        assert_eq!(cfg.idle_alert_minutes, 30);
+        assert_eq!(cfg.stall_alert_minutes, 15);
+        assert_eq!(cfg.runway_alert_hours, 12.0);
+        assert_eq!(cfg.job_log_dirs, vec!["~/colab-runs".to_string()]);
     }
 }

@@ -25,3 +25,9 @@ Prevents WebKit2GTK `<audio>` aborts on Linux when GStreamer plugins are absent:
 
 - **In-WebView `<audio>`:** GStreamer `gst-plugins-good` providing `autoaudiosink` (`libgstautodetect.so`) and `wavparse` (`libgstwavparse.so`), probed via `gst-inspect-1.0` (falls back to plugin directory `.so` scan).
 - **Native out-of-process fallback players:** `pw-play`, `paplay`, `ffplay`, `mpv`, `aplay` (WAV order); `ffplay`, `mpv`, `pw-play`, `paplay` (MP3 order).
+
+## Backend crates added by the monitoring features
+
+| Crate | Used by | Purpose |
+| --- | --- | --- |
+| `regex` | `src-tauri/src/jobs.rs` | Job log parsing (tqdm/step progress, metric key-values, error/fatal detection) |

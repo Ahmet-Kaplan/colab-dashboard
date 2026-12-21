@@ -35,11 +35,14 @@ import {
   ChatPlayground,
   DriveCachePage,
   FluxPlayground,
+  JobsPage,
   MachinesPage,
   ModelsPage,
   RouterPage,
   TtsPlayground,
 } from './app/lazyViews';
+import { AttentionPanel } from './components/AttentionPanel';
+import { CommandPalette } from './components/CommandPalette';
 import {
   DashboardConsole,
   LiveLogsPage,
@@ -78,6 +81,14 @@ export { TOAST_DURATION_MS } from './app/useToast';
 
 export const App: React.FC = () => {
   const [view, setView] = useState<ViewId>('dashboard');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(() => {
+    try {
+      return window.localStorage.getItem('colab-dashboard.sidebar-hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [speechLanguage, setSpeechLanguage] = useState<string>();
   const viewRef = useRef<ViewId>(view);
   viewRef.current = view;
@@ -90,6 +101,49 @@ export const App: React.FC = () => {
     if (next === 'settings') setSettingsRequest(null);
     setView(next);
   };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (mod && key === 'b') {
+        e.preventDefault();
+        setSidebarHidden((prev) => {
+          const next = !prev;
+          try {
+            window.localStorage.setItem('colab-dashboard.sidebar-hidden', next ? '1' : '0');
+          } catch {
+            /* storage may be unavailable; the toggle still works for this session */
+          }
+          return next;
+        });
+        return;
+      }
+      if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        return;
+      }
+      if (e.key === '/' && !mod) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        const typing =
+          tag === 'input' || tag === 'textarea' || target?.isContentEditable === true;
+        if (typing) return;
+        const search = document.querySelector<HTMLInputElement>('[data-search-input]');
+        if (search) {
+          e.preventDefault();
+          search.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const { toast, showToast, dismissToast } = useToast();
   const toastRegionRef = useRef<HTMLDivElement>(null);
   useToastAvoidance(toastRegionRef, toast);
@@ -197,6 +251,7 @@ export const App: React.FC = () => {
         tab === 'router' ||
         tab === 'mcp' ||
         tab === 'logs' ||
+        tab === 'jobs' ||
         tab === 'settings'
       ) {
         navigate(tab);
@@ -528,7 +583,7 @@ export const App: React.FC = () => {
   const activeAccountId = state.active_account_id ?? null;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarHidden ? 'sidebar-hidden' : ''}`}>
       <Sidebar
         view={view}
         services={state.services}
@@ -590,6 +645,13 @@ export const App: React.FC = () => {
               <div className="section-header">
                 <h2>{t.dashboard.title}</h2>
               </div>
+
+              <AttentionPanel
+                t={t}
+                refreshToken={`${activeVmCount}:${state.usage.last_updated_at ?? ''}`}
+                onOpenJobs={() => navigate('jobs')}
+                onOpenMachines={() => navigate('machines')}
+              />
 
               <QuickLaunchBar
                 t={t}
@@ -751,6 +813,8 @@ export const App: React.FC = () => {
               />
             )}
 
+            {view === 'jobs' && <JobsPage t={t} onToast={showToast} />}
+
             {view === 'machines' && (
               <MachinesPage
                 t={t}
@@ -865,6 +929,27 @@ export const App: React.FC = () => {
           </ViewErrorBoundary>
         </main>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        t={t}
+        pages={[
+          { id: 'dashboard', label: t.nav.dashboard },
+          { id: 'chat', label: t.nav.chat },
+          { id: 'flux', label: t.nav.flux },
+          { id: 'tts', label: t.nav.tts },
+          { id: 'machines', label: t.nav.machines },
+          { id: 'models', label: t.nav.models },
+          { id: 'driveCache', label: t.nav.driveCache },
+          { id: 'jobs', label: t.nav.jobs },
+          { id: 'router', label: t.nav.router },
+          { id: 'mcp', label: t.nav.mcp },
+          { id: 'logs', label: t.nav.logs },
+          { id: 'settings', label: t.nav.settings },
+        ]}
+        onNavigate={navigate}
+        onClose={() => setPaletteOpen(false)}
+      />
 
       <SnippetsDrawer
         open={snippetsOpen}

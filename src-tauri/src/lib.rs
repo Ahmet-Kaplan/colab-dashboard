@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod anthropic;
 pub mod api;
 pub mod audio_playback;
+pub mod backup;
 pub mod blender_cli;
 pub mod blender_gateway;
 pub mod chats;
@@ -16,10 +17,15 @@ pub mod notifications;
 pub mod process;
 pub mod skills;
 pub mod state;
+pub mod status_cli;
 pub mod tray;
 pub mod env_check;
 pub mod errors;
 pub mod gateway;
+pub mod history;
+pub mod insights;
+pub mod job_ledger;
+pub mod jobs;
 pub mod updater;
 pub mod usage_history;
 pub mod watchdog;
@@ -39,8 +45,10 @@ static EXIT_CLEANUP_STATE: OnceLock<Arc<AppState>> = OnceLock::new();
 pub(crate) const SSE_WAKE_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 const APP_ICON_PNG_512: &[u8] = include_bytes!("../icons/icon.png");
+#[cfg(target_os = "linux")]
 const APP_ICON_PNG_256: &[u8] = include_bytes!("../icons/128x128@2x.png");
 const APP_ICON_PNG_128: &[u8] = include_bytes!("../icons/128x128.png");
+#[cfg(target_os = "linux")]
 const APP_ICON_PNG_32: &[u8] = include_bytes!("../icons/32x32.png");
 
 #[cfg(target_os = "linux")]
@@ -474,6 +482,8 @@ pub fn run() {
                 init_state.set_app_handle(handle).await;
                 api::spawn_api_server(Arc::clone(&init_state));
                 watchdog::spawn_watchdog(Arc::clone(&init_state));
+                notifications::spawn_attention_monitor(Arc::clone(&init_state));
+                let _ = init_state.job_ledger.recover_interrupted().await;
 
                 // Auto-load CU balance on startup (and auto-import active CLI account if accounts list is empty)
                 let startup_usage_state = Arc::clone(&init_state);
@@ -670,6 +680,16 @@ pub fn run() {
             commands::cancel_machine_request,
             commands::probe_machine_load,
             commands::get_usage_history,
+            commands::list_jobs,
+            commands::get_job_log,
+            commands::get_job_metrics,
+            commands::get_insights,
+            commands::list_session_history,
+            commands::get_recent_activity,
+            commands::export_backup,
+            commands::import_backup,
+            commands::list_jobs_ledger,
+            commands::retry_job,
             commands::check_for_updates,
             commands::get_cached_update_status,
             commands::install_update,

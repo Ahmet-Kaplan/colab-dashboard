@@ -1022,6 +1022,22 @@ pub(super) async fn stop_service_inner_with_reason(
     refresh_usage: bool,
     reason: PreStopReason,
 ) -> Result<(), String> {
+    let request = serde_json::json!({
+        "service": service.as_str(),
+        "reason": format!("{reason:?}"),
+    });
+    crate::job_ledger::record_service_action(state, "service_stop", service, request, || {
+        stop_service_inner_with_reason_unlogged(state, service, refresh_usage, reason)
+    })
+    .await
+}
+
+async fn stop_service_inner_with_reason_unlogged(
+    state: &Arc<AppState>,
+    service: ServiceId,
+    refresh_usage: bool,
+    reason: PreStopReason,
+) -> Result<(), String> {
     let (prev, prev_stage) = {
         let mut services = state.services.write().await;
         if let Some(rt) = services.get_mut(&service) {

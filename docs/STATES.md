@@ -69,3 +69,10 @@ Both **Stop all VMs** and **Quit** bring the main window forward for confirmatio
 - Only machines whose `account_id` equals the active account (`null === null` in legacy mode) show **Stop**. Other accounts' cards are read-only with a localized read-only marker; the backend rejects non-active stops as well.
 - Account switch (`activeAccountId` prop change) triggers an immediate `listMachines(true)` and reloads `get_usage_history`, clears any open stop confirmation and updates stop permissions. `usage-updated` events for a different account than the snapshot are ignored.
 - Dashboard `useMachinesList` and `TrayDetailView` derive their rows from the same multi-account snapshot but filter to the active account. The tray backend does the same for its summary.
+
+## Jobs page, attention panel, palette (MON / CDX)
+
+- **JobsPage**: `tab` is `logs | sessions | history`; the log list polls `list_jobs` + `get_insights` every 3 s only while the tab is active and `document.visibilityState === 'visible'`. Selecting a job loads its last 300 lines and metric series; the Sessions tab loads session names from recent activity and the selected session's events; the History tab queries the ledger (filter all/failed) and a Retry button disables while `retry_job` runs.
+- **AttentionPanel**: fetches `get_insights` on mount, on `refreshToken` changes and every 30 s while visible; copy feedback uses `useCopyFeedback` keyed per item.
+- **CommandPalette**: opened by Ctrl/⌘+K or closed with Esc; on open it loads machines (`list_machines` without refresh) and log jobs once; ArrowUp/Down/Enter move and select; focus is trapped with `useModalFocus`. Sidebar visibility is persisted in `localStorage['colab-dashboard.sidebar-hidden']`.
+- **Settings → Alerts**: draft config carries `idle_alert_minutes`, `stall_alert_minutes`, `runway_alert_hours` and `job_log_dirs`; backup actions are local state (path, status message) and do not touch the draft.

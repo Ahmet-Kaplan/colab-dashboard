@@ -114,6 +114,12 @@ pub enum ErrorCode {
     HfRepoNotFound,
     /// Checking Hugging Face access failed due to a transient network, timeout, or server error.
     HfPreflightFailed,
+    /// A job log path was requested that is not inside the configured job log folders.
+    JobPathNotAllowed,
+    /// A backup file could not be parsed or has an unsupported layout.
+    BackupInvalid,
+    /// An external endpoint configuration is invalid (URL, kind or model id).
+    ExternalEndpointInvalid,
     /// No specific code applies; the UI shows the (sanitized) message.
     Unknown,
 }
@@ -168,6 +174,9 @@ impl ErrorCode {
             Self::HfAccessDenied => "HF_ACCESS_DENIED",
             Self::HfRepoNotFound => "HF_REPO_NOT_FOUND",
             Self::HfPreflightFailed => "HF_PREFLIGHT_FAILED",
+            Self::JobPathNotAllowed => "JOB_PATH_NOT_ALLOWED",
+            Self::BackupInvalid => "BACKUP_INVALID",
+            Self::ExternalEndpointInvalid => "EXTERNAL_ENDPOINT_INVALID",
             Self::Unknown => "UNKNOWN",
         }
     }
@@ -346,6 +355,15 @@ impl ErrorCode {
         if has("timed out") || contains_timeout_word(&lower) {
             return Self::Timeout;
         }
+        if starts(JOB_PATH_NOT_ALLOWED_PREFIX) {
+            return Self::JobPathNotAllowed;
+        }
+        if starts(BACKUP_INVALID_PREFIX) {
+            return Self::BackupInvalid;
+        }
+        if starts(EXTERNAL_ENDPOINT_INVALID_PREFIX) {
+            return Self::ExternalEndpointInvalid;
+        }
         Self::Unknown
     }
 }
@@ -411,6 +429,10 @@ pub(crate) const OAUTH_CONFIG_MISSING_PREFIX: &str = "OAuth client config";
 /// Prefix of the error returned when there is no google-colab-cli sign-in to import.
 pub(crate) const CLI_TOKEN_MISSING_PREFIX: &str = "No existing google-colab-cli OAuth token";
 /// Error returned when a custom model has no id or Hugging Face repo.
+pub(crate) const JOB_PATH_NOT_ALLOWED_PREFIX: &str = "Job log path is not inside the configured job log folders";
+pub(crate) const BACKUP_INVALID_PREFIX: &str = "Backup file is invalid";
+pub(crate) const EXTERNAL_ENDPOINT_INVALID_PREFIX: &str = "External endpoint is invalid";
+
 pub(crate) const MODEL_INVALID_MESSAGE: &str = "Model `id` and `hf_repo` are required.";
 pub(crate) const MODEL_INVALID_PREFIX: &str = "Model `id` and `hf_repo` are required";
 pub(crate) const MODEL_NOT_FOUND_PREFIX: &str = "Custom model `";
@@ -641,6 +663,9 @@ mod tests {
             ErrorCode::HfAccessDenied,
             ErrorCode::HfRepoNotFound,
             ErrorCode::HfPreflightFailed,
+            ErrorCode::JobPathNotAllowed,
+            ErrorCode::BackupInvalid,
+            ErrorCode::ExternalEndpointInvalid,
             ErrorCode::Unknown,
         ];
         for c in all {

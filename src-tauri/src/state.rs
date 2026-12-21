@@ -668,6 +668,8 @@ pub struct AppState {
     pub drive_token_refresh_lock: Mutex<()>,
     pub switch_account_lock: Mutex<()>,
     pub usage_history: crate::usage_history::UsageHistoryStore,
+    /// Persistent job ledger (CDX-1): history of service/image actions with staged events.
+    pub job_ledger: crate::job_ledger::JobLedger,
     pub machines: Mutex<crate::machines::MachinesCache>,
     pub machine_probe_lock: Mutex<()>,
     /// The "request a machine" search (see `colab::machine_request`).
@@ -851,6 +853,7 @@ impl AppState {
         let usage_history = crate::usage_history::UsageHistoryStore::new(
             accounts_store.root_dir().map(|r| r.join("usage_history")),
         );
+        let job_ledger = crate::job_ledger::JobLedger::new(crate::job_ledger::default_ledger_root());
         let initial_drive = DriveConnectionState::from_config(&config);
         let http_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
@@ -899,6 +902,7 @@ impl AppState {
             drive_token_refresh_lock: Mutex::new(()),
             switch_account_lock: Mutex::new(()),
             usage_history,
+            job_ledger,
             machines: Mutex::new(crate::machines::MachinesCache::default()),
             machine_probe_lock: Mutex::new(()),
             machine_request: std::sync::Mutex::new(Default::default()),

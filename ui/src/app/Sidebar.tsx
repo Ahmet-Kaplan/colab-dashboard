@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Plug,
   Route,
+  Activity,
   Server,
   Settings,
   Volume2,
@@ -20,7 +21,7 @@ import { isTauriEnv } from '../api/tauri';
 import type { ValueStore } from '../store/valueStore';
 import { McpAttentionBadge } from './LiveFeedViews';
 
-export type ViewId = TourSectionId | 'router' | 'machines' | 'models' | 'driveCache';
+export type ViewId = TourSectionId | 'router' | 'machines' | 'models' | 'driveCache' | 'jobs';
 
 interface SidebarProps {
   view: ViewId;
@@ -147,6 +148,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {activeAssignments > 0 && (
           <span className="nav-count">{activeAssignments}</span>
         )}
+      </button>
+
+      <button
+        type="button"
+        className={`nav-item ${view === 'jobs' ? 'active' : ''}`}
+        aria-current={view === 'jobs' ? 'page' : undefined}
+        data-testid="nav-jobs"
+        onClick={() => onNavigate('jobs')}
+      >
+        <Activity size={16} />
+        <span>{t.nav.jobs}</span>
       </button>
 
       <button

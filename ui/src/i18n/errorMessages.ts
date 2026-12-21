@@ -51,10 +51,16 @@ const CODE_MESSAGES: Record<Exclude<BackendErrorCode, 'UNKNOWN'>, ErrorKey> = {
   HF_ACCESS_DENIED: 'hfAccessDenied',
   HF_REPO_NOT_FOUND: 'hfRepoNotFound',
   HF_PREFLIGHT_FAILED: 'hfPreflightFailed',
+  JOB_PATH_NOT_ALLOWED: 'jobPathNotAllowed',
+  BACKUP_INVALID: 'backupInvalid',
+  EXTERNAL_ENDPOINT_INVALID: 'externalEndpointInvalid',
 };
 
 /** Message prefixes of the Blender/skill/CLI-shim/HF errors (`*_PREFIX` in errors.rs), lower-cased. */
 const PREFIX_MESSAGES: ReadonlyArray<readonly [string, ErrorKey]> = [
+  ['job log path is not inside the configured job log folders', 'jobPathNotAllowed'],
+  ['backup file is invalid', 'backupInvalid'],
+  ['external endpoint is invalid', 'externalEndpointInvalid'],
   ['blender model not allowed', 'blenderModelNotAllowed'],
   ['blender gpu mismatch', 'blenderGpuMismatch'],
   ['google drive is not mounted', 'driveNotMounted'],
