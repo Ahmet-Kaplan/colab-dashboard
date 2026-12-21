@@ -424,10 +424,12 @@ mod tests {
     fn sync_strips_secrets_from_config_and_hydrate_restores_them() {
         let dir = temp_dir("sync");
         let store = SecretsStore::with_file_backend(&dir);
-        let mut cfg = AppConfig::default();
-        cfg.api_key = Some("sk-colab-router".to_string());
-        cfg.hf_token = Some("hf_secret_value".to_string());
-        cfg.drive_client_secret = Some("GOCSPX-drive".to_string());
+        let cfg = AppConfig {
+            api_key: Some("sk-colab-router".to_string()),
+            hf_token: Some("hf_secret_value".to_string()),
+            drive_client_secret: Some("GOCSPX-drive".to_string()),
+            ..Default::default()
+        };
         store.sync_config_secrets(&cfg).unwrap();
 
         let mut cleared = AppConfig::default();

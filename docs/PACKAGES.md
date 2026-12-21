@@ -31,3 +31,5 @@ Prevents WebKit2GTK `<audio>` aborts on Linux when GStreamer plugins are absent:
 | Crate | Used by | Purpose |
 | --- | --- | --- |
 | `regex` | `src-tauri/src/jobs.rs` | Job log parsing (tqdm/step progress, metric key-values, error/fatal detection) |
+
+| `keyring` (v3, platform features) | `src-tauri/src/secrets.rs` | OS keychain storage for the app's own secrets (macOS Keychain, Windows Credential Manager, Linux Secret Service). When the keychain is unavailable the store falls back to a private 0600 `secrets.json` next to `config.json`. |

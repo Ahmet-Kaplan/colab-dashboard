@@ -245,3 +245,28 @@ Tauri commands (all registered in `lib.rs`):
 ### New error codes (append-only)
 
 `JOB_PATH_NOT_ALLOWED` (message prefix "Job log path is not inside the configured job log folders"), `BACKUP_INVALID` ("Backup file is invalid"), `EXTERNAL_ENDPOINT_INVALID` ("External endpoint is invalid", reserved for CDX-5).
+
+## API keys (CDX-3)
+
+Tauri commands:
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `get_api_keys_status` | — | `ApiKeysStatus` (masked values only) |
+| `rotate_router_api_key` | — | `RotatedApiKey` (full key returned once; old key 401 immediately on new requests) |
+| `rotate_service_api_key` | `service`: `qwen_vl` / `flux` / `tts_tr` | `RotatedApiKey` |
+| `revoke_service_api_key` | `service` | `ApiKeysStatus` |
+| `set_service_api_keys_enabled` | `enabled: boolean` | `ApiKeysStatus` |
+
+`ApiKeysStatus`: `backend` (`"keyring"` | `"file"`), `keyring_available`, `service_keys_enabled`, `legacy: ApiKeyInfo`, `services: Record<string, ApiKeyInfo>` (non-blender services).
+
+`ApiKeyInfo`: `configured`, `masked` (prefix…suffix), `fingerprint` (SHA-256 prefix), `created_at`, `last_used_at` (Unix seconds or `null`).
+
+`RotatedApiKey`: `key` (full value, shown once), `service` (`null` for the router key), `info: ApiKeyInfo`.
+
+Auth rules for `/openai/v1/*`, `/v1/*`, `/anthropic/v1/*`:
+
+- The legacy `api_key` (router key) is accepted on every protected route; clearing it disables auth as before.
+- With `service_api_keys.enabled` (default true), a service key is accepted only on that service's routes: chat completions, Anthropic messages and count-tokens → `qwen_vl`; image generations → `flux`; audio speech → `tts_tr`.
+- `/models`, `/voices`, `/services/status` accept the legacy key or any configured service key. `/mcp` accepts only the legacy key.
+- A service key used on a different service's route returns 401 `invalid_api_key`; rotation/revocation takes effect for subsequent requests.

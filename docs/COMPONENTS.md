@@ -38,4 +38,5 @@ The hierarchy below describes the existing React components and the controls the
 - **`AttentionPanel`** (`ui/src/components/AttentionPanel.tsx`): dashboard card listing attention items (critical first) with kind label, message, copyable command and a link to Jobs or Machines.
 - **`CommandPalette`** (`ui/src/components/CommandPalette.tsx`): modal search over pages, machines and jobs.
 - **`AlertsSection`** (`ui/src/components/settings/AlertsSection.tsx`): threshold NumberFields, job folder list editor and backup export/restore.
+- **`ApiKeysSection`** (`ui/src/components/settings/ApiKeysSection.tsx`): backend status line, per-service key toggle, masked legacy and service key rows (fingerprint, created, last used), rotate/revoke buttons and the one-time new-key readout with copy action.
 - **`MetricChart`** (inside JobsPage): dependency-free SVG polyline for one metric series.

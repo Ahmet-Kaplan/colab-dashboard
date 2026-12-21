@@ -217,3 +217,13 @@ cleanup (display connection lost, crash, SIGKILL, OOM kill).
 | `stall_alert_minutes` | `15` | `0` falls back to 15 |
 | `runway_alert_hours` | `12` | non-finite/≤0 falls back to 12, capped at 8760 |
 | `job_log_dirs` | `["~/colab-runs"]` | trimmed, deduplicated; an empty list falls back to the default |
+
+## Secrets storage and per-service API keys (CDX-3)
+
+`api_key`, `hf_token`, `drive_client_secret` and per-service keys are never written to `config.json`.
+
+- **Backend**: the OS keychain via `keyring` (macOS Keychain, Windows Credential Manager, Linux Secret Service). If the keychain cannot be reached, the app falls back to a private atomic `secrets.json` (0600, in the app config directory next to `config.json`). Set `COLAB_DASHBOARD_SECRETS_BACKEND=file` to force the file fallback (unit tests always use it), or `keyring` to require the keychain.
+- **Migration**: on startup, legacy plaintext `api_key` / `hf_token` / `drive_client_secret` in `config.json` are copied into the store and removed from the file. Loading hydrates them back into memory; a field explicitly written as `null`/empty in `config.json` is treated as cleared and is not restored from the store.
+- **Per-service keys**: stored under `svc_key:<service>` for `qwen_vl`, `flux`, `tts_tr`; `config.service_api_keys.enabled` (default `true`) toggles whether they are accepted by the router. Blender keeps its own `blender_api_key` file and gateway auth.
+- **Metadata**: `secrets_meta.json` stores only creation and last-used timestamps, never key values. Status IPC exposes masked prefix/suffix and a SHA-256 fingerprint only; rotation returns the new key once.
+- **Not moved**: `accounts/`, `sessions.json`, `drive_oauth.json` and `blender_api_key` stay file-based because `google-colab-cli` and the Blender worker read them directly.

@@ -45,3 +45,11 @@ Name the repository in the trash confirmation and warn that the next start may d
 - Attention items use a left border stripe (rose for critical, amber for warning) with a small uppercase badge; the panel sits above the quick-launch bar on the dashboard and shows a single green "Nothing needs attention." line when empty.
 - Job state badges reuse the palette: failed/rose, stalled/amber, running/sky, finished/emerald, quiet/neutral. Estimated per-machine costs always keep the `≈` marker and the localized "estimated" label.
 - The command palette is a centred modal (max 560 px) with grouped page entries and a muted hint line.
+
+## API keys
+
+- Keep API key management in a separate card under Settings → API and MCP, below the router endpoints and legacy key editor. Show the storage backend once at the top (keychain vs private file fallback) and never show a full existing key after its creation moment.
+- Rows show the service name (or "Router API key"), masked value (`prefix…suffix`), fingerprint, created and last-used timestamps, and compact icon buttons: rotate (RefreshCw) and revoke (Trash2, disabled when no key exists).
+- A rotated key appears once in a monospaced read-only field with a copy button and an explicit warning; no confirmation dialog is needed for rotation, but revoking a key removes it immediately.
+- The per-service toggle sits above the rows with a one-line explanation that service keys are scoped to their own routes while the legacy router key keeps working everywhere.
+- RouterPage repeats only the Rotate action for the legacy router key beside Save, so users do not have to open Settings to replace an exposed key.

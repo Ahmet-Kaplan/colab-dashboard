@@ -76,3 +76,11 @@ Both **Stop all VMs** and **Quit** bring the main window forward for confirmatio
 - **AttentionPanel**: fetches `get_insights` on mount, on `refreshToken` changes and every 30 s while visible; copy feedback uses `useCopyFeedback` keyed per item.
 - **CommandPalette**: opened by Ctrl/⌘+K or closed with Esc; on open it loads machines (`list_machines` without refresh) and log jobs once; ArrowUp/Down/Enter move and select; focus is trapped with `useModalFocus`. Sidebar visibility is persisted in `localStorage['colab-dashboard.sidebar-hidden']`.
 - **Settings → Alerts**: draft config carries `idle_alert_minutes`, `stall_alert_minutes`, `runway_alert_hours` and `job_log_dirs`; backup actions are local state (path, status message) and do not touch the draft.
+
+## API keys state (CDX-3)
+
+- `ApiKeysSection` loads `ApiKeysStatus` on mount; loading is not blocking (`status === null` renders no masked rows yet). `error` holds the formatted backend error and clears on the next action.
+- `busy` holds `'toggle' | 'router' | <service>` while an IPC call runs and disables the toggle/rotate/revoke buttons. Failed calls leave the previous status and draft untouched.
+- The per-service toggle calls `set_service_api_keys_enabled`, stores the returned status and updates `draft.service_api_keys.enabled` so a later Settings save sends the same value.
+- Rotating either the router key or a service key sets `fresh` to the returned `RotatedApiKey`; the full key is shown once in a read-only field with a copy button and the warning copy, and cleared when another key is rotated or that service is revoked. Router rotation also updates `draft.api_key` and calls `onRouterKeyRotated` (Settings saves config, RouterPage calls `onSaveConfig`) so the App config reflects the live backend key.
+- `RouterPage` rotate button: `rotating` disables the button, `rotateError` surfaces failures inline, and success replaces the local key draft and shows the saved notice.
