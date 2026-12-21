@@ -41,6 +41,18 @@ impl Sandbox {
     fn xdg(&self) -> PathBuf {
         self.root.join("xdg")
     }
+    /// Mirrors `dirs::config_dir()` under the sandbox environment: macOS ignores
+    /// XDG_CONFIG_HOME and uses `~/Library/Application Support`.
+    fn config_dir(&self) -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            self.home().join("Library").join("Application Support").join("colab-dashboard")
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.xdg().join("colab-dashboard")
+        }
+    }
     fn cmd(&self, key: Option<&str>) -> Command {
         let mut c = Command::new(BIN);
         c.env_clear()
@@ -216,7 +228,7 @@ fn key_file_with_group_or_world_access_is_exit_3() {
 fn stored_key_file_is_used_on_loopback_but_never_sent_elsewhere() {
     use std::os::unix::fs::PermissionsExt;
     let sb = Sandbox::new("s4");
-    let dir = sb.xdg().join("colab-dashboard");
+    let dir = sb.config_dir();
     std::fs::create_dir_all(&dir).unwrap();
     let kf = dir.join("blender_api_key");
     std::fs::write(&kf, "sk-colab-stored\n").unwrap();

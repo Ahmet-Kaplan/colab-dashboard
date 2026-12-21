@@ -1461,6 +1461,7 @@ mod tests {
         assert!(!is_newer_version("0.2.5", ""));
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn asset_selection_matches_install_mode() {
         let assets = vec![

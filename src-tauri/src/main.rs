@@ -5,12 +5,10 @@ fn main() {
     let argv0 = all.next();
     let args: Vec<String> = all.collect();
 
-    // Blender CLI (`colab-blender ...` / `colab-dashboard blender ...`). Runs before `--mcp`
-    // and before Tauri / the single-instance lock; it never loads or writes the app config.
-    if let Some(rest) = colab_dashboard_lib::status_cli::dispatch_args(&args) {
-        std::process::exit(colab_dashboard_lib::status_cli::run(rest));
-    }
-
+    // Blender CLI (`colab-blender ...` / `colab-dashboard blender ...`). Runs before the
+    // status CLI, `--mcp` and Tauri / the single-instance lock; it never loads or writes the
+    // app config. It must precede `status_cli` so `colab-blender status` is not claimed by
+    // `colab-dashboard status`.
     let argv0_env = std::env::var("ARGV0").ok();
     if let Some(rest) = colab_dashboard_lib::blender_cli::dispatch_args(
         argv0.as_deref(),
@@ -19,6 +17,11 @@ fn main() {
     ) {
         colab_dashboard_lib::blender_cli::attach_parent_console();
         std::process::exit(colab_dashboard_lib::blender_cli::run(rest));
+    }
+
+    // Terminal status CLI (`colab-dashboard status` / `watch`).
+    if let Some(rest) = colab_dashboard_lib::status_cli::dispatch_args(&args) {
+        std::process::exit(colab_dashboard_lib::status_cli::run(rest));
     }
 
     if args.iter().any(|a| a == "--mcp") {
