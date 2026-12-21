@@ -238,6 +238,7 @@ export interface AppConfig {
   mcp_enabled?: boolean;
   mcp_port?: number;
   mcp_require_approval?: boolean;
+  service_api_keys?: ServiceApiKeysConfig;
   services: Record<ServiceId, ServiceConfig>;
   custom_models: ModelEntry[];
 }
@@ -838,4 +839,32 @@ export interface LedgerJob {
   retry_of: string | null;
   request_key: string | null;
   events: LedgerJobEvent[];
+}
+
+export interface ServiceApiKeysConfig {
+  enabled: boolean;
+}
+
+export type SecretsBackend = 'keyring' | 'file';
+
+export interface ApiKeyInfo {
+  configured: boolean;
+  masked: string | null;
+  fingerprint: string | null;
+  created_at: number | null;
+  last_used_at: number | null;
+}
+
+export interface ApiKeysStatus {
+  backend: SecretsBackend;
+  keyring_available: boolean;
+  service_keys_enabled: boolean;
+  legacy: ApiKeyInfo;
+  services: Record<string, ApiKeyInfo>;
+}
+
+export interface RotatedApiKey {
+  key: string;
+  service: string | null;
+  info: ApiKeyInfo;
 }

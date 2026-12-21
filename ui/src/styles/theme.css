@@ -6603,3 +6603,14 @@ select:focus-visible,
   font-size: 11px;
   color: var(--text-muted);
 }
+
+.api-key-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.api-key-row code {
+  color: var(--text-muted);
+}

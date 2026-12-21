@@ -42,6 +42,7 @@ import { AccountsSection } from './settings/AccountsSection';
 import { ModelsSection } from './settings/ModelsSection';
 import { UpdatesSection } from './settings/UpdatesSection';
 import { AlertsSection } from './settings/AlertsSection';
+import { ApiKeysSection } from './settings/ApiKeysSection';
 import { NumberField } from './settings/NumberField';
 
 const sections = ['general', 'access', 'accounts', 'models', 'api', 'alerts', 'updates'] as const;
@@ -231,6 +232,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setTimeout(() => setCopiedKey(false), 1600);
     } catch {
       // ignore
+    }
+  };
+
+  const handleRouterKeyRotated = async (key: string) => {
+    setDraft((prev) => ({ ...prev, api_key: key }));
+    try {
+      await onSaveConfig({ ...config, api_key: key });
+    } catch (err) {
+      setSaveError(formatUserError(err, t));
     }
   };
 
@@ -806,6 +816,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               />
             </div>
           </div>
+        </div>
+        <div className="settings-grid">
+          <ApiKeysSection
+            draft={draft}
+            setDraft={setDraft}
+            t={t}
+            onRouterKeyRotated={handleRouterKeyRotated}
+          />
         </div>
       </div>
 

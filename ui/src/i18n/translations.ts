@@ -806,6 +806,23 @@ export interface Translations {
     clearKey: string;
     showKey: string;
     hideKey: string;
+    apiKeys: {
+      title: string;
+      backendKeychain: string;
+      backendFile: string;
+      enableLabel: string;
+      enableHint: string;
+      legacyLabel: string;
+      rotate: string;
+      revoke: string;
+      noKey: string;
+      created: string;
+      lastUsed: string;
+      never: string;
+      newKeyWarning: string;
+      fingerprint: string;
+      serviceScoped: string;
+    };
     hfDriveSection: string;
     hfToken: string;
     hfTokenPlaceholder: string;
@@ -1958,6 +1975,23 @@ export const translations: Record<Language, Translations> = {
       clearKey: 'Temizle',
       showKey: 'Anahtarı göster',
       hideKey: 'Anahtarı gizle',
+      apiKeys: {
+        title: 'API anahtarları',
+        backendKeychain: 'Anahtarlar işletim sistemi anahtarlığında saklanıyor.',
+        backendFile: 'Anahtarlık kullanılamıyor; anahtarlar 0600 izinli özel bir dosyada saklanıyor.',
+        enableLabel: 'Servise özel anahtarları kabul et',
+        enableHint: 'Her servis anahtarı yalnız kendi uç noktalarında geçerlidir; genel router anahtarı her yerde çalışmaya devam eder.',
+        legacyLabel: 'Router API anahtarı (tüm servisler)',
+        rotate: 'Yenile',
+        revoke: 'İptal et',
+        noKey: 'Anahtar yok',
+        created: 'Oluşturuldu',
+        lastUsed: 'Son kullanım',
+        never: 'Hiç',
+        newKeyWarning: 'Bu anahtarı şimdi kopyalayın; yalnızca bir kez gösterilir.',
+        fingerprint: 'Parmak izi',
+        serviceScoped: 'Yalnız bu servisin uç noktalarında geçerli',
+      },
       hfDriveSection: 'Model erişimi',
       hfToken: 'Hugging Face erişim anahtarı',
       hfTokenPlaceholder: 'hf_...',
@@ -3136,6 +3170,23 @@ export const translations: Record<Language, Translations> = {
       clearKey: 'Clear',
       showKey: 'Show key',
       hideKey: 'Hide key',
+      apiKeys: {
+        title: 'API keys',
+        backendKeychain: 'Keys are stored in the OS keychain.',
+        backendFile: 'Keychain unavailable; keys are stored in a private 0600 file.',
+        enableLabel: 'Accept per-service API keys',
+        enableHint: 'Each service key works only on its own routes; the global router key keeps working everywhere.',
+        legacyLabel: 'Router API key (all services)',
+        rotate: 'Rotate',
+        revoke: 'Revoke',
+        noKey: 'No key',
+        created: 'Created',
+        lastUsed: 'Last used',
+        never: 'Never',
+        newKeyWarning: 'Copy this key now; it is shown only once.',
+        fingerprint: 'Fingerprint',
+        serviceScoped: 'Valid only on the routes of this service',
+      },
       hfDriveSection: 'Model access',
       hfToken: 'Hugging Face Token',
       hfTokenPlaceholder: 'hf_...',

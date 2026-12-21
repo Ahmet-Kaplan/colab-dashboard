@@ -4,6 +4,8 @@ import type { AppConfig, ModelEntry } from '../types/api';
 import type { Translations } from '../i18n/translations';
 import { useCopyFeedback } from '../lib/useCopyFeedback';
 import { CopyIcon } from './CopyIcon';
+import { rotateRouterApiKey } from '../api/apiKeys';
+import { formatUserError } from '../i18n/errorMessages';
 
 interface RouterPageProps {
   config: AppConfig;
@@ -38,6 +40,8 @@ export const RouterPage: React.FC<RouterPageProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
   const { copy, statusFor } = useCopyFeedback(1600);
 
   const defaultChatModel =
@@ -66,6 +70,22 @@ export const RouterPage: React.FC<RouterPageProps> = ({
       setTimeout(() => setSavedNotice(false), 1800);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRotate = async () => {
+    setRotating(true);
+    setRotateError(null);
+    try {
+      const rotated = await rotateRouterApiKey();
+      setApiKeyDraft(rotated.key);
+      await onSaveConfig({ ...config, api_key: rotated.key });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 1800);
+    } catch (err) {
+      setRotateError(formatUserError(err, t));
+    } finally {
+      setRotating(false);
     }
   };
 
@@ -180,7 +200,22 @@ export const RouterPage: React.FC<RouterPageProps> = ({
             >
               {t.settings.save}
             </button>
+            <button
+              type="button"
+              className="btn"
+              data-testid="router-rotate-api-key"
+              disabled={rotating}
+              onClick={() => void handleRotate()}
+            >
+              <RefreshCw size={13} />
+              {t.settings.apiKeys.rotate}
+            </button>
             {savedNotice && <span style={{ fontSize: 12, color: '#34d399' }}>{t.settings.saved}</span>}
+            {rotateError && (
+              <span role="alert" style={{ fontSize: 12, color: '#f87171' }}>
+                {rotateError}
+              </span>
+            )}
           </div>
         </div>
       </div>
