@@ -15,6 +15,7 @@ pub mod machines;
 pub mod mcp;
 pub mod notifications;
 pub mod process;
+pub mod secrets;
 pub mod skills;
 pub mod state;
 pub mod status_cli;

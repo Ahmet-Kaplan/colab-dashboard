@@ -21,6 +21,16 @@ custom-protocol = ["tauri/custom-protocol"]
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# OS keychain for the app's own secrets (CDX-3); falls back to a 0600 file when unavailable.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }

@@ -686,6 +686,12 @@ pub struct AppState {
     /// even though the guardrail is already marked triggered.
     pub guardrail_kill_pending: std::sync::atomic::AtomicBool,
     request_activity: std::sync::Mutex<HashMap<ServiceId, RequestActivity>>,
+    /// Secrets store for the app's own secrets and per-service API keys (CDX-3).
+    pub secrets: crate::secrets::SecretsStore,
+    /// Active per-service API keys (service -> key), loaded from the secrets store.
+    pub service_api_keys: RwLock<HashMap<ServiceId, String>>,
+    /// Last successful use of each API-key reference, for the Settings status.
+    pub service_api_key_last_used: std::sync::Mutex<HashMap<String, i64>>,
     /// Key for the `/blender/v1/*` gateway (`<app_config_dir>/blender_api_key`). Empty means
     /// the Blender gateway refuses every request (fail-closed).
     pub blender_api_key: String,
@@ -750,7 +756,7 @@ impl AppState {
         ))
         .await;
         match path {
-            Some(p) => snapshot.save_to_path(p)?,
+            Some(p) => snapshot.save_with_secrets_to_path(p)?,
             None => snapshot.save()?,
         }
         // Commit to memory only after the file is safely on disk, so a failed save leaves both
@@ -772,7 +778,20 @@ impl AppState {
         accounts_store: AccountsStore,
         day_clock: DayClock,
     ) -> Arc<Self> {
-        Self::build(config, accounts_store, day_clock, String::new())
+        Self::build(config, accounts_store, day_clock, String::new(), None)
+    }
+
+    /// Test constructor with an explicit secrets store directory (never touches the real
+    /// keychain or the app support directory).
+    #[cfg(test)]
+    pub fn new_with_secrets_dir(config: AppConfig, dir: impl Into<PathBuf>) -> Arc<Self> {
+        Self::build(
+            config,
+            AccountsStore::empty(),
+            DayClock::Local,
+            String::new(),
+            Some(dir.into()),
+        )
     }
 
     /// Production constructor: like [`Self::new_with_accounts`] plus the Blender gateway key
@@ -782,7 +801,7 @@ impl AppState {
         accounts_store: AccountsStore,
         blender_api_key: String,
     ) -> Arc<Self> {
-        Self::build(config, accounts_store, DayClock::Local, blender_api_key)
+        Self::build(config, accounts_store, DayClock::Local, blender_api_key, None)
     }
 
     /// [`Self::new`] with a Blender gateway key (tests of the Blender gateway/CLI).
@@ -795,6 +814,7 @@ impl AppState {
         accounts_store: AccountsStore,
         day_clock: DayClock,
         blender_api_key: String,
+        secrets_dir: Option<PathBuf>,
     ) -> Arc<Self> {
         let mut services = HashMap::new();
         let mut start_locks = HashMap::new();
@@ -855,6 +875,18 @@ impl AppState {
         );
         let job_ledger = crate::job_ledger::JobLedger::new(crate::job_ledger::default_ledger_root());
         let initial_drive = DriveConnectionState::from_config(&config);
+        let has_explicit_secrets_dir = secrets_dir.is_some();
+        let secrets = match secrets_dir {
+            Some(dir) => crate::secrets::SecretsStore::new(dir),
+            None => crate::secrets::SecretsStore::new(AppConfig::app_config_dir()),
+        };
+        // Unit tests that did not pass a temporary store must never read the developer's real
+        // keychain/application-support directory.
+        let service_api_keys = if cfg!(test) && !has_explicit_secrets_dir {
+            HashMap::new()
+        } else {
+            secrets.service_keys()
+        };
         let http_client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(std::time::Duration::from_secs(crate::env_check::upstream_timeout_secs()))
@@ -863,6 +895,9 @@ impl AppState {
             .expect("failed to build reqwest client");
 
         Arc::new(Self {
+            secrets,
+            service_api_keys: RwLock::new(service_api_keys),
+            service_api_key_last_used: std::sync::Mutex::new(HashMap::new()),
             config: RwLock::new(config),
             services: RwLock::new(services),
             usage: RwLock::new(initial_usage),

@@ -247,8 +247,12 @@ pub(crate) fn apply_config_patch(
         _ => return Err("Config serialization failed.".to_string()),
     };
 
+    // Secret fields are omitted from the serialized default when unset (they live in the OS
+    // keychain), but patches may still set or clear them.
+    let secret_fields = ["api_key", "hf_token", "drive_client_secret"];
+
     for (key, value) in patch {
-        if !known_fields.contains_key(key) {
+        if !known_fields.contains_key(key) && !secret_fields.contains(&key.as_str()) {
             return Err(format!("Unknown config field `{key}`."));
         }
         if key != "services" {

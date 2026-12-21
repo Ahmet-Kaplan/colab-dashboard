@@ -442,11 +442,25 @@ impl ModelEntry {
     }
 }
 
+/// Persisted configuration for per-service API keys (CDX-3).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServiceApiKeysConfig {
+    /// When true, per-service keys are accepted on their service's inference routes.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for ServiceApiKeysConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_api_port")]
     pub api_port: u16,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default = "default_true")]
     pub auto_wake: bool,
@@ -464,7 +478,7 @@ pub struct AppConfig {
     pub provision_retry_rounds: u32,
     #[serde(default = "default_provision_retry_cooldown_secs")]
     pub provision_retry_cooldown_secs: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hf_token: Option<String>,
     #[serde(default)]
     pub use_drive_cache: bool,
@@ -475,7 +489,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub drive_client_id: Option<String>,
     /// Secret of `drive_client_id`. Never logged; redacted in diagnostics exports.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_client_secret: Option<String>,
     #[serde(default)]
     pub daily_cu_limit: Option<f64>,
@@ -509,6 +523,10 @@ pub struct AppConfig {
     pub mcp_port: u16,
     #[serde(default)]
     pub mcp_require_approval: bool,
+    /// Per-service API keys (CDX-3). Values live in the OS keychain (or the 0600 fallback),
+    /// never in config.json; only this toggle is persisted.
+    #[serde(default)]
+    pub service_api_keys: ServiceApiKeysConfig,
     #[serde(default)]
     pub services: HashMap<ServiceId, ServiceConfig>,
     #[serde(default)]
@@ -555,6 +573,7 @@ impl Default for AppConfig {
             mcp_enabled: true,
             mcp_port: default_mcp_port(),
             mcp_require_approval: false,
+            service_api_keys: ServiceApiKeysConfig::default(),
             services,
             custom_models: Vec::new(),
             unknown_fields: serde_json::Map::new(),
@@ -717,10 +736,35 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        let path = Self::config_file_path();
-        Self::load_or_init_first_run_at(&path)
+        Self::load_with_migration(&Self::config_file_path())
     }
 
+    pub(crate) fn load_with_migration(path: &Path) -> Self {
+        if !path.exists() {
+            let mut cfg = AppConfig {
+                api_key: Some(Self::generate_local_api_key()),
+                ..Default::default()
+            };
+            cfg.normalize();
+            if let Err(e) = cfg.save_with_secrets_to_path(path) {
+                tracing::warn!(error = %e, "config.first_run_save_failed");
+            }
+            return cfg;
+        }
+        let cfg = Self::load_from_path(path);
+        // Migrate legacy plaintext secrets out of config.json (CDX-3).
+        let legacy = std::fs::read_to_string(path)
+            .ok()
+            .is_some_and(|raw| raw_config_has_plaintext_secret(&raw));
+        if legacy {
+            if let Err(e) = cfg.save_with_secrets_to_path(path) {
+                tracing::warn!(error = %e, "config.secret_migration_failed");
+            }
+        }
+        cfg
+    }
+
+    #[cfg(test)]
     pub(crate) fn load_or_init_first_run_at(path: &Path) -> Self {
         if !path.exists() {
             let mut cfg = AppConfig {
@@ -728,17 +772,18 @@ impl AppConfig {
                 ..Default::default()
             };
             cfg.normalize();
-            let _ = cfg.save_to_path(path);
+            let _ = cfg.save_with_secrets_to_path(path);
             return cfg;
         }
         Self::load_from_path(path)
     }
 
     pub fn load_from_path(path: &Path) -> Self {
-        let mut cfg = match std::fs::read_to_string(path) {
-            Ok(raw) => match serde_json::from_str::<AppConfig>(&raw) {
+        let raw = std::fs::read_to_string(path).ok();
+        let mut cfg = match raw.as_deref() {
+            Some(raw) => match serde_json::from_str::<AppConfig>(raw) {
                 Ok(parsed) => parsed,
-                Err(e) => match salvage_config(path, &raw) {
+                Err(e) => match salvage_config(path, raw) {
                     Some(salvaged) => salvaged,
                     None => {
                         quarantine_corrupt_json(path, &format!("config.json parse error: {e}"));
@@ -746,25 +791,98 @@ impl AppConfig {
                     }
                 },
             },
-            Err(_) => AppConfig::default(),
+            None => AppConfig::default(),
         };
         cfg.normalize();
+        hydrate_config_from_sibling_secrets(&mut cfg, path, raw.as_deref());
         cfg
     }
 
+    /// Saves using the app's secrets store: secret fields are mirrored into the OS keychain (or
+    /// the 0600 fallback file) and never written to `config.json`.
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_file_path();
-        let result = self.save_to_path(&path);
+        let result = self.save_with_secrets_to_path(&path);
         if let Some(parent) = path.parent() {
             tighten_private_dir(parent);
         }
         result
     }
 
+    pub fn save_with_secrets_to_path(&self, path: &Path) -> Result<(), String> {
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let store = crate::secrets::SecretsStore::new(dir);
+        store.sync_config_secrets(self)?;
+        let mut redacted = self.clone();
+        redacted.api_key = None;
+        redacted.hf_token = None;
+        redacted.drive_client_secret = None;
+        redacted.save_to_path(path)
+    }
+
+    /// Raw serialization, including whatever secret fields are set. Only for tests and explicit
+    /// export paths; app persistence goes through [`Self::save_with_secrets_to_path`].
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
         write_file_atomic(path, json.as_bytes())
+    }
+}
+
+fn raw_config_has_plaintext_secret(raw: &str) -> bool {
+    let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    ["api_key", "hf_token", "drive_client_secret"].iter().any(|key| {
+        obj.get(*key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
+/// Fills secret fields from the sibling secrets store. A field explicitly present as `null` or
+/// an empty string in the config file means "cleared by the user" and is not restored.
+fn hydrate_config_from_sibling_secrets(cfg: &mut AppConfig, path: &Path, raw: Option<&str>) {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let store = crate::secrets::SecretsStore::new(dir);
+    let raw_val = raw.and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok());
+    let explicitly_cleared = |name: &str| -> bool {
+        raw_val
+            .as_ref()
+            .and_then(|v| v.get(name))
+            .is_some_and(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()))
+    };
+    if !explicitly_cleared("api_key") && cfg.api_key.is_none() {
+        cfg.api_key = store
+            .get("api_key")
+            .ok()
+            .flatten()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+    }
+    if !explicitly_cleared("hf_token") && cfg.hf_token.is_none() {
+        cfg.hf_token = store
+            .get("hf_token")
+            .ok()
+            .flatten()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+    }
+    if !explicitly_cleared("drive_client_secret") && cfg.drive_client_secret.is_none() {
+        cfg.drive_client_secret = store
+            .get("drive_client_secret")
+            .ok()
+            .flatten()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
     }
 }
 
@@ -2228,5 +2346,39 @@ mod tests {
         assert_eq!(cfg.stall_alert_minutes, 15);
         assert_eq!(cfg.runway_alert_hours, 12.0);
         assert_eq!(cfg.job_log_dirs, vec!["~/colab-runs".to_string()]);
+    }
+
+    #[test]
+    fn startup_migrates_plaintext_secrets_out_of_config_json() {
+        let dir = std::env::temp_dir().join(format!("cd-migrate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"api_port":8765,"api_key":"sk-colab-legacy-startup","hf_token":"hf_startup_secret_value","drive_client_secret":"GOCSPX-startup"}"#,
+        )
+        .unwrap();
+
+        let cfg = AppConfig::load_with_migration(&path);
+        assert_eq!(cfg.api_key.as_deref(), Some("sk-colab-legacy-startup"));
+        assert_eq!(cfg.hf_token.as_deref(), Some("hf_startup_secret_value"));
+        assert_eq!(cfg.drive_client_secret.as_deref(), Some("GOCSPX-startup"));
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("sk-colab-legacy-startup"), "{raw}");
+        assert!(!raw.contains("hf_startup_secret_value"), "{raw}");
+        assert!(!raw.contains("GOCSPX-startup"), "{raw}");
+        let stored = std::fs::read_to_string(dir.join(crate::secrets::SECRETS_FILE)).unwrap();
+        assert!(stored.contains("sk-colab-legacy-startup"));
+        assert!(stored.contains("hf_startup_secret_value"));
+        assert!(stored.contains("GOCSPX-startup"));
+
+        // Hydration keeps working on later loads, including through the migration path.
+        let reloaded = AppConfig::load_from_path(&path);
+        assert_eq!(reloaded.api_key.as_deref(), Some("sk-colab-legacy-startup"));
+        assert_eq!(reloaded.hf_token.as_deref(), Some("hf_startup_secret_value"));
+        let again = AppConfig::load_with_migration(&path);
+        assert_eq!(again.api_key.as_deref(), Some("sk-colab-legacy-startup"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
