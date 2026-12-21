@@ -697,6 +697,11 @@ pub fn run() {
             commands::get_audio_playback_capabilities,
             commands::play_audio_clip,
             commands::stop_audio_clip,
+            commands::get_api_keys_status,
+            commands::rotate_router_api_key,
+            commands::rotate_service_api_key,
+            commands::revoke_service_api_key,
+            commands::set_service_api_keys_enabled,
             commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())

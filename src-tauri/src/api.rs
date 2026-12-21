@@ -611,64 +611,130 @@ async fn anthropic_auth_middleware(
     auth_middleware_with_mode(state, req, next, true).await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthScope {
+    Service(ServiceId),
+    AnyService,
+    LegacyOnly,
+}
+
+/// Which service key may authorize a request path (CDX-3). Suffix matching works whether or not
+/// axum has stripped the `/openai/v1`, `/v1` or `/anthropic/v1` nest prefix.
+fn auth_scope_for_path(path: &str) -> AuthScope {
+    let path = path.trim_end_matches('/');
+    if path.ends_with("/chat/completions")
+        || path.ends_with("/messages")
+        || path.ends_with("/messages/count_tokens")
+    {
+        AuthScope::Service(ServiceId::QwenVl)
+    } else if path.ends_with("/images/generations") {
+        AuthScope::Service(ServiceId::Flux)
+    } else if path.ends_with("/audio/speech") {
+        AuthScope::Service(ServiceId::TtsTr)
+    } else if path.ends_with("/models")
+        || path.ends_with("/voices")
+        || path.ends_with("/services/status")
+    {
+        AuthScope::AnyService
+    } else {
+        AuthScope::LegacyOnly
+    }
+}
+
+fn auth_tokens(headers: &HeaderMap) -> (Vec<String>, bool) {
+    let mut tokens = Vec::new();
+    let mut malformed = false;
+    for val in headers.get_all(header::AUTHORIZATION) {
+        match val.to_str() {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+                    let token = trimmed[7..].trim();
+                    if token.is_empty() {
+                        malformed = true;
+                    } else {
+                        tokens.push(token.to_string());
+                    }
+                } else {
+                    malformed = true;
+                }
+            }
+            Err(_) => malformed = true,
+        }
+    }
+    for val in headers.get_all("x-api-key") {
+        match val.to_str() {
+            Ok(raw) => {
+                let token = raw.trim();
+                if token.is_empty() {
+                    malformed = true;
+                } else {
+                    tokens.push(token.to_string());
+                }
+            }
+            Err(_) => malformed = true,
+        }
+    }
+    (tokens, malformed)
+}
+
 async fn auth_middleware_with_mode(
     state: Arc<AppState>,
     req: Request,
     next: Next,
     is_anthropic: bool,
 ) -> Response {
-    let expected = state
-        .config
-        .read()
-        .await
-        .api_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let (expected, service_keys_enabled) = {
+        let cfg = state.config.read().await;
+        (
+            cfg.api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            cfg.service_api_keys.enabled,
+        )
+    };
 
     if let Some(expected_key) = expected {
-        let mut has_valid = false;
-        let mut has_invalid = false;
-
-        for val in req.headers().get_all(header::AUTHORIZATION) {
-            match val.to_str() {
-                Ok(raw) => {
-                    let trimmed = raw.trim();
-                    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
-                        let token = trimmed[7..].trim();
-                        if !token.is_empty() && token == expected_key {
-                            has_valid = true;
-                        } else {
-                            has_invalid = true;
-                        }
-                    } else {
-                        has_invalid = true;
+        // Allowed credentials for this route: the legacy router key always, plus the service key
+        // matching the route when per-service keys are enabled.
+        let mut allowed: Vec<(String, Option<ServiceId>)> = vec![(expected_key, None)];
+        if service_keys_enabled {
+            let cache = state.service_api_keys.read().await;
+            match auth_scope_for_path(req.uri().path()) {
+                AuthScope::Service(svc) => {
+                    if let Some(key) = cache.get(&svc) {
+                        allowed.push((key.clone(), Some(svc)));
                     }
                 }
-                Err(_) => {
-                    has_invalid = true;
+                AuthScope::AnyService => {
+                    for (svc, key) in cache.iter() {
+                        allowed.push((key.clone(), Some(*svc)));
+                    }
                 }
+                AuthScope::LegacyOnly => {}
             }
         }
 
-        for val in req.headers().get_all("x-api-key") {
-            match val.to_str() {
-                Ok(raw) => {
-                    let token = raw.trim();
-                    if !token.is_empty() && token == expected_key {
-                        has_valid = true;
-                    } else {
+        let (tokens, malformed) = auth_tokens(req.headers());
+        let mut matched: Option<Option<ServiceId>> = None;
+        let mut has_invalid = malformed || tokens.is_empty();
+        for token in &tokens {
+            match allowed.iter().find(|(key, _)| key == token) {
+                Some((_, svc)) => {
+                    if matched.is_some() {
+                        // Two different credentials on one request: treat like the old logic.
                         has_invalid = true;
+                    } else {
+                        matched = Some(*svc);
                     }
                 }
-                Err(_) => {
-                    has_invalid = true;
-                }
+                None => has_invalid = true,
             }
         }
 
-        if !has_valid || has_invalid {
+        if has_invalid || matched.is_none() {
             return render_error(
                 is_anthropic,
                 StatusCode::UNAUTHORIZED,
@@ -676,6 +742,17 @@ async fn auth_middleware_with_mode(
                 "Invalid or missing API key.",
             );
         }
+
+        let now = chrono::Utc::now().timestamp();
+        let key_ref = match matched.flatten() {
+            Some(svc) => crate::secrets::service_key_ref(svc),
+            None => "api_key".to_string(),
+        };
+        state
+            .service_api_key_last_used
+            .lock()
+            .unwrap()
+            .insert(key_ref, now);
     }
 
     next.run(req).await
@@ -3013,5 +3090,158 @@ mod tests {
             .unwrap_or_else(|| panic!("no request log in:\n{out}"));
         assert_eq!(line["fields"]["path"], "/blender/v1/files/{path}");
         assert!(!out.contains("very-secret-render-name"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn service_api_keys_are_scoped_and_rotation_applies_live() {
+        let cfg = AppConfig {
+            api_key: Some("sk-colab-legacy-router-key".to_string()),
+            auto_wake: false,
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        {
+            let mut keys = state.service_api_keys.write().await;
+            keys.insert(ServiceId::QwenVl, "sk-colab-qwen-key-1234567890".to_string());
+            keys.insert(ServiceId::Flux, "sk-colab-flux-key-1234567890".to_string());
+        }
+        let app = build_router(Arc::clone(&state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gw_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::new();
+        let chat = format!("http://{addr}/openai/v1/chat/completions");
+        let images = format!("http://{addr}/openai/v1/images/generations");
+        let models = format!("http://{addr}/openai/v1/models");
+        let mcp = format!("http://{addr}/mcp");
+
+        // Service key works on its own service's route.
+        let r = client
+            .post(&chat)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .json(&json!({"messages": [{"role": "user", "content": "hi"}]}))
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(r.status(), 401, "qwen key should reach the qwen route");
+
+        // A different service's key is rejected with 401 on that route.
+        let r = client
+            .post(&chat)
+            .bearer_auth("sk-colab-flux-key-1234567890")
+            .json(&json!({"messages": [{"role": "user", "content": "hi"}]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+
+        let r = client
+            .post(&images)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .json(&json!({"prompt": "cat"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let r = client
+            .post(&images)
+            .bearer_auth("sk-colab-flux-key-1234567890")
+            .json(&json!({"prompt": "cat"}))
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(r.status(), 401, "flux key should reach the flux route");
+
+        // Metadata routes accept any service key; MCP remains legacy-only.
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let r = client
+            .get(&mcp)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+
+        // The legacy router key still works everywhere.
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-legacy-router-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let r = client
+            .get(&mcp)
+            .bearer_auth("sk-colab-legacy-router-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+
+        // Disabling per-service keys rejects them but keeps the legacy key working.
+        state.config.write().await.service_api_keys.enabled = false;
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-legacy-router-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        state.config.write().await.service_api_keys.enabled = true;
+
+        // Rotation takes effect immediately: old key 401, new key 200.
+        state
+            .service_api_keys
+            .write()
+            .await
+            .insert(ServiceId::QwenVl, "sk-colab-qwen-key-rotated-new".to_string());
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-qwen-key-1234567890")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-qwen-key-rotated-new")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+
+        // Router key rotation: old key 401, new key 200.
+        state.config.write().await.api_key = Some("sk-colab-rotated-router-key".to_string());
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-legacy-router-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401);
+        let r = client
+            .get(&models)
+            .bearer_auth("sk-colab-rotated-router-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+
+        gw_handle.abort();
     }
 }

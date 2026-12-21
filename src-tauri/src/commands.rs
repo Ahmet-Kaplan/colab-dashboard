@@ -5,6 +5,9 @@ use crate::colab;
 use crate::config::{AppConfig, GpuType, ModelEntry, ModelSource, ServiceConfig, ServiceId};
 use crate::diagnostics::{self, DiagnosticExport, DiagnosticFormat, SavedDiagnosticFile};
 use crate::errors::CommandError;
+use crate::secrets::{
+    self, ApiKeyInfo, ApiKeysStatus, RotatedApiKey, SecretsStore,
+};
 use crate::state::{
     AppState, ColabAccountSummary, ColabSetupStatus, DashboardState, DriveConnectionState,
     DriveStatus, LogEntry, LogLevel, McpCallRecord, McpConnectionInfo, OAuthPendingInfo,
@@ -1178,6 +1181,200 @@ pub async fn install_update(
         .map_err(CommandError::from)
 }
 
+const SERVICE_KEY_SERVICES: [ServiceId; 3] = [ServiceId::QwenVl, ServiceId::Flux, ServiceId::TtsTr];
+
+fn service_for_api_key(service: &str) -> Result<ServiceId, String> {
+    let svc = ServiceId::from_str_loose(service)
+        .ok_or_else(|| format!("Unknown service `{service}`."))?;
+    if svc == ServiceId::Blender {
+        return Err("Blender uses its own gateway key and is not a router service.".to_string());
+    }
+    Ok(svc)
+}
+
+async fn collect_api_keys_status(state: &Arc<AppState>) -> ApiKeysStatus {
+    let (legacy_value, enabled) = {
+        let cfg = state.config.read().await;
+        (cfg.api_key.clone(), cfg.service_api_keys.enabled)
+    };
+    let cached = state.service_api_keys.read().await.clone();
+    let last_used = state.service_api_key_last_used.lock().unwrap().clone();
+    let store: SecretsStore = state.secrets.clone();
+    let status = store.status();
+    let mut services: std::collections::BTreeMap<String, ApiKeyInfo> =
+        std::collections::BTreeMap::new();
+    for svc in SERVICE_KEY_SERVICES {
+        let key_ref = secrets::service_key_ref(svc);
+        let value = cached.get(&svc).map(String::as_str);
+        let info = secrets::key_info_for(
+            value,
+            store.meta(&key_ref),
+            last_used.get(&key_ref).copied(),
+        );
+        services.insert(svc.as_str().to_string(), info);
+    }
+    let legacy = secrets::key_info_for(
+        legacy_value.as_deref(),
+        store.meta(secrets::FIELD_API_KEY),
+        last_used
+            .get(secrets::FIELD_API_KEY)
+            .copied(),
+    );
+    ApiKeysStatus {
+        backend: status.backend,
+        keyring_available: status.keyring_available,
+        service_keys_enabled: enabled,
+        legacy,
+        services,
+    }
+}
+
+/// Masked status of the router key and the per-service API keys (CDX-3). Full keys are never
+/// returned here; only rotation returns the new key once.
+#[tauri::command]
+pub async fn get_api_keys_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<ApiKeysStatus, CommandError> {
+    Ok(collect_api_keys_status(state.inner()).await)
+}
+
+/// Rotates the global router API key; the previous key stops working immediately.
+#[tauri::command]
+pub async fn rotate_router_api_key(
+    state: State<'_, Arc<AppState>>,
+) -> Result<RotatedApiKey, CommandError> {
+    rotate_router_api_key_to_path(state.inner(), None)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn rotate_router_api_key_to_path(
+    state: &Arc<AppState>,
+    save_path: Option<&std::path::Path>,
+) -> Result<RotatedApiKey, String> {
+    let new_key = crate::secrets::new_secret_key();
+    let config_key = new_key.clone();
+    apply_config_change(
+        state,
+        &move |cfg| {
+            cfg.api_key = Some(config_key.clone());
+            Ok(())
+        },
+        save_path,
+    )
+    .await?;
+    let now = chrono::Utc::now().timestamp();
+    let _ = state
+        .secrets
+        .set_created_at(crate::secrets::FIELD_API_KEY, now);
+    state
+        .service_api_key_last_used
+        .lock()
+        .unwrap()
+        .remove(crate::secrets::FIELD_API_KEY);
+    let info = crate::secrets::key_info_for(
+        Some(&new_key),
+        state.secrets.meta(crate::secrets::FIELD_API_KEY),
+        None,
+    );
+    Ok(RotatedApiKey {
+        key: new_key,
+        service: None,
+        info,
+    })
+}
+
+/// Generates a new key for one service. Clients using the old key get 401 on that service.
+#[tauri::command]
+pub async fn rotate_service_api_key(
+    state: State<'_, Arc<AppState>>,
+    service: String,
+) -> Result<RotatedApiKey, CommandError> {
+    rotate_service_api_key_inner(state.inner(), &service)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn rotate_service_api_key_inner(
+    state: &Arc<AppState>,
+    service: &str,
+) -> Result<RotatedApiKey, String> {
+    let svc = service_for_api_key(service)?;
+    let key = format!(
+        "sk-colab-{}-{}",
+        svc.as_str().replace('_', "-"),
+        uuid::Uuid::new_v4().simple()
+    );
+    let key_ref = crate::secrets::service_key_ref(svc);
+    state.secrets.set(&key_ref, &key)?;
+    let now = chrono::Utc::now().timestamp();
+    let _ = state.secrets.set_created_at(&key_ref, now);
+    state
+        .service_api_keys
+        .write()
+        .await
+        .insert(svc, key.clone());
+    state.service_api_key_last_used.lock().unwrap().remove(&key_ref);
+    let info = crate::secrets::key_info_for(Some(&key), state.secrets.meta(&key_ref), None);
+    Ok(RotatedApiKey {
+        key,
+        service: Some(svc.as_str().to_string()),
+        info,
+    })
+}
+
+/// Revokes one service's key. Requests with it get 401 immediately.
+#[tauri::command]
+pub async fn revoke_service_api_key(
+    state: State<'_, Arc<AppState>>,
+    service: String,
+) -> Result<ApiKeysStatus, CommandError> {
+    revoke_service_api_key_inner(state.inner(), &service)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn revoke_service_api_key_inner(
+    state: &Arc<AppState>,
+    service: &str,
+) -> Result<ApiKeysStatus, String> {
+    let svc = service_for_api_key(service)?;
+    let key_ref = crate::secrets::service_key_ref(svc);
+    state.secrets.remove(&key_ref)?;
+    let _ = state.secrets.remove_meta(&key_ref);
+    state.service_api_keys.write().await.remove(&svc);
+    state.service_api_key_last_used.lock().unwrap().remove(&key_ref);
+    Ok(collect_api_keys_status(state).await)
+}
+
+/// Enables or disables acceptance of per-service keys (the legacy router key is unaffected).
+#[tauri::command]
+pub async fn set_service_api_keys_enabled(
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<ApiKeysStatus, CommandError> {
+    set_service_api_keys_enabled_to_path(state.inner(), enabled, None)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn set_service_api_keys_enabled_to_path(
+    state: &Arc<AppState>,
+    enabled: bool,
+    save_path: Option<&std::path::Path>,
+) -> Result<ApiKeysStatus, String> {
+    apply_config_change(
+        state,
+        &move |cfg| {
+            cfg.service_api_keys.enabled = enabled;
+            Ok(())
+        },
+        save_path,
+    )
+    .await?;
+    Ok(collect_api_keys_status(state).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1682,6 +1879,94 @@ mod tests {
         let disk = AppConfig::load_from_path(&path).custom_models.len();
         assert_eq!(mem, 20);
         assert_eq!(disk, 20, "disk lost updates that memory has");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_key_rotation_scoping_and_status_never_persist_secret_values() {
+        let (dir, path) = temp_config_path("api-keys");
+        let state = AppState::new_with_secrets_dir(
+            AppConfig {
+                api_key: Some("sk-colab-legacy-router".to_string()),
+                ..Default::default()
+            },
+            &dir,
+        );
+
+        let status = collect_api_keys_status(&state).await;
+        assert_eq!(status.backend, crate::secrets::SecretsBackend::File);
+        assert!(!status.keyring_available);
+        assert!(status.service_keys_enabled);
+        assert!(status.legacy.configured);
+        assert_eq!(status.legacy.masked.as_deref(), Some("sk-col…uter"));
+        assert_eq!(status.legacy.fingerprint.as_deref().map(str::len), Some(12));
+        assert!(!status.services["qwen_vl"].configured);
+        assert!(!status.services["flux"].configured);
+
+        // Rotate one service key: cached, stored, status masked, old value replaced.
+        let rotated = rotate_service_api_key_inner(&state, "flux").await.unwrap();
+        assert!(rotated.key.starts_with("sk-colab-flux-"));
+        assert_eq!(
+            state.service_api_keys.read().await.get(&ServiceId::Flux).map(String::as_str),
+            Some(rotated.key.as_str())
+        );
+        let status = collect_api_keys_status(&state).await;
+        assert!(status.services["flux"].configured);
+        let masked = status.services["flux"].masked.clone().unwrap();
+        assert!(masked.contains('…') && masked.len() < rotated.key.len());
+        assert_eq!(
+            status.services["flux"].fingerprint,
+            rotated.info.fingerprint
+        );
+
+        let rotated2 = rotate_service_api_key_inner(&state, "flux").await.unwrap();
+        assert_ne!(rotated2.key, rotated.key);
+        assert_eq!(
+            state
+                .secrets
+                .get(&crate::secrets::service_key_ref(ServiceId::Flux))
+                .unwrap()
+                .as_deref(),
+            Some(rotated2.key.as_str())
+        );
+
+        // Blender and unknown services are rejected.
+        assert!(rotate_service_api_key_inner(&state, "blender").await.is_err());
+        assert!(rotate_service_api_key_inner(&state, "nope").await.is_err());
+
+        // Persisting config strips every secret from config.json and keeps the store private.
+        set_service_api_keys_enabled_to_path(&state, true, Some(&path))
+            .await
+            .unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("sk-colab-legacy-router"), "{raw}");
+        assert!(!raw.contains(&rotated2.key), "{raw}");
+        assert!(raw.contains("service_api_keys"));
+        let stored = std::fs::read_to_string(dir.join(crate::secrets::SECRETS_FILE)).unwrap();
+        assert!(stored.contains("sk-colab-legacy-router"));
+        assert!(stored.contains(&rotated2.key));
+
+        // Router key rotation: new key persisted in the store, old key gone from config.
+        let new_router = rotate_router_api_key_to_path(&state, Some(&path))
+            .await
+            .unwrap();
+        assert_ne!(new_router.key, "sk-colab-legacy-router");
+        assert!(new_router.key.starts_with("sk-colab-"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains(&new_router.key), "{raw}");
+        assert_eq!(
+            AppConfig::load_from_path(&path).api_key.as_deref(),
+            Some(new_router.key.as_str())
+        );
+
+        // Revoking removes the key from the store and the in-memory cache.
+        let status = revoke_service_api_key_inner(&state, "flux").await.unwrap();
+        assert!(!status.services["flux"].configured);
+        assert!(state
+            .secrets
+            .get(&crate::secrets::service_key_ref(ServiceId::Flux))
+            .unwrap()
+            .is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
