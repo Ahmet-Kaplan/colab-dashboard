@@ -105,6 +105,10 @@ class InProcessWorker:
             crash_window_secs=30.0,
             cleanup_secs=0.5,
             daemon_start_timeout_secs=60.0,
+            # Tests must not depend on the host's free disk: a nearly full developer
+            # machine would otherwise delete fresh artifacts or reject writes.
+            disk_high_water=1.0,
+            disk_min_free_bytes=0,
         )
         settings_kw.update(overrides)
         self.settings = self.mod.Settings(**settings_kw)
@@ -189,15 +193,47 @@ class InProcessWorker:
 
 
 def fd_target(pid: int, fd: int) -> str:
-    return os.readlink(f"/proc/{pid}/fd/{fd}")
+    if os.path.isdir("/proc"):
+        return os.readlink(f"/proc/{pid}/fd/{fd}")
+    out = subprocess.run(
+        ["lsof", "-a", "-p", str(pid), "-d", str(fd), "-Fn"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    ).stdout
+    for line in out.splitlines():
+        if line.startswith("n") and len(line) > 1:
+            return os.path.realpath(line[1:])
+    raise FileNotFoundError(f"fd {fd} of pid {pid} not found")
 
 
 def process_alive(pid: int) -> bool:
+    if os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/stat") as fh:
+                return fh.read().split(")")[-1].split()[0] != "Z"
+        except OSError:
+            return False
     try:
-        with open(f"/proc/{pid}/stat") as fh:
-            return fh.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        return True
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=15).stdout.strip()
+    return bool(out) and not out.startswith("Z")
+
+
+def process_environ(pid: int) -> bytes:
+    """Raw environment of a process (`/proc` on Linux, `ps eww` on macOS/BSD)."""
+    proc = Path(f"/proc/{pid}/environ")
+    if proc.exists():
+        return proc.read_bytes()
+    return subprocess.run(
+        ["ps", "eww", "-p", str(pid), "-o", "command="],
+        capture_output=True,
+        timeout=15,
+    ).stdout
 
 
 def wait_until(pred, timeout: float = 10.0, interval: float = 0.05) -> bool:
@@ -225,7 +261,9 @@ def start_worker_subprocess(env: Env, blender_bin: str, extra_env: Optional[Dict
         BLENDER_TEST_DRIVE_MOUNTED="1",
         FAKE_BLENDER_CONTROL=str(env.control),
         PYTHONDONTWRITEBYTECODE="1",
-        BLENDER_TEST_TIMINGS=json.dumps({"refresh_secs": 0.2, "token_poll_secs": 0.2}),
+        BLENDER_TEST_TIMINGS=json.dumps(
+            {"refresh_secs": 0.2, "token_poll_secs": 0.2, "disk_high_water": 1.0, "disk_min_free_bytes": 0}
+        ),
     )
     child_env.update(extra_env or {})
     log = open(env.base / "worker.log", "w")

@@ -436,7 +436,7 @@ def test_request_validation_uses_the_error_envelope(worker):
 
 
 def test_insufficient_storage(make_worker):
-    worker = make_worker(refresh_secs=3600)
+    worker = make_worker(refresh_secs=3600, disk_min_free_bytes=2048)
     worker.runtime.disk_free = 1024
     r = worker.submit("exec", {"code": "RESULT=1"})
     assert r.status_code == 507 and r.json()["error"]["code"] == "insufficient_storage"
@@ -519,7 +519,7 @@ def test_long_output_does_not_break_ipc(worker):
 
 def test_daemon_stdout_and_stderr_go_to_the_log_file(worker):
     pid = worker.daemon_pid()
-    log = os.path.join(worker.settings.logs_dir, "daemon.log")
+    log = os.path.realpath(os.path.join(worker.settings.logs_dir, "daemon.log"))
     assert bh.fd_target(pid, 1) == log and bh.fd_target(pid, 2) == log
 
 
@@ -531,7 +531,7 @@ def test_secrets_are_scrubbed_from_the_daemon_env(make_worker, monkeypatch):
     code = "import os\nRESULT={'hf': os.environ.get('HF_TOKEN'), 'hub': os.environ.get('HUGGING_FACE_HUB_TOKEN'), 'bwt': os.environ.get('BLENDER_WORKER_TOKEN'), 'xdg': os.environ.get('XDG_CACHE_HOME')}"
     v = w.run("exec", {"code": code})["result"]["value"]
     assert v == {"hf": None, "hub": None, "bwt": None, "xdg": os.path.join(w.settings.content_root, ".cache")}
-    environ = Path(f"/proc/{w.daemon_pid()}/environ").read_bytes()
+    environ = bh.process_environ(w.daemon_pid())
     assert b"hf_secret_value" not in environ and b"bwt-leak" not in environ
 
 
@@ -932,9 +932,16 @@ def test_put_limits(worker, env):
     assert bh.wait_until(lambda: not list(env.workspace.glob(".upload-*")), 3)
     assert not (env.workspace / "short.bin").exists()
     # Body longer than Content-Length: HTTP framing ends the body at the declared length, so the
-    # stored file is exactly that long and the surplus is never written (the connection is dropped).
+    # surplus is never written. The trailing bytes form a malformed pipelined request, which
+    # uvicorn may reject with 400 before the 200 response is read; either way the stored file is
+    # never longer than declared.
     status, _ = _raw_put(worker.port, "/v1/blender/files/long.bin", {"Authorization": auth, "Content-Length": "5"}, b"y" * 5000)
-    assert status == 200 and (env.workspace / "long.bin").read_bytes() == b"y" * 5
+    assert status in (200, 400)
+    if status == 200:
+        assert (env.workspace / "long.bin").read_bytes() == b"y" * 5
+    else:
+        assert not (env.workspace / "long.bin").exists()
+    assert bh.wait_until(lambda: not list(env.workspace.glob(".upload-*")), 3)
     with worker.client() as c:
         r = c.put("/v1/blender/files/.hidden", content=b"x")
         assert r.status_code == 400 and r.json()["error"]["code"] == "path_invalid"
@@ -1200,16 +1207,20 @@ def test_daemon_outlives_the_thread_that_started_it(env, fake_bin):
 
 
 def _children(pid):
+    out = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, timeout=15).stdout
     kids = []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        with contextlib.suppress(OSError):
-            stat_line = Path(f"/proc/{entry}/stat").read_text()
-            ppid = int(stat_line.rsplit(")", 1)[1].split()[1])
-            if ppid == pid:
-                kids.append(int(entry))
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) == pid:
+            kids.append(int(parts[0]))
     return kids
+
+
+def _cmdline(pid):
+    proc = Path(f"/proc/{pid}/cmdline")
+    if proc.exists():
+        return proc.read_bytes()
+    return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=15).stdout
 
 
 def test_worker_sigkill_takes_daemon_and_batch_down(env, fake_bin):
@@ -1226,7 +1237,7 @@ def test_worker_sigkill_takes_daemon_and_batch_down(env, fake_bin):
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(5)
         t0 = time.monotonic()
-        assert bh.wait_until(lambda: not any(bh.process_alive(k) for k in kids), 2.0), [Path(f"/proc/{k}/cmdline").read_bytes() for k in kids if bh.process_alive(k)]
+        assert bh.wait_until(lambda: not any(bh.process_alive(k) for k in kids), 2.0), [_cmdline(k) for k in kids if bh.process_alive(k)]
         assert time.monotonic() - t0 <= 2.0
     finally:
         bh.stop_subprocess(proc)
@@ -1264,8 +1275,11 @@ def test_s22_user_code_finds_no_secret_in_the_worker_process_env(env, fake_bin, 
         assert bh.wait_until(lambda: _health_or_none(url).get("loaded"), 30)
         headers = {"Authorization": "Bearer " + bh.TOKEN}
         code = (
-            "import os\n"
-            "raw = open(f'/proc/{os.getppid()}/environ', 'rb').read()\n"
+            "import os, subprocess\n"
+            "ppid = os.getppid()\n"
+            "proc = f'/proc/{ppid}/environ'\n"
+            "raw = open(proc, 'rb').read() if os.path.exists(proc) else subprocess.run("
+            "['ps', 'eww', '-p', str(ppid), '-o', 'command='], capture_output=True).stdout\n"
             "RESULT = {'ppid_env_bytes': len(raw), 'hf': b'HF_TOKEN' in raw or b'HUGGING_FACE' in raw, "
             "'bwt': ARGS['tok'].encode() in raw or b'bwt-' in raw}"
         )
