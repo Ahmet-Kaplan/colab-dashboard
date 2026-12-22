@@ -31,6 +31,7 @@ pub mod jobs;
 pub mod updater;
 pub mod usage_history;
 pub mod watchdog;
+pub mod webui;
 
 #[cfg(test)]
 pub(crate) mod test_support;

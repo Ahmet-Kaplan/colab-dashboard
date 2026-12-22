@@ -126,6 +126,8 @@ pub(crate) fn build_api_router_on(
 ) -> Router {
     let mut inference = Router::new()
         .route("/health", get(health))
+        .route("/ui", get(crate::webui::ui_page))
+        .route("/ui/", get(crate::webui::ui_page))
         .nest("/openai/v1", openai_v1_routes(Arc::clone(&state)))
         .nest("/v1", openai_v1_routes(Arc::clone(&state)))
         .nest("/anthropic/v1", anthropic_v1_routes(Arc::clone(&state)));
@@ -3556,5 +3558,61 @@ mod tests {
         gw_handle.abort();
         mock_handle.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn web_ui_is_served_without_auth_and_keeps_api_protected() {
+        let cfg = AppConfig {
+            api_key: Some("router-key-for-test".to_string()),
+            auto_wake: false,
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        let app = build_router(Arc::clone(&state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = reqwest::Client::new();
+        let page = client.get(format!("http://{addr}/ui")).send().await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()["referrer-policy"], "no-referrer");
+        assert!(page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'"));
+        let html = page.text().await.unwrap();
+        assert!(html.contains("location.hash"));
+        // The API itself is still protected; the old key stops working after rotation.
+        let unauth = client
+            .get(format!("http://{addr}/openai/v1/models"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+        let ok = client
+            .get(format!("http://{addr}/openai/v1/models"))
+            .bearer_auth("router-key-for-test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+        state.config.write().await.api_key = Some("router-key-rotated".to_string());
+        let old_key = client
+            .get(format!("http://{addr}/openai/v1/models"))
+            .bearer_auth("router-key-for-test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(old_key.status(), StatusCode::UNAUTHORIZED);
+        let new_key = client
+            .get(format!("http://{addr}/openai/v1/models"))
+            .bearer_auth("router-key-rotated")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(new_key.status(), StatusCode::OK);
+        handle.abort();
     }
 }

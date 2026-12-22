@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Colab Dashboard Web UI</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b1220; --card:#111a2e; --border:#24324d; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#34d399; --err:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; display:flex; flex-direction:column; gap:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  h1 { font-size: 20px; margin: 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; }
+  button { background:#1e293b; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  button.primary { background:var(--accent); color:#0b1220; border-color:transparent; font-weight:600; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button.tab.active { border-color: var(--accent); color: var(--accent); }
+  input, textarea, select { width:100%; background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; }
+  textarea { min-height:90px; resize:vertical; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .row3 { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; }
+  .status { font-size:12px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .log { white-space:pre-wrap; background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:10px; min-height:120px; max-height:340px; overflow:auto; font-size:13px; }
+  .msg { margin-bottom:10px; }
+  .msg .who { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  img.result { max-width:100%; border-radius:8px; border:1px solid var(--border); }
+  audio { width:100%; }
+  .hidden { display:none !important; }
+  .panel { display:flex; flex-direction:column; gap:10px; }
+  @media (max-width:640px) { .row, .row3 { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Colab Dashboard Web UI</h1>
+      <div class="muted">Key stays in the URL fragment; requests go only to this local router.</div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span id="keyStatus" class="status"></span>
+      <button id="forgetKey" type="button">Forget key</button>
+    </div>
+  </header>
+
+  <section id="keyCard" class="card hidden">
+    <label for="keyInput">API key</label>
+    <div class="row">
+      <input id="keyInput" type="password" autocomplete="off" placeholder="Paste the router or service API key">
+      <button id="keySave" class="primary" type="button">Use key</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="chat">Chat</button>
+      <button type="button" class="tab" data-tab="image">Image</button>
+      <button type="button" class="tab" data-tab="tts">Speech</button>
+    </div>
+
+    <div id="panel-chat" class="panel">
+      <div class="row">
+        <label>Model <select id="chatModel"></select></label>
+        <label>Stream <select id="chatStream"><option value="1">on</option><option value="0">off</option></select></label>
+      </div>
+      <label>Message <textarea id="chatInput" placeholder="Ask something…"></textarea></label>
+      <div style="display:flex; gap:8px;">
+        <button id="chatSend" class="primary" type="button">Send</button>
+        <button id="chatStop" type="button" disabled>Stop</button>
+        <button id="chatClear" type="button">Clear</button>
+      </div>
+      <div id="chatLog" class="log" aria-live="polite"></div>
+    </div>
+
+    <div id="panel-image" class="panel hidden">
+      <div class="row3">
+        <label>Model <select id="imageModel"></select></label>
+        <label>Size <select id="imageSize"><option>512x512</option><option>1024x1024</option><option>768x768</option></select></label>
+        <label>Steps <input id="imageSteps" type="number" min="1" max="80" value="20"></label>
+      </div>
+      <label>Prompt <textarea id="imagePrompt" placeholder="Describe the image…"></textarea></label>
+      <div><button id="imageGenerate" class="primary" type="button">Generate</button></div>
+      <div id="imageError" class="status err"></div>
+      <img id="imageResult" class="result hidden" alt="Generated image">
+    </div>
+
+    <div id="panel-tts" class="panel hidden">
+      <div class="row">
+        <label>Model <select id="ttsModel"></select></label>
+        <label>Voice <select id="ttsVoice"></select></label>
+      </div>
+      <label>Text <textarea id="ttsInput" placeholder="Type text to speak…"></textarea></label>
+      <div><button id="ttsGenerate" class="primary" type="button">Speak</button></div>
+      <div id="ttsError" class="status err"></div>
+      <audio id="ttsAudio" controls class="hidden"></audio>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var state = { key: '', models: [], abort: null, audioUrl: null };
+
+  function el(id) { return document.getElementById(id); }
+
+  // Open this page as /ui#key=<your-api-key>; the fragment is never sent to the server.
+  function readFragmentKey() {
+    var hash = location.hash || '';
+    if (hash.indexOf('#') === 0) hash = hash.slice(1);
+    if (hash.indexOf('key=') === 0) {
+      return decodeURIComponent(hash.slice(4));
+    }
+    var parts = hash.split('&');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].indexOf('key=') === 0) return decodeURIComponent(parts[i].slice(4));
+    }
+    return '';
+  }
+
+  function setKey(key) {
+    state.key = (key || '').trim();
+    var status = el('keyStatus');
+    el('keyCard').classList.toggle('hidden', !!state.key);
+    if (state.key) {
+      status.textContent = 'Key loaded from fragment';
+      status.className = 'status ok';
+    } else {
+      status.textContent = 'No key';
+      status.className = 'status err';
+    }
+  }
+
+  function headers(extra) {
+    var h = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
+    if (state.key) h['Authorization'] = 'Bearer ' + state.key;
+    return h;
+  }
+
+  function api(path, options) {
+    var opts = Object.assign({}, options || {});
+    opts.headers = headers(opts.headers);
+    return fetch(path, opts);
+  }
+
+  async function errorText(resp) {
+    var text = '';
+    try { text = await resp.text(); } catch (e) { text = ''; }
+    var msg = text || ('HTTP ' + resp.status);
+    try {
+      var json = JSON.parse(text);
+      if (json && json.error && json.error.message) msg = json.error.message;
+      if (json && json.error && json.error.code) msg = json.error.code + ': ' + msg;
+    } catch (e) { /* keep text */ }
+    return 'HTTP ' + resp.status + ' — ' + msg;
+  }
+
+  function modelsFor(service) {
+    return state.models.filter(function (m) { return m.service === service; });
+  }
+
+  function fillSelect(select, models) {
+    select.textContent = '';
+    models.forEach(function (m) {
+      var opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name ? (m.name + ' (' + m.id + ')') : m.id;
+      select.appendChild(opt);
+    });
+    if (!models.length) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '(no models)';
+      select.appendChild(opt);
+    }
+  }
+
+  async function loadModels() {
+    if (!state.key) return;
+    try {
+      var resp = await api('/openai/v1/models', { method: 'GET' });
+      if (!resp.ok) throw new Error(await errorText(resp));
+      var data = await resp.json();
+      state.models = Array.isArray(data.data) ? data.data : [];
+      fillSelect(el('chatModel'), modelsFor('qwen_vl'));
+      fillSelect(el('imageModel'), modelsFor('flux'));
+      fillSelect(el('ttsModel'), modelsFor('tts_tr'));
+      await loadVoices();
+    } catch (err) {
+      el('chatLog').textContent = 'Model list error: ' + err.message;
+    }
+  }
+
+  async function loadVoices() {
+    try {
+      var resp = await api('/openai/v1/voices', { method: 'GET' });
+      if (!resp.ok) return;
+      var data = await resp.json();
+      var select = el('ttsVoice');
+      select.textContent = '';
+      var models = Array.isArray(data.voices) ? data.voices : [];
+      var modelId = el('ttsModel').value;
+      var entry = models.filter(function (v) { return v.model_id === modelId; })[0] || models[0];
+      var names = entry && Array.isArray(entry.voices) ? entry.voices : [];
+      names.forEach(function (name) {
+        var opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        select.appendChild(opt);
+      });
+    } catch (e) { /* optional */ }
+  }
+
+  function appendMessage(who, text) {
+    var div = document.createElement('div');
+    div.className = 'msg';
+    var label = document.createElement('div');
+    label.className = 'who';
+    label.textContent = who;
+    var body = document.createElement('div');
+    body.textContent = text;
+    div.appendChild(label);
+    div.appendChild(body);
+    el('chatLog').appendChild(div);
+    el('chatLog').scrollTop = el('chatLog').scrollHeight;
+    return body;
+  }
+
+  async function sendChat() {
+    var input = el('chatInput');
+    var text = input.value.trim();
+    if (!text) return;
+    var model = el('chatModel').value;
+    if (!model) { appendMessage('error', 'No chat model available'); return; }
+    appendMessage('user', text);
+    input.value = '';
+    var out = appendMessage('assistant', '…'),
+        stream = el('chatStream').value === '1',
+        controller = new AbortController();
+    state.abort = controller;
+    el('chatSend').disabled = true;
+    el('chatStop').disabled = false;
+    var messages = [{ role: 'user', content: text }];
+    try {
+      var resp = await api('/openai/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        body: JSON.stringify({ model: model, messages: messages, stream: stream })
+      });
+      if (!resp.ok) throw new Error(await errorText(resp));
+      if (!stream) {
+        var json = await resp.json();
+        var content = json && json.choices && json.choices[0] && json.choices[0].message
+          ? json.choices[0].message.content : JSON.stringify(json);
+        out.textContent = content || '';
+      } else {
+        var reader = resp.body.getReader(),
+            decoder = new TextDecoder(),
+            buffer = '',
+            answer = '';
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (line.indexOf('data:') !== 0) continue;
+            var payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+              var part = JSON.parse(payload);
+              var delta = part.choices && part.choices[0] && part.choices[0].delta
+                ? part.choices[0].delta.content : null;
+              if (typeof delta === 'string') {
+                answer += delta;
+                out.textContent = answer;
+                el('chatLog').scrollTop = el('chatLog').scrollHeight;
+              }
+            } catch (e) { /* ignore keepalive/non-json */ }
+          }
+        }
+        if (!answer) out.textContent = '(empty response)';
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') out.textContent = '(stopped)';
+      else out.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      state.abort = null;
+      el('chatSend').disabled = false;
+      el('chatStop').disabled = true;
+    }
+  }
+
+  async function generateImage() {
+    var prompt = el('imagePrompt').value.trim();
+    if (!prompt) return;
+    var model = el('imageModel').value;
+    el('imageError').textContent = '';
+    el('imageResult').classList.add('hidden');
+    el('imageGenerate').disabled = true;
+    try {
+      var resp = await api('/openai/v1/images/generations', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: model,
+          prompt: prompt,
+          size: el('imageSize').value,
+          steps: Number(el('imageSteps').value) || 20,
+          response_format: 'b64_json'
+        })
+      });
+      if (!resp.ok) throw new Error(await errorText(resp));
+      var json = await resp.json();
+      var item = json && json.data && json.data[0];
+      var src = item && item.b64_json ? ('data:image/png;base64,' + item.b64_json) : (item && item.url);
+      if (!src) throw new Error('No image in response');
+      el('imageResult').src = src;
+      el('imageResult').classList.remove('hidden');
+    } catch (err) {
+      el('imageError').textContent = err.message || String(err);
+    } finally {
+      el('imageGenerate').disabled = false;
+    }
+  }
+
+  async function generateSpeech() {
+    var text = el('ttsInput').value.trim();
+    if (!text) return;
+    var model = el('ttsModel').value;
+    var voice = el('ttsVoice').value;
+    el('ttsError').textContent = '';
+    el('ttsGenerate').disabled = true;
+    try {
+      var resp = await api('/openai/v1/audio/speech', {
+        method: 'POST',
+        body: JSON.stringify({
+          model: model,
+          voice: voice,
+          input: text,
+          response_format: 'wav'
+        })
+      });
+      if (!resp.ok) throw new Error(await errorText(resp));
+      var blob = await resp.blob();
+      if (state.audioUrl) URL.revokeObjectURL(state.audioUrl);
+      state.audioUrl = URL.createObjectURL(blob);
+      var audio = el('ttsAudio');
+      audio.src = state.audioUrl;
+      audio.classList.remove('hidden');
+      audio.play().catch(function () {});
+    } catch (err) {
+      el('ttsError').textContent = err.message || String(err);
+    } finally {
+      el('ttsGenerate').disabled = false;
+    }
+  }
+
+  var tabs = document.querySelectorAll('.tab');
+  Array.prototype.forEach.call(tabs, function (tab) {
+    tab.addEventListener('click', function () {
+      Array.prototype.forEach.call(tabs, function (t) { t.classList.remove('active'); });
+      tab.classList.add('active');
+      ['chat', 'image', 'tts'].forEach(function (name) {
+        el('panel-' + name).classList.toggle('hidden', name !== tab.dataset.tab);
+      });
+    });
+  });
+
+  el('keySave').addEventListener('click', function () {
+    var value = el('keyInput').value.trim();
+    if (!value) return;
+    el('keyInput').value = '';
+    setKey(value);
+    loadModels();
+  });
+  el('forgetKey').addEventListener('click', function () {
+    setKey('');
+    state.models = [];
+    if (history.replaceState) history.replaceState(null, '', location.pathname);
+  });
+  el('chatSend').addEventListener('click', sendChat);
+  el('chatStop').addEventListener('click', function () { if (state.abort) state.abort.abort(); });
+  el('chatClear').addEventListener('click', function () { el('chatLog').textContent = ''; });
+  el('imageGenerate').addEventListener('click', generateImage);
+  el('ttsGenerate').addEventListener('click', generateSpeech);
+  el('ttsModel').addEventListener('change', loadVoices);
+
+  setKey(readFragmentKey());
+  if (state.key) loadModels();
+})();
+</script>
+</body>
+</html>
