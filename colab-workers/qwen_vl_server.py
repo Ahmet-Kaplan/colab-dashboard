@@ -78,7 +78,7 @@ if _EARLY_CACHE_DIR:
 
 import torch
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from huggingface_hub import snapshot_download
@@ -1949,6 +1949,221 @@ async def _correlated_request_log(request, call_next):
     if req_id != "-":
         response.headers["x-request-id"] = req_id
     return response
+
+
+# --------------------------------------------------------------------------------------------
+# File center endpoints (CDX-2): list / download / streamed upload under workspace & outputs
+# --------------------------------------------------------------------------------------------
+import hashlib as _fc_hashlib
+import stat as _fc_stat
+import uuid as _fc_uuid
+
+from fastapi import Request as _FcRequest
+
+_FC_WORKSPACE = os.path.abspath(os.environ.get("BLENDER_CONTENT_ROOT") or os.path.join("/content", "workspace"))
+_FC_OUTPUTS = os.path.join(_FC_WORKSPACE, "outputs")
+_FC_MAX_PUT = 64 * 1024 * 1024
+_FC_MAX_LS = 2000
+
+
+def _fc_error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message, "retryable": False}})
+
+
+def _fc_root(root: str) -> str:
+    if root == "workspace":
+        return _FC_WORKSPACE
+    if root == "outputs":
+        return _FC_OUTPUTS
+    raise ValueError("root must be workspace or outputs")
+
+
+def _fc_relpath(rel: str, for_write: bool = False, allow_empty: bool = False) -> str:
+    if rel == "" and allow_empty:
+        return ""
+    if not isinstance(rel, str) or not 1 <= len(rel.encode("utf-8", "surrogatepass")) <= 1024:
+        raise ValueError("path must be 1-1024 bytes")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in rel) or "\\" in rel:
+        raise ValueError("path contains forbidden characters")
+    if rel.startswith("/") or rel.startswith("~") or (len(rel) >= 2 and rel[1] == ":"):
+        raise ValueError("path must be relative")
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("empty, '.' and '..' segments are not allowed")
+    if for_write and any(part.startswith(".") for part in parts):
+        raise ValueError("names starting with '.' cannot be written")
+    return rel
+
+
+def _fc_resolve(root: str, rel: str) -> str:
+    base = os.path.realpath(_fc_root(root))
+    candidate = os.path.join(base, rel) if rel else base
+    real = os.path.realpath(candidate)
+    if os.path.commonpath([base, real]) != base:
+        raise PermissionError("path escapes its root")
+    return candidate
+
+
+@app.get("/files")
+async def _fc_list(request: _FcRequest) -> Any:
+    root = request.query_params.get("root", "workspace")
+    prefix = request.query_params.get("prefix", "")
+    try:
+        _fc_relpath(prefix, allow_empty=True)
+        base = _fc_root(root)
+    except ValueError as exc:
+        return _fc_error(400, "path_invalid", str(exc))
+    if not os.path.isdir(base):
+        return {"files": [], "truncated": False}
+    directory_rel, name_prefix = prefix, ""
+    if prefix:
+        candidate = _fc_resolve(root, prefix)
+        if not os.path.isdir(candidate):
+            directory_rel, name_prefix = os.path.dirname(prefix), os.path.basename(prefix)
+    try:
+        directory = _fc_resolve(root, directory_rel) if directory_rel else os.path.realpath(base)
+    except PermissionError:
+        return _fc_error(403, "path_forbidden", "path escapes its root")
+    files = []
+    truncated = False
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                if name_prefix and not entry.name.startswith(name_prefix):
+                    continue
+                if len(files) >= _FC_MAX_LS:
+                    truncated = True
+                    break
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if _fc_stat.S_ISDIR(st.st_mode):
+                    kind = "dir"
+                elif _fc_stat.S_ISREG(st.st_mode):
+                    kind = "file"
+                elif _fc_stat.S_ISLNK(st.st_mode):
+                    kind = "symlink"
+                else:
+                    kind = "other"
+                rel = f"{directory_rel}/{entry.name}" if directory_rel else entry.name
+                files.append({"path": rel, "size": st.st_size if kind == "file" else None, "mtime": int(st.st_mtime), "type": kind})
+    except FileNotFoundError:
+        return _fc_error(404, "file_not_found", "directory does not exist")
+    except OSError as exc:
+        return _fc_error(500, "files_list_failed", str(exc))
+    files.sort(key=lambda f: f["path"])
+    return {"files": files, "truncated": truncated}
+
+
+@app.get("/files/{path:path}")
+async def _fc_get(path: str, request: _FcRequest) -> Any:
+    root = request.query_params.get("root", "workspace")
+    try:
+        _fc_relpath(path)
+        target = _fc_resolve(root, path)
+    except ValueError as exc:
+        return _fc_error(400, "path_invalid", str(exc))
+    except PermissionError:
+        return _fc_error(403, "path_forbidden", "path escapes its root")
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        return _fc_error(404, "file_not_found", "file does not exist")
+    except OSError as exc:
+        return _fc_error(400, "path_invalid", str(exc))
+    try:
+        st = os.fstat(fd)
+        if not _fc_stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return _fc_error(400, "path_invalid", "not a regular file")
+    except OSError:
+        os.close(fd)
+        raise
+
+    async def body():
+        try:
+            while True:
+                chunk = os.read(fd, 1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            os.close(fd)
+
+    name = os.path.basename(path).replace('"', "")
+    return StreamingResponse(
+        body(),
+        media_type="application/octet-stream",
+        headers={"Content-Length": str(st.st_size), "Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@app.put("/files/{path:path}")
+async def _fc_put(path: str, request: _FcRequest) -> Any:
+    root = request.query_params.get("root", "workspace")
+    raw_len = request.headers.get("content-length")
+    if raw_len is None:
+        return _fc_error(411, "length_required", "Content-Length is required")
+    try:
+        length = int(raw_len)
+    except ValueError:
+        return _fc_error(400, "invalid_request", "bad Content-Length")
+    if length < 0 or length > _FC_MAX_PUT:
+        return _fc_error(413, "payload_too_large", f"file larger than {_FC_MAX_PUT // (1024 * 1024)} MiB")
+    try:
+        _fc_relpath(path, for_write=True)
+        target = _fc_resolve(root, path)
+    except ValueError as exc:
+        return _fc_error(400, "path_invalid", str(exc))
+    except PermissionError:
+        return _fc_error(403, "path_forbidden", "path escapes its root")
+    parent = os.path.dirname(target)
+    try:
+        os.makedirs(parent, mode=0o755, exist_ok=True)
+        if os.path.islink(target):
+            return _fc_error(403, "path_forbidden", "target is a symlink")
+    except OSError as exc:
+        return _fc_error(500, "files_write_failed", str(exc))
+    tmp = os.path.join(parent, f".upload-{_fc_uuid.uuid4().hex}.part")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError as exc:
+        return _fc_error(500, "files_write_failed", str(exc))
+    h = _fc_hashlib.sha256()
+    total = 0
+    ok = False
+    try:
+        async for chunk in request.stream():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > length or total > _FC_MAX_PUT:
+                return _fc_error(413, "payload_too_large", "body is longer than Content-Length")
+            h.update(chunk)
+            os.write(fd, chunk)
+        if total != length:
+            return _fc_error(400, "invalid_request", "body is shorter than Content-Length")
+        os.fsync(fd)
+        ok = True
+    finally:
+        os.close(fd)
+        if not ok:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    try:
+        os.replace(tmp, target)
+        os.chmod(target, 0o644)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return _fc_error(500, "files_write_failed", str(exc))
+    return {"path": path, "size": total, "sha256": h.hexdigest()}
 
 
 @app.get("/health")

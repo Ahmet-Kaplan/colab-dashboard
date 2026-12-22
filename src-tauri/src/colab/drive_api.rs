@@ -282,6 +282,226 @@ impl Drive {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DriveFileEntry {
+    pub name: String,
+    pub path: String,
+    pub size: Option<u64>,
+    pub mtime: Option<String>,
+    pub is_dir: bool,
+}
+
+const DRIVE_NOT_CONNECTED: &str = "Connect Google Drive in Settings → Model access.";
+
+async fn connected_drive(state: &Arc<AppState>) -> Result<Drive, String> {
+    Drive::connect(state).await?.ok_or_else(|| DRIVE_NOT_CONNECTED.to_string())
+}
+
+fn valid_drive_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(|c| (c as u32) < 0x20 || c == '\x7f')
+}
+
+pub async fn list_file_entries(
+    state: &Arc<AppState>,
+    path: &str,
+) -> Result<Vec<DriveFileEntry>, String> {
+    let drive = connected_drive(state).await?;
+    let clean = path.trim_matches('/');
+    let folder = if clean.is_empty() {
+        Item {
+            id: "root".into(),
+            name: String::new(),
+            mime_type: FOLDER.into(),
+            size: None,
+            modified_time: None,
+            parents: vec![],
+            version: None,
+            capabilities: Capabilities::default(),
+        }
+    } else {
+        drive
+            .resolve(clean)
+            .await?
+            .ok_or_else(|| "Drive folder not found.".to_string())?
+    };
+    if !folder.folder() {
+        return Err("Drive path is not a folder.".to_string());
+    }
+    let items = drive
+        .list(&format!("{} in parents", quote(&folder.id)))
+        .await?;
+    let mut out: Vec<DriveFileEntry> = items
+        .into_iter()
+        .map(|item| {
+            let child_path = if clean.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{clean}/{}", item.name)
+            };
+            DriveFileEntry {
+                name: item.name.clone(),
+                path: child_path,
+                size: item.bytes(),
+                mtime: item.modified_time.clone(),
+                is_dir: item.folder(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// Resolves a Drive folder path, creating missing folders under the user's My Drive.
+pub async fn ensure_folder(state: &Arc<AppState>, path: Option<&str>) -> Result<String, String> {
+    let drive = connected_drive(state).await?;
+    let mut parent_id = "root".to_string();
+    for segment in path.unwrap_or("").split('/').filter(|s| !s.trim().is_empty()) {
+        let segment = segment.trim();
+        if !valid_drive_name(segment) {
+            return Err("Invalid Drive folder name.".to_string());
+        }
+        let query = format!(
+            "{} in parents and name = {} and mimeType = {}",
+            quote(&parent_id),
+            quote(segment),
+            quote(FOLDER)
+        );
+        let mut found = drive.list(&query).await?;
+        let id = if let Some(item) = found.pop() {
+            if !item.folder() {
+                return Err("Drive path segment is not a folder.".to_string());
+            }
+            item.id
+        } else {
+            let body = serde_json::json!({
+                "name": segment,
+                "mimeType": FOLDER,
+                "parents": [parent_id],
+            });
+            let req = drive
+                .client
+                .post(format!("{}/files", drive.base))
+                .query(&[("fields", "id,mimeType")])
+                .json(&body);
+            let created: Item = drive.send(req).await?.json().await.map_err(|_| INVALID)?;
+            if !created.folder() {
+                return Err(INVALID.into());
+            }
+            created.id
+        };
+        parent_id = id;
+    }
+    Ok(parent_id)
+}
+
+/// Opens a streaming download for a Drive file. Returns the file name and the response.
+pub async fn open_download(
+    state: &Arc<AppState>,
+    path: &str,
+) -> Result<(String, Option<u64>, Response), String> {
+    let drive = connected_drive(state).await?;
+    let clean = path.trim_matches('/');
+    if clean.is_empty() {
+        return Err("A Drive file path is required.".to_string());
+    }
+    let item = drive
+        .resolve(clean)
+        .await?
+        .ok_or_else(|| "Drive file not found.".to_string())?;
+    if item.folder() {
+        return Err("Drive path is a folder.".to_string());
+    }
+    let req = drive
+        .client
+        .get(format!("{}/files/{}", drive.base, item.id))
+        .query(&[("alt", "media")]);
+    let size = item.bytes();
+    let response = drive.send(req).await?;
+    Ok((item.name, size, response))
+}
+
+/// Streams a local file to Drive as a multipart upload into `folder_path` (created if needed).
+pub async fn upload_local_file(
+    state: &Arc<AppState>,
+    folder_path: Option<&str>,
+    name: &str,
+    local_path: &std::path::Path,
+) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+
+    let drive = connected_drive(state).await?;
+    let name = name.trim();
+    if !valid_drive_name(name) {
+        return Err("Invalid Drive file name.".to_string());
+    }
+    let metadata = tokio::fs::metadata(local_path)
+        .await
+        .map_err(|e| format!("Failed to inspect local file: {e}"))?;
+    if !metadata.is_file() {
+        return Err("Only regular files can be uploaded.".to_string());
+    }
+    let total_size = metadata.len();
+    let folder_id = ensure_folder(state, folder_path).await?;
+    let boundary = format!("colab-dashboard-{}", uuid::Uuid::new_v4().simple());
+    let meta = serde_json::json!({"name": name, "parents": [folder_id]}).to_string();
+    let prefix = bytes::Bytes::from(format!(
+        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n"
+    ));
+    let suffix = bytes::Bytes::from(format!("\r\n--{boundary}--\r\n"));
+    let total = prefix.len() as u64 + total_size + suffix.len() as u64;
+    let file = tokio::fs::File::open(local_path)
+        .await
+        .map_err(|e| format!("Failed to open local file: {e}"))?;
+    struct UploadState {
+        prefix: Option<bytes::Bytes>,
+        suffix: Option<bytes::Bytes>,
+        file: tokio::fs::File,
+        buf: Vec<u8>,
+    }
+    let st = UploadState {
+        prefix: Some(prefix),
+        suffix: Some(suffix),
+        file,
+        buf: vec![0u8; 64 * 1024],
+    };
+    let stream = futures_util::stream::unfold(st, |mut st| async move {
+        if let Some(p) = st.prefix.take() {
+            return Some((Ok::<bytes::Bytes, std::io::Error>(p), st));
+        }
+        match st.file.read(&mut st.buf).await {
+            Ok(0) => st
+                .suffix
+                .take()
+                .map(|s| (Ok(s), st)),
+            Ok(n) => Some((Ok(bytes::Bytes::copy_from_slice(&st.buf[..n])), st)),
+            Err(e) => Some((Err(e), st)),
+        }
+    });
+    let upload_base = drive.base.replace("/drive/v3", "/upload/drive/v3");
+    let req = drive
+        .client
+        .post(format!("{upload_base}/files"))
+        .query(&[("uploadType", "multipart"), ("fields", "id")])
+        .header(reqwest::header::CONTENT_TYPE, format!("multipart/related; boundary={boundary}"))
+        .header(reqwest::header::CONTENT_LENGTH, total.to_string())
+        .body(reqwest::Body::wrap_stream(stream));
+    let resp = req
+        .timeout(Duration::from_secs(180))
+        .bearer_auth(&drive.token)
+        .send()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        return Err(format!("Google Drive upload failed (HTTP {code})."));
+    }
+    Ok(())
+}
+
 fn entries(items: &BTreeMap<String, Item>) -> Vec<DriveCacheEntry> {
     let mut entries: Vec<_> = items
         .iter()

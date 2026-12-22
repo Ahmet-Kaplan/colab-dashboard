@@ -22,6 +22,7 @@ pub mod status_cli;
 pub mod tray;
 pub mod env_check;
 pub mod errors;
+pub mod files;
 pub mod gateway;
 pub mod history;
 pub mod insights;
@@ -706,6 +707,11 @@ pub fn run() {
             commands::upsert_external_endpoint,
             commands::delete_external_endpoint,
             commands::check_external_endpoint,
+            commands::list_vm_files,
+            commands::list_local_files,
+            commands::list_drive_files,
+            commands::start_file_transfer,
+            commands::cancel_file_transfer,
             commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())

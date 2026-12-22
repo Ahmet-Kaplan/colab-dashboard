@@ -512,6 +512,52 @@ pub fn is_valid_http_url(url: &str) -> bool {
     !authority.is_empty() && !authority.contains(char::is_whitespace)
 }
 
+fn default_file_inputs_target() -> String {
+    "workspace/inputs".to_string()
+}
+
+fn default_file_models_target() -> String {
+    "workspace/models".to_string()
+}
+
+fn default_file_outputs_target() -> String {
+    "outputs".to_string()
+}
+
+/// Destination directory mapping for the file center (CDX-2). Paths are worker-relative
+/// (`workspace/...` or `outputs/...`); `drive_folder` is a Drive folder path (empty = My Drive root).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTargetsConfig {
+    #[serde(default = "default_file_inputs_target")]
+    pub inputs: String,
+    #[serde(default = "default_file_models_target")]
+    pub models: String,
+    #[serde(default = "default_file_outputs_target")]
+    pub outputs: String,
+    #[serde(default)]
+    pub drive_folder: Option<String>,
+}
+
+impl Default for FileTargetsConfig {
+    fn default() -> Self {
+        Self {
+            inputs: default_file_inputs_target(),
+            models: default_file_models_target(),
+            outputs: default_file_outputs_target(),
+            drive_folder: None,
+        }
+    }
+}
+
+fn valid_file_target(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('/')
+        && !value.ends_with('/')
+        && !value.contains('\\')
+        && !value.chars().any(|c| (c as u32) < 0x20 || c == '\x7f')
+        && value.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
 /// Persisted configuration for per-service API keys (CDX-3).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServiceApiKeysConfig {
@@ -596,6 +642,9 @@ pub struct AppConfig {
     /// User-configured external OpenAI-compatible or ComfyUI endpoints (CDX-5).
     #[serde(default)]
     pub external_endpoints: Vec<ExternalEndpoint>,
+    /// File center destination directories (CDX-2).
+    #[serde(default)]
+    pub file_targets: FileTargetsConfig,
     /// Per-service API keys (CDX-3). Values live in the OS keychain (or the 0600 fallback),
     /// never in config.json; only this toggle is persisted.
     #[serde(default)]
@@ -647,6 +696,7 @@ impl Default for AppConfig {
             mcp_port: default_mcp_port(),
             mcp_require_approval: false,
             external_endpoints: Vec::new(),
+            file_targets: FileTargetsConfig::default(),
             service_api_keys: ServiceApiKeysConfig::default(),
             services,
             custom_models: Vec::new(),
@@ -827,6 +877,23 @@ impl AppConfig {
             dirs
         };
         self.external_endpoints = normalize_external_endpoints(std::mem::take(&mut self.external_endpoints));
+        for (value, default) in [
+            (&mut self.file_targets.inputs, default_file_inputs_target()),
+            (&mut self.file_targets.models, default_file_models_target()),
+            (&mut self.file_targets.outputs, default_file_outputs_target()),
+        ] {
+            *value = value.trim().trim_end_matches('/').to_string();
+            if !valid_file_target(value) {
+                *value = default;
+            }
+        }
+        self.file_targets.drive_folder = self
+            .file_targets
+            .drive_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         if self.api_port == 0 {
             self.api_port = default_api_port();
         }
@@ -2540,5 +2607,28 @@ mod tests {
         assert_eq!(ep.model_id.as_deref(), Some("llama-3"));
         assert_eq!(ep.api_key_ref, None);
         assert_eq!(ep.health_check_path.as_deref(), Some("/health"));
+    }
+
+    #[test]
+    fn file_targets_normalize_safe_relative_dirs() {
+        let mut cfg = AppConfig {
+            file_targets: super::FileTargetsConfig {
+                inputs: "/etc".to_string(),
+                models: "workspace/models/".to_string(),
+                outputs: "outputs".to_string(),
+                drive_folder: Some("  ".to_string()),
+            },
+            ..Default::default()
+        };
+        cfg.normalize();
+        assert_eq!(cfg.file_targets.inputs, "workspace/inputs");
+        assert_eq!(cfg.file_targets.models, "workspace/models");
+        assert_eq!(cfg.file_targets.outputs, "outputs");
+        assert_eq!(cfg.file_targets.drive_folder, None);
+        cfg.file_targets.outputs = "../bad".to_string();
+        cfg.file_targets.drive_folder = Some(" colab-dashboard ".to_string());
+        cfg.normalize();
+        assert_eq!(cfg.file_targets.outputs, "outputs");
+        assert_eq!(cfg.file_targets.drive_folder.as_deref(), Some("colab-dashboard"));
     }
 }

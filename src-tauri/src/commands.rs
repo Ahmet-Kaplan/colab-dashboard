@@ -554,14 +554,34 @@ pub async fn retry_job(
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<crate::job_ledger::JobRecord, CommandError> {
-    let st = state.inner();
+    retry_job_inner(state.inner(), id)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn retry_job_inner(
+    st: &Arc<AppState>,
+    id: String,
+) -> Result<crate::job_ledger::JobRecord, String> {
     let old = st
         .job_ledger
         .get(&id)
         .await
-        .ok_or_else(|| CommandError::from("Job not found".to_string()))?;
+        .ok_or_else(|| "Job not found".to_string())?;
     if old.status.is_terminal() && old.status == crate::job_ledger::JobStatus::Succeeded {
-        return Err(CommandError::from("A finished job does not need a retry".to_string()));
+        return Err("A finished job does not need a retry".to_string());
+    }
+    if old.kind == "transfer" {
+        let mut request: crate::files::TransferRequest =
+            serde_json::from_value(old.request.clone())
+                .map_err(|e| format!("Transfer request is invalid: {e}"))?;
+        request.request_key = None;
+        let job = crate::files::spawn_transfer(st, request).await?;
+        return Ok(st
+            .job_ledger
+            .link_retry(&job.id, &id)
+            .await
+            .unwrap_or(job));
     }
     let service = old
         .service
@@ -573,22 +593,16 @@ pub async fn retry_job(
             "blender" => Some(ServiceId::Blender),
             _ => None,
         })
-        .ok_or_else(|| CommandError::from("This job has no service to retry".to_string()))?;
+        .ok_or_else(|| "This job has no service to retry".to_string())?;
     match old.kind.as_str() {
         "service_start" => {
-            colab::start_service_interactive(st, service, None, None, None)
-                .await
-                .map_err(CommandError::from)?;
+            colab::start_service_interactive(st, service, None, None, None).await?;
         }
         "service_stop" => {
-            colab::stop_service(st, service)
-                .await
-                .map_err(CommandError::from)?;
+            colab::stop_service(st, service).await?;
         }
         other => {
-            return Err(CommandError::from(format!(
-                "Retrying `{other}` jobs is not supported from here"
-            )))
+            return Err(format!("Retrying `{other}` jobs is not supported from here"));
         }
     }
     let newest = st
@@ -597,7 +611,7 @@ pub async fn retry_job(
         .await
         .into_iter()
         .find(|j| j.kind == old.kind && j.service == old.service)
-        .ok_or_else(|| CommandError::from("The retried job did not record a new entry".to_string()))?;
+        .ok_or_else(|| "The retried job did not record a new entry".to_string())?;
     let linked = st
         .job_ledger
         .link_retry(&newest.id, &id)
@@ -1686,6 +1700,57 @@ pub(crate) async fn check_external_endpoint_inner(
             }),
         }),
     }
+}
+
+#[tauri::command]
+pub async fn list_vm_files(
+    state: State<'_, Arc<AppState>>,
+    service: String,
+    root: Option<String>,
+    prefix: Option<String>,
+) -> Result<crate::files::FileListDto, CommandError> {
+    let svc = crate::files::parse_service(&service).map_err(CommandError::from)?;
+    crate::files::list_vm_files(
+        state.inner(),
+        svc,
+        root.as_deref().unwrap_or("workspace"),
+        prefix.as_deref().unwrap_or(""),
+    )
+    .await
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn list_local_files(dir: String) -> Result<crate::files::FileListDto, CommandError> {
+    crate::files::list_local_files(&dir).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn list_drive_files(
+    state: State<'_, Arc<AppState>>,
+    path: Option<String>,
+) -> Result<crate::files::FileListDto, CommandError> {
+    crate::files::list_drive_files_arc(state.inner(), path.as_deref().unwrap_or(""))
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn start_file_transfer(
+    state: State<'_, Arc<AppState>>,
+    request: crate::files::TransferRequest,
+) -> Result<crate::job_ledger::JobRecord, CommandError> {
+    crate::files::spawn_transfer(state.inner(), request)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn cancel_file_transfer(
+    state: State<'_, Arc<AppState>>,
+    job_id: String,
+) -> Result<Option<crate::job_ledger::JobRecord>, CommandError> {
+    Ok(crate::files::cancel_transfer(state.inner(), &job_id).await)
 }
 
 #[cfg(test)]

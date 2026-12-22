@@ -692,6 +692,10 @@ pub struct AppState {
     pub service_api_keys: RwLock<HashMap<ServiceId, String>>,
     /// Last successful use of each API-key reference, for the Settings status.
     pub service_api_key_last_used: std::sync::Mutex<HashMap<String, i64>>,
+    /// Cancellation flags for active file transfers (CDX-2), keyed by ledger job id.
+    pub transfer_cancels: std::sync::Mutex<
+        HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
+    >,
     /// Key for the `/blender/v1/*` gateway (`<app_config_dir>/blender_api_key`). Empty means
     /// the Blender gateway refuses every request (fail-closed).
     pub blender_api_key: String,
@@ -898,6 +902,7 @@ impl AppState {
             secrets,
             service_api_keys: RwLock::new(service_api_keys),
             service_api_key_last_used: std::sync::Mutex::new(HashMap::new()),
+            transfer_cancels: std::sync::Mutex::new(HashMap::new()),
             config: RwLock::new(config),
             services: RwLock::new(services),
             usage: RwLock::new(initial_usage),

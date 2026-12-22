@@ -28,7 +28,10 @@ pub use drive::{
 pub use hf_preflight::inspect_hf_model_repo;
 pub use model_validation::ModelInspectionResult;
 pub use drive_oauth::{setup_persistent_drive, clear_persistent_drive};
-pub use drive_api::{browse_drive_models,inspect_drive_cache,inspect_drive_model_path};
+pub use drive_api::{
+    browse_drive_models, ensure_folder, inspect_drive_cache, inspect_drive_model_path,
+    list_file_entries, open_download, upload_local_file, DriveFileEntry,
+};
 pub use progress::{parse_progress_line, LiveSessionInfo, ParsedProgress};
 pub(crate) use progress::{
     evaluate_worker_health, extract_vm_resources_from_health, WorkerHealthEval,
