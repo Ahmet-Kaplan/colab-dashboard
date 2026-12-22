@@ -60,3 +60,10 @@ Name the repository in the trash confirmation and warn that the next start may d
 - Rows keep the endpoint name, kind badge, enabled/disabled badge, key presence badge, base URL in mono and the derived router model id (`external:<id>/<model>`) on one compact block; health results appear inline in emerald/rose with the HTTP status message.
 - Actions are icon buttons with accessible labels (check, open in browser, edit, delete) plus text buttons for enable/disable and clearing a stored key when present. The add/edit form is inline above the list, with a write-only password field for the API key and no display of stored keys.
 - Errors render as an inline alert inside the card, not a toast, so validation and connectivity failures stay next to the fields that caused them.
+
+## Files page
+
+- Layout: two equal-height cards side by side on wide screens (source left, target right; stacked under 960 px), with a full-width transfer queue card underneath. Each pane starts with pill tabs (Local / Drive / VM for sources; VM / Local / Drive for destinations); unsupported destination tabs stay visible but disabled.
+- Path input and a small Load/Refresh button share one row; the search field sits above the scrollable entry list. Entries show a checkbox (files only), a file/folder icon, the name in mono where it is a path, and a muted size on the right; selected rows get a subtle sky tint. Dragging a file row onto the dashed target drop zone starts a transfer.
+- Destination controls mirror the config: VM shows service select, preset select (Inputs/Models/Outputs/Custom) and the resolved relative directory with a muted `root · path` preview; a not-running service shows an amber hint; Local shows only the directory path; Drive shows the folder path. The transfer button sits beside a `{count} selected` label.
+- Queue rows keep the basename, muted `source_kind → target_kind (service)` line, optional inline error, thin progress bar while running, semantic status pill (emerald succeeded, rose failed/cancelled, sky running/queued) and compact Cancel/Retry buttons.

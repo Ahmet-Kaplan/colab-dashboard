@@ -297,3 +297,27 @@ Routing contract:
 - MCP `colab_list_models` response adds `external[] { id, name, kind, base_url, model_id, enabled, has_api_key, model }` (never the key value).
 - `colab-dashboard status --json` adds `external[] { id, name, kind, base_url, model_id, enabled }`.
 - Default health check URLs: openai → `<base_without_v1>/…` or `<base>/models`; comfyui → `<base>/system_stats`, unless `health_check_path` is set (relative paths are appended to the base origin; absolute http(s) URLs are used as-is).
+
+## File center (CDX-2)
+
+Tauri commands:
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `list_local_files` | `dir` (absolute local directory) | `FileListDto` |
+| `list_drive_files` | `path?` (Drive folder path, empty = My Drive root) | `FileListDto` |
+| `list_vm_files` | `service`, `root?` (`workspace` \| `outputs`), `prefix?` | `FileListDto` |
+| `start_file_transfer` | `request: TransferRequest` | `JobRecord` (kind `transfer`) |
+| `cancel_file_transfer` | `jobId` | `JobRecord \| null` |
+
+`FileEntryDto`: `name`, `path`, `size` (bytes or `null`), `mtime` (ISO string | epoch), `kind` (`file` | `dir` | `symlink` | `other`). `FileListDto`: `entries[]`, `truncated`.
+
+`TransferRequest`: `direction` (`upload` | `download`), `source_kind` (`local` | `drive` | `vm`), `source_path`, `target_kind` (`local` | `drive` | `vm`), `target_path`, optional `service` (`qwen_vl` | `flux` | `tts_tr` | `blender`), `root` (`workspace` | `outputs`), `name`, `request_key`.
+
+Supported combinations: `upload` local→VM, upload Drive→VM, `download` VM→local, download VM→Drive, download Drive→local. VM fields require `service` (service must be `Running`) and `root` (default `workspace`). VM paths are relative to the root and validated on both sides (no `..`, no absolute paths, no backslashes or control characters; writes reject dot-prefixed segments). Worker uploads are limited to 64 MiB (larger files must go through a mounted Google Drive). `request_key` returns the existing transfer job for 24 h instead of starting another.
+
+Transfer job in the ledger: `kind: "transfer"`, `service` (for VM transfers), `request` (sanitized `TransferRequest`), stages `preparing` → `uploading`/`downloading` → `uploading_drive` (VM→Drive) → `finished`, `progress` 0..1 when the total size is known, `error` on failure, terminal statuses `succeeded`/`failed`/`cancelled`; `retry_job(id)` restarts failed/cancelled/interrupted transfers with `retry_of` set.
+
+Worker file endpoints (over the tunnel):
+- Blender: `GET /v1/blender/files?root=&prefix=`, `GET /v1/blender/files/:path?root=`, `PUT /v1/blender/files/:path?root=` (worker bearer token required by the worker).
+- Other workers: `GET /files?root=&prefix=`, `GET /files/:path?root=`, `PUT /files/:path?root=` with the same JSON shapes as Blender (`{files:[{path,size,mtime,type}],truncated}` for listings; `{path,size,sha256}` for PUT; error bodies `{error:{code,message}}`). `PUT` requires `Content-Length`, rejects missing/chunked bodies with 411, bodies over 64 MiB with 413 `payload_too_large`, and writes through a `.upload-*.part` temp file with atomic rename; symlinks and path escapes are rejected.

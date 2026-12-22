@@ -15,3 +15,13 @@ The browser preview and component tests use deterministic in-memory fixtures in
 
 Unit tests use temporary directories (`std::env::temp_dir()`) and never touch the real config,
 usage history, session history or ledger (`job_ledger::default_ledger_root()` is `None` under test).
+
+## File center samples (CDX-2)
+
+Mock/preview data used by `ui/src/api/files.ts`:
+
+- Local `/tmp`: `dataset.csv` (20 KB), `model.bin` (1 MB).
+- VM `workspace`: `output.png` (55 KB).
+- Drive `models/`: `weights.safetensors` (2 MB).
+- Default `file_targets`: `workspace/inputs`, `workspace/models`, `outputs`, `drive_folder: "colab-dashboard"`.
+- Typical transfers: local→VM upload `inputs/model.bin`, VM→Drive save `colab-dashboard`, VM→local download `output.png`; transfer ledger rows use `kind: "transfer"` with `service: "qwen_vl"` and stages `preparing → uploading → finished`.

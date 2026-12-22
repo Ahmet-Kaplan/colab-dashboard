@@ -250,3 +250,16 @@ cleanup (display connection lost, crash, SIGKILL, OOM kill).
 - `api_key_ref` points into the secrets store (default `external:<id>`); the key value itself is never in `config.json`. Clearing the key removes the secret and the reference.
 - `health_check_path` may be a relative path (leading `/` added) resolved against the endpoint's base origin without `/v1`, or an absolute http(s) URL. Without it, openai checks `<base>/models` and comfyui checks `<base>/system_stats`.
 - `normalize()` drops entries with invalid URLs or duplicate ids; the upsert command rejects them with `EXTERNAL_ENDPOINT_INVALID` instead of silently dropping.
+
+## File center targets (CDX-2)
+
+`config.json` accepts `file_targets` (all keys optional; invalid values normalize back to defaults):
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `inputs` | `workspace/inputs` | safe relative directory under the worker root |
+| `models` | `workspace/models` | safe relative directory under the worker root |
+| `outputs` | `outputs` | `outputs` root or a relative directory under it |
+| `drive_folder` | empty | Drive folder path for "save to Drive"; empty = My Drive root, created if missing |
+
+Targets are worker-relative: `workspace/...` and `outputs/...` select the worker's root, anything else is resolved under `workspace`. The desktop never sends absolute VM paths; the worker validates all paths again and keeps writes inside its roots. The remote worker workspace root is `/content/workspace` (override with `BLENDER_CONTENT_ROOT` when needed); Blender keeps its existing `blender_workspace` layout and `/v1/blender/files` routes.
