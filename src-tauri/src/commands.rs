@@ -2,7 +2,10 @@ use crate::accounts;
 use crate::api;
 use crate::chats::ChatThread;
 use crate::colab;
-use crate::config::{AppConfig, GpuType, ModelEntry, ModelSource, ServiceConfig, ServiceId};
+use crate::config::{
+    is_valid_http_url, slugify_external_id, AppConfig, ExternalEndpoint, ExternalEndpointKind,
+    GpuType, ModelEntry, ModelSource, ServiceConfig, ServiceId,
+};
 use crate::diagnostics::{self, DiagnosticExport, DiagnosticFormat, SavedDiagnosticFile};
 use crate::errors::CommandError;
 use crate::secrets::{
@@ -1375,6 +1378,316 @@ pub(crate) async fn set_service_api_keys_enabled_to_path(
     Ok(collect_api_keys_status(state).await)
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ExternalEndpointInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub kind: Option<ExternalEndpointKind>,
+    pub base_url: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub health_check_path: Option<String>,
+    /// Plain key supplied by the user; stored in the secrets store, never in config.json.
+    /// `None` leaves an existing stored key untouched, `Some("")` clears it.
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ExternalEndpointView {
+    pub id: String,
+    pub name: String,
+    pub kind: ExternalEndpointKind,
+    pub base_url: String,
+    pub model_id: Option<String>,
+    pub enabled: bool,
+    pub health_check_path: Option<String>,
+    pub has_api_key: bool,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ExternalEndpointHealth {
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub message: Option<String>,
+}
+
+fn invalid_external(detail: &str) -> String {
+    format!("{}: {detail}", crate::errors::EXTERNAL_ENDPOINT_INVALID_PREFIX)
+}
+
+async fn external_endpoint_views(state: &Arc<AppState>) -> Vec<ExternalEndpointView> {
+    let endpoints = state.config.read().await.external_endpoints.clone();
+    endpoints
+        .into_iter()
+        .map(|e| {
+            let has_api_key = e
+                .api_key_ref
+                .as_deref()
+                .and_then(|r| state.secrets.get(r).ok().flatten())
+                .is_some_and(|v| !v.trim().is_empty());
+            let model = if e.kind == ExternalEndpointKind::Openai {
+                e.model_id
+                    .as_ref()
+                    .map(|m| format!("external:{}/{}", e.id, m))
+            } else {
+                None
+            };
+            ExternalEndpointView {
+                id: e.id,
+                name: e.name,
+                kind: e.kind,
+                base_url: e.base_url,
+                model_id: e.model_id,
+                enabled: e.enabled,
+                health_check_path: e.health_check_path,
+                has_api_key,
+                model,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn list_external_endpoints(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ExternalEndpointView>, CommandError> {
+    Ok(external_endpoint_views(state.inner()).await)
+}
+
+#[tauri::command]
+pub async fn upsert_external_endpoint(
+    state: State<'_, Arc<AppState>>,
+    input: ExternalEndpointInput,
+) -> Result<Vec<ExternalEndpointView>, CommandError> {
+    upsert_external_endpoint_to_path(state.inner(), input, None)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn upsert_external_endpoint_to_path(
+    state: &Arc<AppState>,
+    input: ExternalEndpointInput,
+    save_path: Option<&std::path::Path>,
+) -> Result<Vec<ExternalEndpointView>, String> {
+    let name = input.name.trim().to_string();
+    let raw_url = input.base_url.trim().trim_end_matches('/').to_string();
+    if name.is_empty() {
+        return Err(invalid_external("name is required"));
+    }
+    if !is_valid_http_url(&raw_url) {
+        return Err(invalid_external("base_url must be an http(s) URL with a host"));
+    }
+    let kind = input.kind.unwrap_or(ExternalEndpointKind::Openai);
+    let model_id = input
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    if kind == ExternalEndpointKind::Openai && model_id.is_none() {
+        return Err(invalid_external("model_id is required for openai endpoints"));
+    }
+    let health_path = input
+        .health_check_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            if p.starts_with("http://") || p.starts_with("https://") || p.starts_with('/') {
+                p.to_string()
+            } else {
+                format!("/{p}")
+            }
+        });
+    if let Some(path) = health_path.as_deref() {
+        if path.starts_with("http://") || path.starts_with("https://") {
+            if !is_valid_http_url(path) {
+                return Err(invalid_external("health_check_path is not a valid URL"));
+            }
+        } else if path.contains(char::is_whitespace) {
+            return Err(invalid_external("health_check_path must not contain whitespace"));
+        }
+    }
+    let id = match input.id.as_deref() {
+        Some(id) => slugify_external_id(id),
+        None => slugify_external_id(&name),
+    };
+    let id = if id.is_empty() {
+        return Err(invalid_external("id/name must contain letters or digits"));
+    } else {
+        id
+    };
+
+    let existing = state
+        .config
+        .read()
+        .await
+        .external_endpoints
+        .iter()
+        .find(|e| e.id == id)
+        .cloned();
+    if state
+        .config
+        .read()
+        .await
+        .external_endpoints
+        .iter()
+        .any(|e| e.id != id && e.name.eq_ignore_ascii_case(&name))
+    {
+        return Err(invalid_external("endpoint name must be unique"));
+    }
+
+    let key_ref = existing
+        .as_ref()
+        .and_then(|e| e.api_key_ref.clone())
+        .unwrap_or_else(|| format!("external:{id}"));
+    let mut api_key_ref = existing.as_ref().and_then(|e| e.api_key_ref.clone());
+    if let Some(raw_key) = input.api_key.as_deref() {
+        let trimmed = raw_key.trim();
+        if trimmed.is_empty() {
+            let _ = state.secrets.remove(&key_ref);
+            let _ = state.secrets.remove_meta(&key_ref);
+            api_key_ref = None;
+        } else {
+            state.secrets.set(&key_ref, trimmed)?;
+            let _ = state
+                .secrets
+                .set_created_at(&key_ref, chrono::Utc::now().timestamp());
+            api_key_ref = Some(key_ref.clone());
+        }
+    }
+
+    let endpoint = ExternalEndpoint {
+        id: id.clone(),
+        name,
+        kind,
+        base_url: raw_url,
+        model_id,
+        api_key_ref,
+        enabled: input.enabled.unwrap_or(true),
+        health_check_path: health_path,
+    };
+    apply_config_change(
+        state,
+        &move |cfg| {
+            if let Some(slot) = cfg.external_endpoints.iter_mut().find(|e| e.id == id) {
+                *slot = endpoint.clone();
+            } else {
+                cfg.external_endpoints.push(endpoint.clone());
+            }
+            Ok(())
+        },
+        save_path,
+    )
+    .await?;
+    Ok(external_endpoint_views(state).await)
+}
+
+#[tauri::command]
+pub async fn delete_external_endpoint(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<Vec<ExternalEndpointView>, CommandError> {
+    delete_external_endpoint_to_path(state.inner(), &id, None)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn delete_external_endpoint_to_path(
+    state: &Arc<AppState>,
+    id: &str,
+    save_path: Option<&std::path::Path>,
+) -> Result<Vec<ExternalEndpointView>, String> {
+    let endpoint = state
+        .config
+        .read()
+        .await
+        .external_endpoints
+        .iter()
+        .find(|e| e.id == id)
+        .cloned();
+    let Some(endpoint) = endpoint else {
+        return Err(invalid_external("endpoint not found"));
+    };
+    let id_owned = id.to_string();
+    apply_config_change(
+        state,
+        &move |cfg| {
+            cfg.external_endpoints.retain(|e| e.id != id_owned);
+            Ok(())
+        },
+        save_path,
+    )
+    .await?;
+    if let Some(key_ref) = endpoint.api_key_ref.as_deref() {
+        let _ = state.secrets.remove(key_ref);
+        let _ = state.secrets.remove_meta(key_ref);
+    }
+    Ok(external_endpoint_views(state).await)
+}
+
+#[tauri::command]
+pub async fn check_external_endpoint(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<ExternalEndpointHealth, CommandError> {
+    check_external_endpoint_inner(state.inner(), &id)
+        .await
+        .map_err(CommandError::from)
+}
+
+pub(crate) async fn check_external_endpoint_inner(
+    state: &Arc<AppState>,
+    id: &str,
+) -> Result<ExternalEndpointHealth, String> {
+    let endpoint = state
+        .config
+        .read()
+        .await
+        .external_endpoints
+        .iter()
+        .find(|e| e.id == id)
+        .cloned()
+        .ok_or_else(|| invalid_external("endpoint not found"))?;
+    let url = api::external_health_url(&endpoint);
+    let mut request = state
+        .http_client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5));
+    let api_key = endpoint.api_key_ref
+        .as_deref()
+        .and_then(|r| state.secrets.get(r).ok().flatten());
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {}", key.trim()));
+    }
+    match request.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            Ok(ExternalEndpointHealth {
+                ok: status.is_success(),
+                status: Some(status.as_u16()),
+                message: Some(format!("HTTP {}", status.as_u16())),
+            })
+        }
+        Err(err) => Ok(ExternalEndpointHealth {
+            ok: false,
+            status: None,
+            message: Some(if err.is_timeout() {
+                "Request timed out".to_string()
+            } else {
+                "Endpoint unreachable".to_string()
+            }),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1967,6 +2280,120 @@ mod tests {
             .get(&crate::secrets::service_key_ref(ServiceId::Flux))
             .unwrap()
             .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn external_endpoint_crud_keeps_api_keys_in_the_store_not_config() {
+        let (dir, path) = temp_config_path("external-endpoints");
+        let state = AppState::new_with_secrets_dir(
+            AppConfig {
+                api_key: Some("router-key-for-test".to_string()),
+                ..Default::default()
+            },
+            &dir,
+        );
+        let input = ExternalEndpointInput {
+            id: None,
+            name: "Local vLLM".to_string(),
+            kind: Some(ExternalEndpointKind::Openai),
+            base_url: "http://127.0.0.1:9/v1/".to_string(),
+            model_id: Some("llama-3".to_string()),
+            enabled: None,
+            health_check_path: None,
+            api_key: Some("external-secret-key".to_string()),
+        };
+        let views = upsert_external_endpoint_to_path(&state, input, Some(&path))
+            .await
+            .unwrap();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].id, "local-vllm");
+        assert_eq!(views[0].base_url, "http://127.0.0.1:9/v1");
+        assert!(views[0].has_api_key);
+        assert_eq!(views[0].model.as_deref(), Some("external:local-vllm/llama-3"));
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("external-secret-key"), "{raw}");
+        assert!(raw.contains("external:local-vllm"));
+        let secrets_raw = std::fs::read_to_string(dir.join(crate::secrets::SECRETS_FILE)).unwrap();
+        assert!(secrets_raw.contains("external-secret-key"));
+
+        // Duplicate name under a different id, invalid URL and missing model are rejected.
+        let dup = ExternalEndpointInput {
+            id: Some("other".to_string()),
+            name: "Local vLLM".to_string(),
+            kind: Some(ExternalEndpointKind::Openai),
+            base_url: "http://127.0.0.1:9/v1".to_string(),
+            model_id: Some("m".to_string()),
+            enabled: None,
+            health_check_path: None,
+            api_key: None,
+        };
+        assert!(upsert_external_endpoint_to_path(&state, dup, Some(&path))
+            .await
+            .unwrap_err()
+            .starts_with(crate::errors::EXTERNAL_ENDPOINT_INVALID_PREFIX));
+        let bad_url = ExternalEndpointInput {
+            id: Some("bad".to_string()),
+            name: "Bad".to_string(),
+            kind: Some(ExternalEndpointKind::Comfyui),
+            base_url: "ftp://127.0.0.1".to_string(),
+            model_id: None,
+            enabled: None,
+            health_check_path: None,
+            api_key: None,
+        };
+        assert!(upsert_external_endpoint_to_path(&state, bad_url, Some(&path))
+            .await
+            .unwrap_err()
+            .starts_with(crate::errors::EXTERNAL_ENDPOINT_INVALID_PREFIX));
+        let no_model = ExternalEndpointInput {
+            id: Some("nomodel".to_string()),
+            name: "No model".to_string(),
+            kind: Some(ExternalEndpointKind::Openai),
+            base_url: "http://127.0.0.1:9".to_string(),
+            model_id: None,
+            enabled: None,
+            health_check_path: None,
+            api_key: None,
+        };
+        assert!(upsert_external_endpoint_to_path(&state, no_model, Some(&path))
+            .await
+            .unwrap_err()
+            .starts_with(crate::errors::EXTERNAL_ENDPOINT_INVALID_PREFIX));
+
+        // Health check on a closed port reports failure without touching config.
+        let health = check_external_endpoint_inner(&state, "local-vllm").await.unwrap();
+        assert!(!health.ok);
+        assert!(health.status.is_none());
+
+        // Clearing the key removes it from the store; deleting removes the endpoint.
+        let clear = ExternalEndpointInput {
+            id: Some("local-vllm".to_string()),
+            name: "Local vLLM".to_string(),
+            kind: Some(ExternalEndpointKind::Openai),
+            base_url: "http://127.0.0.1:9/v1".to_string(),
+            model_id: Some("llama-3".to_string()),
+            enabled: Some(true),
+            health_check_path: None,
+            api_key: Some("".to_string()),
+        };
+        let views = upsert_external_endpoint_to_path(&state, clear, Some(&path))
+            .await
+            .unwrap();
+        assert!(!views[0].has_api_key);
+        assert!(state
+            .secrets
+            .get("external:local-vllm")
+            .unwrap()
+            .is_none());
+
+        let views = delete_external_endpoint_to_path(&state, "local-vllm", Some(&path))
+            .await
+            .unwrap();
+        assert!(views.is_empty());
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("local-vllm"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

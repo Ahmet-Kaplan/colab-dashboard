@@ -793,7 +793,26 @@ async fn dispatch_tool(
                 .into_iter()
                 .filter(|m| filter.is_none_or(|f| m.service == f))
                 .collect();
-            Ok((json!({ "models": models }), None))
+            let external: Vec<Value> = state
+                .config
+                .read()
+                .await
+                .external_endpoints
+                .iter()
+                .map(|e| {
+                    json!({
+                        "id": e.id,
+                        "name": e.name,
+                        "kind": e.kind.as_str(),
+                        "base_url": e.base_url,
+                        "model_id": e.model_id,
+                        "enabled": e.enabled,
+                        "has_api_key": e.api_key_ref.is_some(),
+                        "model": e.model_id.as_ref().map(|m| format!("external:{}/{}", e.id, m)),
+                    })
+                })
+                .collect();
+            Ok((json!({ "models": models, "external": external }), None))
         }
         "colab_add_model" => {
             let id = args

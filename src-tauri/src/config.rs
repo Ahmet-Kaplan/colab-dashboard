@@ -442,6 +442,76 @@ impl ModelEntry {
     }
 }
 
+/// External OpenAI-compatible or ComfyUI endpoint (CDX-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalEndpointKind {
+    Openai,
+    Comfyui,
+}
+
+impl ExternalEndpointKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExternalEndpointKind::Openai => "openai",
+            ExternalEndpointKind::Comfyui => "comfyui",
+        }
+    }
+}
+
+/// One user-configured external endpoint. The API key itself is never in config.json: only the
+/// `api_key_ref` name in the secrets store is persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalEndpoint {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_external_kind")]
+    pub kind: ExternalEndpointKind,
+    pub base_url: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub api_key_ref: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub health_check_path: Option<String>,
+}
+
+fn default_external_kind() -> ExternalEndpointKind {
+    ExternalEndpointKind::Openai
+}
+
+pub fn slugify_external_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = true;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// True when `url` is a plain http/https URL with a non-empty host.
+pub fn is_valid_http_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    !authority.is_empty() && !authority.contains(char::is_whitespace)
+}
+
 /// Persisted configuration for per-service API keys (CDX-3).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServiceApiKeysConfig {
@@ -523,6 +593,9 @@ pub struct AppConfig {
     pub mcp_port: u16,
     #[serde(default)]
     pub mcp_require_approval: bool,
+    /// User-configured external OpenAI-compatible or ComfyUI endpoints (CDX-5).
+    #[serde(default)]
+    pub external_endpoints: Vec<ExternalEndpoint>,
     /// Per-service API keys (CDX-3). Values live in the OS keychain (or the 0600 fallback),
     /// never in config.json; only this toggle is persisted.
     #[serde(default)]
@@ -573,6 +646,7 @@ impl Default for AppConfig {
             mcp_enabled: true,
             mcp_port: default_mcp_port(),
             mcp_require_approval: false,
+            external_endpoints: Vec::new(),
             service_api_keys: ServiceApiKeysConfig::default(),
             services,
             custom_models: Vec::new(),
@@ -609,6 +683,44 @@ pub fn fast_tier_fallback_model_id<'a>(
             && m.recommended_gpu == GpuType::L4 && m.vram_gb < current.vram_gb
             && (!current.supports_vision || m.supports_vision)
     }).map(|m| m.id.as_str())
+}
+
+fn normalize_external_endpoints(entries: Vec<ExternalEndpoint>) -> Vec<ExternalEndpoint> {
+    let mut out: Vec<ExternalEndpoint> = Vec::new();
+    let mut seen_ids: Vec<String> = Vec::new();
+    for mut e in entries {
+        e.name = e.name.trim().to_string();
+        e.base_url = e.base_url.trim().trim_end_matches('/').to_string();
+        let id_source = if e.id.trim().is_empty() { &e.name } else { &e.id };
+        e.id = slugify_external_id(id_source);
+        if e.id.is_empty() || e.name.is_empty() || !is_valid_http_url(&e.base_url) {
+            continue;
+        }
+        if seen_ids.iter().any(|id| id == &e.id) {
+            continue;
+        }
+        seen_ids.push(e.id.clone());
+        e.model_id = e
+            .model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string);
+        e.api_key_ref = e
+            .api_key_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string);
+        e.health_check_path = e
+            .health_check_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| if p.starts_with('/') { p.to_string() } else { format!("/{p}") });
+        out.push(e);
+    }
+    out
 }
 
 impl AppConfig {
@@ -714,6 +826,7 @@ impl AppConfig {
         } else {
             dirs
         };
+        self.external_endpoints = normalize_external_endpoints(std::mem::take(&mut self.external_endpoints));
         if self.api_port == 0 {
             self.api_port = default_api_port();
         }
@@ -2380,5 +2493,52 @@ mod tests {
         let again = AppConfig::load_with_migration(&path);
         assert_eq!(again.api_key.as_deref(), Some("sk-colab-legacy-startup"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn external_endpoints_normalize_slugs_urls_and_health_paths() {
+        let mut cfg = AppConfig {
+            external_endpoints: vec![
+                super::ExternalEndpoint {
+                    id: "".to_string(),
+                    name: "Local vLLM".to_string(),
+                    kind: super::ExternalEndpointKind::Openai,
+                    base_url: "http://127.0.0.1:8000/v1/".to_string(),
+                    model_id: Some("  llama-3  ".to_string()),
+                    api_key_ref: Some("  ".to_string()),
+                    enabled: true,
+                    health_check_path: Some("health".to_string()),
+                },
+                super::ExternalEndpoint {
+                    id: "local-vllm".to_string(),
+                    name: "Duplicate".to_string(),
+                    kind: super::ExternalEndpointKind::Openai,
+                    base_url: "http://127.0.0.1:9000".to_string(),
+                    model_id: Some("m".to_string()),
+                    api_key_ref: None,
+                    enabled: true,
+                    health_check_path: None,
+                },
+                super::ExternalEndpoint {
+                    id: "bad".to_string(),
+                    name: "Bad".to_string(),
+                    kind: super::ExternalEndpointKind::Comfyui,
+                    base_url: "file:///etc/passwd".to_string(),
+                    model_id: None,
+                    api_key_ref: None,
+                    enabled: true,
+                    health_check_path: None,
+                },
+            ],
+            ..Default::default()
+        };
+        cfg.normalize();
+        assert_eq!(cfg.external_endpoints.len(), 1);
+        let ep = &cfg.external_endpoints[0];
+        assert_eq!(ep.id, "local-vllm");
+        assert_eq!(ep.base_url, "http://127.0.0.1:8000/v1");
+        assert_eq!(ep.model_id.as_deref(), Some("llama-3"));
+        assert_eq!(ep.api_key_ref, None);
+        assert_eq!(ep.health_check_path.as_deref(), Some("/health"));
     }
 }

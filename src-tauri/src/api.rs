@@ -1,5 +1,5 @@
 use crate::anthropic;
-use crate::config::ServiceId;
+use crate::config::{ExternalEndpoint, ExternalEndpointKind, ServiceId};
 use crate::gateway::{
     current_request_id, ensure_service_ready, hold_until_body_done, log_not_ready,
     mark_upstream_error, render_error, scope_request_id, with_request_id,
@@ -774,7 +774,17 @@ async fn list_models(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let created = chrono::Utc::now().timestamp();
 
     // Blender builds are not inference models; they are managed through /blender/v1.
-    let data: Vec<Value> = catalog
+    let external: Vec<crate::config::ExternalEndpoint> = state
+        .config
+        .read()
+        .await
+        .external_endpoints
+        .iter()
+        .filter(|e| e.enabled && e.kind == ExternalEndpointKind::Openai)
+        .cloned()
+        .collect();
+
+    let mut data: Vec<Value> = catalog
         .into_iter()
         .filter(|m| m.service != ServiceId::Blender)
         .map(|m| {
@@ -800,6 +810,22 @@ async fn list_models(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             })
         })
         .collect();
+
+    for ep in external {
+        if let Some(model_id) = ep.model_id.as_deref().filter(|m| !m.trim().is_empty()) {
+            data.push(json!({
+                "id": format!("external:{}/{}", ep.id, model_id),
+                "object": "model",
+                "created": created,
+                "owned_by": "external",
+                "service": "external",
+                "endpoint_id": ep.id,
+                "endpoint_name": ep.name,
+                "name": ep.name,
+                "status": "running",
+            }));
+        }
+    }
 
     Json(json!({
         "object": "list",
@@ -1138,7 +1164,156 @@ async fn proxy_tracked(
     hold_until_body_done(resp, guard)
 }
 
+fn external_api_base(base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    if base.ends_with("/v1") {
+        base.to_string()
+    } else {
+        format!("{base}/v1")
+    }
+}
+
+fn external_chat_url(base_url: &str) -> String {
+    format!("{}/chat/completions", external_api_base(base_url))
+}
+
+pub(crate) fn external_health_url(ep: &ExternalEndpoint) -> String {
+    if let Some(path) = ep.health_check_path.as_deref() {
+        if path.starts_with("http://") || path.starts_with("https://") {
+            return path.to_string();
+        }
+        let base = ep.base_url.trim_end_matches('/');
+        let root = base.strip_suffix("/v1").unwrap_or(base);
+        return format!("{root}{path}");
+    }
+    match ep.kind {
+        ExternalEndpointKind::Openai => format!("{}/models", external_api_base(&ep.base_url)),
+        ExternalEndpointKind::Comfyui => format!("{}/system_stats", ep.base_url.trim_end_matches('/')),
+    }
+}
+
+/// Parses `external:<endpoint>/<model>` into `(endpoint_id, upstream_model)`.
+fn parse_external_model(model: &str) -> Option<(&str, &str)> {
+    let rest = model.strip_prefix("external:")?;
+    let (id, upstream) = rest.split_once('/')?;
+    if id.is_empty() || upstream.is_empty() {
+        return None;
+    }
+    Some((id, upstream))
+}
+
+async fn external_chat_passthrough(state: Arc<AppState>, model: &str, body: Bytes) -> Response {
+    let Some((endpoint_id, upstream_model)) = parse_external_model(model) else {
+        return render_error(
+            false,
+            StatusCode::BAD_REQUEST,
+            crate::errors::ErrorCode::ExternalEndpointInvalid.as_str(),
+            "External model ids must look like `external:<endpoint>/<model>`.",
+        );
+    };
+    let endpoint = {
+        let cfg = state.config.read().await;
+        cfg.external_endpoints
+            .iter()
+            .find(|e| e.id == endpoint_id && e.enabled && e.kind == ExternalEndpointKind::Openai)
+            .cloned()
+    };
+    let Some(endpoint) = endpoint else {
+        return render_error(
+            false,
+            StatusCode::BAD_REQUEST,
+            crate::errors::ErrorCode::ExternalEndpointInvalid.as_str(),
+            &format!("External endpoint `{endpoint_id}` is not configured or disabled."),
+        );
+    };
+    let api_key = endpoint
+        .api_key_ref
+        .as_deref()
+        .and_then(|r| state.secrets.get(r).ok().flatten());
+    let mut value: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return render_error(
+                false,
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Request body must be a JSON object.",
+            )
+        }
+    };
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("model".to_string(), Value::String(upstream_model.to_string()));
+    }
+    let payload = serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec());
+    let url = external_chat_url(&endpoint.base_url);
+    let mut request = state
+        .http_client
+        .post(&url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(payload);
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {}", key.trim()));
+    }
+    let timeout_secs = crate::env_check::upstream_timeout_secs();
+    let sent = tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        request.send(),
+    )
+    .await;
+    let resp = match sent {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(err)) => {
+            let code = if err.is_timeout() {
+                crate::errors::ErrorCode::Timeout
+            } else if err.is_connect() {
+                crate::errors::ErrorCode::ConnectionRefused
+            } else {
+                crate::errors::ErrorCode::WorkerError
+            };
+            return render_error(
+                false,
+                StatusCode::BAD_GATEWAY,
+                code.as_str(),
+                &format!("External endpoint `{}` is unreachable.", endpoint.name),
+            );
+        }
+        Err(_) => {
+            return render_error(
+                false,
+                StatusCode::GATEWAY_TIMEOUT,
+                crate::errors::ErrorCode::Timeout.as_str(),
+                &format!("External endpoint `{}` timed out.", endpoint.name),
+            );
+        }
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let stream = resp.bytes_stream();
+    let mut out = Response::builder()
+        .status(status)
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    if let Some(ct) = content_type {
+        if let Ok(value) = HeaderValue::from_str(&ct) {
+            out.headers_mut().insert(header::CONTENT_TYPE, value);
+        }
+    }
+    out
+}
+
 async fn chat_completions(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let requested_model = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| v.get("model").and_then(Value::as_str).map(str::to_string));
+    if let Some(model) = requested_model {
+        if model.starts_with("external:") {
+            return external_chat_passthrough(state, &model, body).await;
+        }
+    }
     proxy_tracked(state, ServiceId::QwenVl, "/v1/chat/completions", body).await
 }
 
@@ -3243,5 +3418,143 @@ mod tests {
         assert_eq!(r.status(), 200);
 
         gw_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn external_openai_endpoint_lists_models_streams_and_reports_errors() {
+        use axum::extract::Json as AxumJson;
+        use std::sync::Mutex as StdMutex;
+
+        let seen: std::sync::Arc<StdMutex<Vec<(String, String)>>> =
+            std::sync::Arc::new(StdMutex::new(Vec::new()));
+        let seen_post = std::sync::Arc::clone(&seen);
+        let mock = Router::new()
+            .route("/v1/models", get(|| async { Json(json!({"object": "list", "data": []})) }))
+            .route(
+                "/v1/chat/completions",
+                post(move |headers: HeaderMap, AxumJson(v): AxumJson<Value>| {
+                    let seen = std::sync::Arc::clone(&seen_post);
+                    async move {
+                        let auth = headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|h| h.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        let model = v.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+                        seen.lock().unwrap().push((auth, model));
+                        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_TYPE, "text/event-stream")
+                            .body(Body::from(body))
+                            .unwrap()
+                    }
+                }),
+            );
+        let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = mock_listener.local_addr().unwrap();
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("cd-ext-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AppConfig {
+            api_key: Some("router-key-for-test".to_string()),
+            auto_wake: false,
+            external_endpoints: vec![crate::config::ExternalEndpoint {
+                id: "local".to_string(),
+                name: "Local vLLM".to_string(),
+                kind: crate::config::ExternalEndpointKind::Openai,
+                base_url: format!("http://{mock_addr}/v1"),
+                model_id: Some("llama-3".to_string()),
+                api_key_ref: Some("external:local".to_string()),
+                enabled: true,
+                health_check_path: None,
+            }],
+            ..Default::default()
+        };
+        let state = AppState::new_with_secrets_dir(cfg, &dir);
+        state.secrets.set("external:local", "model-key-for-test").unwrap();
+        let app = build_router(Arc::clone(&state));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gw_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+        let models: Value = client
+            .get(format!("http://{addr}/openai/v1/models"))
+            .bearer_auth("router-key-for-test")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(models["data"].as_array().unwrap().iter().any(|m| m["id"] == "external:local/llama-3"
+            && m["service"] == "external"));
+
+        let resp = client
+            .post(format!("http://{addr}/openai/v1/chat/completions"))
+            .bearer_auth("router-key-for-test")
+            .json(&json!({
+                "model": "external:local/llama-3",
+                "stream": true,
+                "messages": [{"role": "user", "content": "hi"}]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.contains("text/event-stream")));
+        let body = resp.text().await.unwrap();
+        assert!(body.contains("[DONE]"));
+        let seen_now = seen.lock().unwrap().clone();
+        assert_eq!(seen_now.len(), 1);
+        assert_eq!(seen_now[0].0, "Bearer model-key-for-test");
+        assert_eq!(seen_now[0].1, "llama-3");
+
+        // Disabled endpoint -> EXTERNAL_ENDPOINT_INVALID.
+        state.config.write().await.external_endpoints[0].enabled = false;
+        let resp = client
+            .post(format!("http://{addr}/openai/v1/chat/completions"))
+            .bearer_auth("router-key-for-test")
+            .json(&json!({"model": "external:local/llama-3", "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["code"], "EXTERNAL_ENDPOINT_INVALID");
+
+        // Closed target -> 502 with a clear connection error code.
+        let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        {
+            let mut cfg = state.config.write().await;
+            cfg.external_endpoints[0].enabled = true;
+            cfg.external_endpoints[0].base_url = format!("http://127.0.0.1:{dead_port}/v1");
+        }
+        let resp = client
+            .post(format!("http://{addr}/openai/v1/chat/completions"))
+            .bearer_auth("router-key-for-test")
+            .json(&json!({"model": "external:local/llama-3", "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["code"], "CONNECTION_REFUSED");
+
+        gw_handle.abort();
+        mock_handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

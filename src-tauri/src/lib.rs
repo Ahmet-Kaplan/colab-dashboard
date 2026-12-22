@@ -702,6 +702,10 @@ pub fn run() {
             commands::rotate_service_api_key,
             commands::revoke_service_api_key,
             commands::set_service_api_keys_enabled,
+            commands::list_external_endpoints,
+            commands::upsert_external_endpoint,
+            commands::delete_external_endpoint,
+            commands::check_external_endpoint,
             commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())

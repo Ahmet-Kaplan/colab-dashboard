@@ -244,6 +244,18 @@ struct StatusReport {
     machine_hours_7d: BTreeMap<String, f64>,
     attention: Vec<crate::insights::AttentionItem>,
     thresholds: Thresholds,
+    /// User-configured external endpoints (CDX-5); never contains API keys.
+    external: Vec<StatusExternal>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StatusExternal {
+    id: String,
+    name: String,
+    kind: &'static str,
+    base_url: String,
+    model_id: Option<String>,
+    enabled: bool,
 }
 
 fn build_report(env: &Env, args: &Args) -> StatusReport {
@@ -382,6 +394,18 @@ fn build_report(env: &Env, args: &Args) -> StatusReport {
         machine_hours_7d: insights.machine_hours_7d,
         attention: insights.attention,
         thresholds: insights.thresholds,
+        external: cfg
+            .external_endpoints
+            .iter()
+            .map(|e| StatusExternal {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                kind: e.kind.as_str(),
+                base_url: e.base_url.clone(),
+                model_id: e.model_id.clone(),
+                enabled: e.enabled,
+            })
+            .collect(),
     }
 }
 
