@@ -40,3 +40,4 @@ The hierarchy below describes the existing React components and the controls the
 - **`AlertsSection`** (`ui/src/components/settings/AlertsSection.tsx`): threshold NumberFields, job folder list editor and backup export/restore.
 - **`ApiKeysSection`** (`ui/src/components/settings/ApiKeysSection.tsx`): backend status line, per-service key toggle, masked legacy and service key rows (fingerprint, created, last used), rotate/revoke buttons and the one-time new-key readout with copy action.
 - **`MetricChart`** (inside JobsPage): dependency-free SVG polyline for one metric series.
+- **`ExternalEndpointsSection`** (`ui/src/components/settings/ExternalEndpointsSection.tsx`): Settings → Models card for external OpenAI-compatible/ComfyUI endpoints; list rows with kind/enabled/key badges, derived router model, health result, check/open/edit/toggle/clear-key/delete actions and an add/edit form.

@@ -19,3 +19,9 @@
   samples, session timelines and job logs; nothing is persisted.
 - `Timeline` (one per session endpoint) comes from `colab` CLI history events: `session_created`,
   `execution` (code, outputs, error), `session_terminated`.
+
+## External endpoints (CDX-5)
+
+- **Entity `ExternalEndpoint`** (inside the app configuration aggregate): identity `id` (slug, unique), `name` (unique, case-insensitive at the command boundary), `kind` (`openai` | `comfyui`), `base_url`, optional `model_id`, `api_key_ref` (reference to a secret, never the secret), `enabled`, optional `health_check_path`.
+- **Invariants**: ids and names are unique; only http(s) URLs with a host are valid; an OpenAI endpoint that should appear in `/models` needs `model_id`; routing model ids are derived as `external:<id>/<model_id>` (prefix parsing splits on the first `/`); external endpoints are outside the Colab service/VM lifecycle and never trigger auto-wake.
+- **Secrets**: `external:<id>` entries live in the secrets store and are removed when the endpoint is deleted or its key cleared; key values are never serialized into config, diagnostics, backups or status output.

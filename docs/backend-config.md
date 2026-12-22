@@ -227,3 +227,26 @@ cleanup (display connection lost, crash, SIGKILL, OOM kill).
 - **Per-service keys**: stored under `svc_key:<service>` for `qwen_vl`, `flux`, `tts_tr`; `config.service_api_keys.enabled` (default `true`) toggles whether they are accepted by the router. Blender keeps its own `blender_api_key` file and gateway auth.
 - **Metadata**: `secrets_meta.json` stores only creation and last-used timestamps, never key values. Status IPC exposes masked prefix/suffix and a SHA-256 fingerprint only; rotation returns the new key once.
 - **Not moved**: `accounts/`, `sessions.json`, `drive_oauth.json` and `blender_api_key` stay file-based because `google-colab-cli` and the Blender worker read them directly.
+
+## External endpoints (CDX-5)
+
+`config.json` accepts an `external_endpoints` array (missing → `[]`):
+
+```json
+{"external_endpoints": [{
+  "id": "home-vllm",
+  "name": "Home vLLM",
+  "kind": "openai",
+  "base_url": "http://192.168.1.5:8000/v1",
+  "model_id": "llama-3",
+  "api_key_ref": "external:home-vllm",
+  "enabled": true,
+  "health_check_path": null
+}]}
+```
+
+- `kind` is `openai` or `comfyui` (default `openai`). `model_id` is required for openai endpoints added through the UI/IPC.
+- `base_url` must be an `http://` or `https://` URL with a host; trailing slashes are stripped. An optional `/v1` suffix is kept; chat proxying appends `/chat/completions` when present, otherwise `/v1/chat/completions`.
+- `api_key_ref` points into the secrets store (default `external:<id>`); the key value itself is never in `config.json`. Clearing the key removes the secret and the reference.
+- `health_check_path` may be a relative path (leading `/` added) resolved against the endpoint's base origin without `/v1`, or an absolute http(s) URL. Without it, openai checks `<base>/models` and comfyui checks `<base>/system_stats`.
+- `normalize()` drops entries with invalid URLs or duplicate ids; the upsert command rejects them with `EXTERNAL_ENDPOINT_INVALID` instead of silently dropping.

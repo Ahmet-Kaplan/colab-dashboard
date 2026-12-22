@@ -53,3 +53,10 @@ Name the repository in the trash confirmation and warn that the next start may d
 - A rotated key appears once in a monospaced read-only field with a copy button and an explicit warning; no confirmation dialog is needed for rotation, but revoking a key removes it immediately.
 - The per-service toggle sits above the rows with a one-line explanation that service keys are scoped to their own routes while the legacy router key keeps working everywhere.
 - RouterPage repeats only the Rotate action for the legacy router key beside Save, so users do not have to open Settings to replace an exposed key.
+
+## External sources
+
+- External endpoints live in a compact card under Settings → Models titled "External sources", separate from the Colab model lists and the wizard. The hint line states that these endpoints never start a Colab VM automatically.
+- Rows keep the endpoint name, kind badge, enabled/disabled badge, key presence badge, base URL in mono and the derived router model id (`external:<id>/<model>`) on one compact block; health results appear inline in emerald/rose with the HTTP status message.
+- Actions are icon buttons with accessible labels (check, open in browser, edit, delete) plus text buttons for enable/disable and clearing a stored key when present. The add/edit form is inline above the list, with a write-only password field for the API key and no display of stored keys.
+- Errors render as an inline alert inside the card, not a toast, so validation and connectivity failures stay next to the fields that caused them.

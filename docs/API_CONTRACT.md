@@ -270,3 +270,30 @@ Auth rules for `/openai/v1/*`, `/v1/*`, `/anthropic/v1/*`:
 - With `service_api_keys.enabled` (default true), a service key is accepted only on that service's routes: chat completions, Anthropic messages and count-tokens → `qwen_vl`; image generations → `flux`; audio speech → `tts_tr`.
 - `/models`, `/voices`, `/services/status` accept the legacy key or any configured service key. `/mcp` accepts only the legacy key.
 - A service key used on a different service's route returns 401 `invalid_api_key`; rotation/revocation takes effect for subsequent requests.
+
+## External endpoints (CDX-5)
+
+Tauri commands:
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `list_external_endpoints` | — | `ExternalEndpointView[]` |
+| `upsert_external_endpoint` | `input: ExternalEndpointInput` | `ExternalEndpointView[]` |
+| `delete_external_endpoint` | `id` | `ExternalEndpointView[]` |
+| `check_external_endpoint` | `id` | `ExternalEndpointHealth` |
+
+`ExternalEndpointInput`: `id?`, `name`, `kind?` (`openai` | `comfyui`, default `openai`), `base_url` (http/https with host), `model_id?` (required for `openai`), `enabled?`, `health_check_path?`, `api_key?` (`null`/omitted keeps an existing key, `""` clears it, any other value stores it under `external:<id>` in the secrets store).
+
+`ExternalEndpointView`: `id`, `name`, `kind`, `base_url`, `model_id`, `enabled`, `health_check_path`, `has_api_key`, `model` (`external:<id>/<model_id>` for openai, otherwise `null`).
+
+`ExternalEndpointHealth`: `ok`, `status` (HTTP status or `null`), `message`.
+
+Validation failures use the error prefix `External endpoint is invalid` (code `EXTERNAL_ENDPOINT_INVALID`): missing name, invalid URL scheme, duplicate name (different id), missing `model_id` for openai, invalid `health_check_path`.
+
+Routing contract:
+
+- `POST /openai/v1/chat/completions` / `POST /v1/chat/completions` with `model: "external:<id>/<model>"` proxies the JSON body (with `model` rewritten to `<model>`) to the endpoint and streams the upstream response. Unknown/disabled endpoint → 400 `EXTERNAL_ENDPOINT_INVALID`; unreachable → 502 `CONNECTION_REFUSED` (or `WORKER_ERROR`); timeout → 504 `TIMEOUT`.
+- `GET /openai/v1/models` includes `{ id: "external:<id>/<model_id>", object: "model", owned_by: "external", service: "external", endpoint_id, endpoint_name, status: "running" }` for enabled openai endpoints that have `model_id`.
+- MCP `colab_list_models` response adds `external[] { id, name, kind, base_url, model_id, enabled, has_api_key, model }` (never the key value).
+- `colab-dashboard status --json` adds `external[] { id, name, kind, base_url, model_id, enabled }`.
+- Default health check URLs: openai → `<base_without_v1>/…` or `<base>/models`; comfyui → `<base>/system_stats`, unless `health_check_path` is set (relative paths are appended to the base origin; absolute http(s) URLs are used as-is).

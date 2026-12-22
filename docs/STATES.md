@@ -84,3 +84,10 @@ Both **Stop all VMs** and **Quit** bring the main window forward for confirmatio
 - The per-service toggle calls `set_service_api_keys_enabled`, stores the returned status and updates `draft.service_api_keys.enabled` so a later Settings save sends the same value.
 - Rotating either the router key or a service key sets `fresh` to the returned `RotatedApiKey`; the full key is shown once in a read-only field with a copy button and the warning copy, and cleared when another key is rotated or that service is revoked. Router rotation also updates `draft.api_key` and calls `onRouterKeyRotated` (Settings saves config, RouterPage calls `onSaveConfig`) so the App config reflects the live backend key.
 - `RouterPage` rotate button: `rotating` disables the button, `rotateError` surfaces failures inline, and success replaces the local key draft and shows the saved notice.
+
+## External endpoints state (CDX-5)
+
+- `ExternalEndpointsSection` loads `listExternalEndpoints` on mount into `endpoints`; `loading` hides the empty notice until the first load finishes; `error` holds a formatted backend error and clears on the next action.
+- `form` is `null` (closed) or a `FormState`; `form.id === null` means creating a new endpoint, otherwise editing that id. Saving calls `upsertExternalEndpoint` and replaces `endpoints` with the returned list; cancel closes without changing anything.
+- `busy` holds `'save'`, an endpoint id, or `'check:<id>'` while an IPC call is running and disables row and form actions. Row toggle and clear-key reuse upsert with the existing fields and `enabled: !enabled` / `api_key` set to an empty string, preserving the stored key when it is omitted.
+- `health` maps endpoint id → `ExternalEndpointHealth` from `checkExternalEndpoint`; deleting an endpoint removes its health entry. Form errors (e.g. `EXTERNAL_ENDPOINT_INVALID`, duplicate name, missing model id) surface in the same alert without closing the form.
