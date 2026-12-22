@@ -321,3 +321,13 @@ Transfer job in the ledger: `kind: "transfer"`, `service` (for VM transfers), `r
 Worker file endpoints (over the tunnel):
 - Blender: `GET /v1/blender/files?root=&prefix=`, `GET /v1/blender/files/:path?root=`, `PUT /v1/blender/files/:path?root=` (worker bearer token required by the worker).
 - Other workers: `GET /files?root=&prefix=`, `GET /files/:path?root=`, `PUT /files/:path?root=` with the same JSON shapes as Blender (`{files:[{path,size,mtime,type}],truncated}` for listings; `{path,size,sha256}` for PUT; error bodies `{error:{code,message}}`). `PUT` requires `Content-Length`, rejects missing/chunked bodies with 411, bodies over 64 MiB with 413 `payload_too_large`, and writes through a `.upload-*.part` temp file with atomic rename; symlinks and path escapes are rejected.
+
+## Browser Web UI (CDX-3b)
+
+- `GET /ui` and `GET /ui/` return the embedded static HTML page (`200 text/html; charset=utf-8`) with headers:
+  - `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+  - `Referrer-Policy: no-referrer`, `Cache-Control: no-store, max-age=0`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`
+- The page is served without authentication so it can render a key prompt; every API call it makes goes to same-origin protected endpoints and requires the `Authorization: Bearer <key>` header. Only loopback `Host` values are accepted (same `local_client_guard` as the API).
+- Open as `/ui#key=<router-or-service-key>` (the key stays in the fragment and is never sent to the server in the page request). It does not use query parameters for the key and makes no external requests.
+- Supported flows: `POST /openai/v1/chat/completions` (streaming SSE or JSON), `POST /openai/v1/images/generations`, `POST /openai/v1/audio/speech`, `GET /openai/v1/models`, `GET /openai/v1/voices`.
+- Rotating the router or service key invalidates old `/ui#key=...` links immediately (401 `invalid_api_key`).

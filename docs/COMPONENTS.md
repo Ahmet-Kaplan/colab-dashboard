@@ -42,3 +42,10 @@ The hierarchy below describes the existing React components and the controls the
 - **`MetricChart`** (inside JobsPage): dependency-free SVG polyline for one metric series.
 - **`ExternalEndpointsSection`** (`ui/src/components/settings/ExternalEndpointsSection.tsx`): Settings → Models card for external OpenAI-compatible/ComfyUI endpoints; list rows with kind/enabled/key badges, derived router model, health result, check/open/edit/toggle/clear-key/delete actions and an add/edit form.
 - **`FilesPage`** (`ui/src/components/FilesPage.tsx`, lazy view): two-pane file center — source pane (Local/Drive/VM tabs, path loader, search, selectable/draggable entries) and target pane (VM/Local/Drive tabs, VM service/root/preset directory, local directory, Drive folder, drop zone, transfer action) — plus a bottom transfer queue card with status, progress, cancel and retry. Helper logic lives in `ui/src/lib/fileTransfer.ts`.
+
+## Browser Web UI (CDX-3b)
+
+| Level | Element | Responsibility |
+| --- | --- | --- |
+| Page | [ui/webui/index.html](../ui/webui/index.html) | Dependency-free embedded HTML/CSS/JS page served at `/ui`; fragment-key auth, Chat/Image/Speech tabs, model/voice selectors, streaming transcript, image/audio results. |
+| Atom | [webui.rs](../src-tauri/src/webui.rs) | Embeds the page (`include_str!`) and attaches CSP, no-referrer, no-store, nosniff and frame-deny headers. |

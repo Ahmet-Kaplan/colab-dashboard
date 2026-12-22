@@ -67,3 +67,9 @@ Name the repository in the trash confirmation and warn that the next start may d
 - Path input and a small Load/Refresh button share one row; the search field sits above the scrollable entry list. Entries show a checkbox (files only), a file/folder icon, the name in mono where it is a path, and a muted size on the right; selected rows get a subtle sky tint. Dragging a file row onto the dashed target drop zone starts a transfer.
 - Destination controls mirror the config: VM shows service select, preset select (Inputs/Models/Outputs/Custom) and the resolved relative directory with a muted `root · path` preview; a not-running service shows an amber hint; Local shows only the directory path; Drive shows the folder path. The transfer button sits beside a `{count} selected` label.
 - Queue rows keep the basename, muted `source_kind → target_kind (service)` line, optional inline error, thin progress bar while running, semantic status pill (emerald succeeded, rose failed/cancelled, sky running/queued) and compact Cancel/Retry buttons.
+
+## Browser Web UI
+
+- Keep the standalone `/ui` page dependency-free and visually consistent with the dashboard's dark palette (deep navy background, slate cards, sky accent, emerald/rose status text) using only inline CSS and system fonts — no external stylesheets, fonts or scripts.
+- Layout is a single centered column: header with key status ("Key loaded from fragment" / "No key") and Forget key, a key prompt card when no fragment key exists, then one card with pill tabs (Chat / Image / Speech) and the active panel. Panels keep controls in compact two/three-column rows that collapse to one column under 640 px.
+- Chat transcripts append "YOU"/"ASSISTANT" labelled bubbles in a scrollable log; the image result is a bordered responsive image; speech uses the native audio control. Errors stay inline near the action that caused them, and the key input is a password field that is cleared after saving.
