@@ -823,6 +823,35 @@ export interface Translations {
       fingerprint: string;
       serviceScoped: string;
     };
+    externalEndpoints: {
+      title: string;
+      hint: string;
+      add: string;
+      edit: string;
+      save: string;
+      cancel: string;
+      delete: string;
+      check: string;
+      open: string;
+      enabled: string;
+      disabled: string;
+      name: string;
+      kind: string;
+      baseUrl: string;
+      modelId: string;
+      healthPath: string;
+      apiKey: string;
+      apiKeyHint: string;
+      clearKey: string;
+      hasKey: string;
+      noKey: string;
+      statusOk: string;
+      statusFailed: string;
+      empty: string;
+      modelLabel: string;
+      enable: string;
+      disable: string;
+    };
     hfDriveSection: string;
     hfToken: string;
     hfTokenPlaceholder: string;
@@ -1991,6 +2020,35 @@ export const translations: Record<Language, Translations> = {
         newKeyWarning: 'Bu anahtarı şimdi kopyalayın; yalnızca bir kez gösterilir.',
         fingerprint: 'Parmak izi',
         serviceScoped: 'Yalnız bu servisin uç noktalarında geçerli',
+      },
+      externalEndpoints: {
+        title: 'Harici kaynaklar',
+        hint: 'Colab dışında çalışan OpenAI uyumlu vLLM veya ComfyUI sunucularını bağlayın. Chat isteklerinde model adı external:<id>/<model> olarak yazılır.',
+        add: 'Kaynak ekle',
+        edit: 'Düzenle',
+        save: 'Kaydet',
+        cancel: 'Vazgeç',
+        delete: 'Sil',
+        check: 'Durumu denetle',
+        open: 'Tarayıcıda aç',
+        enabled: 'Etkin',
+        disabled: 'Kapalı',
+        name: 'Ad',
+        kind: 'Tür',
+        baseUrl: 'Temel URL',
+        modelId: 'Model kimliği',
+        healthPath: 'Sağlık yolu (isteğe bağlı)',
+        apiKey: 'API anahtarı (isteğe bağlı)',
+        apiKeyHint: 'Anahtar işletim sistemi anahtarlığında saklanır; düzenlerken boş bırakmak mevcut anahtarı korur.',
+        clearKey: 'Kayıtlı anahtarı sil',
+        hasKey: 'Anahtar kayıtlı',
+        noKey: 'Anahtar yok',
+        statusOk: 'Erişilebilir',
+        statusFailed: 'Erişilemiyor',
+        empty: 'Henüz harici kaynak eklenmedi.',
+        modelLabel: 'Router modeli',
+        enable: 'Etkinleştir',
+        disable: 'Devre dışı bırak',
       },
       hfDriveSection: 'Model erişimi',
       hfToken: 'Hugging Face erişim anahtarı',
@@ -3186,6 +3244,35 @@ export const translations: Record<Language, Translations> = {
         newKeyWarning: 'Copy this key now; it is shown only once.',
         fingerprint: 'Fingerprint',
         serviceScoped: 'Valid only on the routes of this service',
+      },
+      externalEndpoints: {
+        title: 'External sources',
+        hint: 'Connect OpenAI-compatible vLLM or ComfyUI servers outside Colab. Chat requests address them as external:<id>/<model>.',
+        add: 'Add source',
+        edit: 'Edit',
+        save: 'Save',
+        cancel: 'Cancel',
+        delete: 'Delete',
+        check: 'Check status',
+        open: 'Open in browser',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        name: 'Name',
+        kind: 'Kind',
+        baseUrl: 'Base URL',
+        modelId: 'Model ID',
+        healthPath: 'Health path (optional)',
+        apiKey: 'API key (optional)',
+        apiKeyHint: 'Stored in the OS keychain; leaving it blank while editing keeps the existing key.',
+        clearKey: 'Remove stored key',
+        hasKey: 'Key stored',
+        noKey: 'No key',
+        statusOk: 'Reachable',
+        statusFailed: 'Unreachable',
+        empty: 'No external sources yet.',
+        modelLabel: 'Router model',
+        enable: 'Enable',
+        disable: 'Disable',
       },
       hfDriveSection: 'Model access',
       hfToken: 'Hugging Face Token',

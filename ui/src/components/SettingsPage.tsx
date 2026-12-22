@@ -43,6 +43,7 @@ import { ModelsSection } from './settings/ModelsSection';
 import { UpdatesSection } from './settings/UpdatesSection';
 import { AlertsSection } from './settings/AlertsSection';
 import { ApiKeysSection } from './settings/ApiKeysSection';
+import { ExternalEndpointsSection } from './settings/ExternalEndpointsSection';
 import { NumberField } from './settings/NumberField';
 
 const sections = ['general', 'access', 'accounts', 'models', 'api', 'alerts', 'updates'] as const;
@@ -643,6 +644,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           t={t}
           onOpenModelsPage={onOpenModelsPage}
         />
+        <div className="settings-grid">
+          <div className="settings-grid-item">
+            <ExternalEndpointsSection t={t} />
+          </div>
+        </div>
       </div>
 
       <div

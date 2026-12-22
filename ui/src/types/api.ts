@@ -868,3 +868,34 @@ export interface RotatedApiKey {
   service: string | null;
   info: ApiKeyInfo;
 }
+
+export type ExternalEndpointKind = 'openai' | 'comfyui';
+
+export interface ExternalEndpointInput {
+  id?: string | null;
+  name: string;
+  kind?: ExternalEndpointKind;
+  base_url: string;
+  model_id?: string | null;
+  enabled?: boolean | null;
+  health_check_path?: string | null;
+  api_key?: string | null;
+}
+
+export interface ExternalEndpointView {
+  id: string;
+  name: string;
+  kind: ExternalEndpointKind;
+  base_url: string;
+  model_id: string | null;
+  enabled: boolean;
+  health_check_path: string | null;
+  has_api_key: boolean;
+  model: string | null;
+}
+
+export interface ExternalEndpointHealth {
+  ok: boolean;
+  status: number | null;
+  message: string | null;
+}
