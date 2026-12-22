@@ -239,6 +239,7 @@ export interface AppConfig {
   mcp_port?: number;
   mcp_require_approval?: boolean;
   service_api_keys?: ServiceApiKeysConfig;
+  file_targets?: FileTargetsConfig;
   services: Record<ServiceId, ServiceConfig>;
   custom_models: ModelEntry[];
 }
@@ -898,4 +899,36 @@ export interface ExternalEndpointHealth {
   ok: boolean;
   status: number | null;
   message: string | null;
+}
+
+export interface FileEntryDto {
+  name: string;
+  path: string;
+  size: number | null;
+  mtime: string | null;
+  kind: string;
+}
+
+export interface FileListDto {
+  entries: FileEntryDto[];
+  truncated: boolean;
+}
+
+export interface TransferRequest {
+  direction: 'upload' | 'download';
+  source_kind: 'local' | 'drive' | 'vm';
+  source_path: string;
+  target_kind: 'local' | 'drive' | 'vm';
+  target_path: string;
+  service?: string | null;
+  root?: string | null;
+  name?: string | null;
+  request_key?: string | null;
+}
+
+export interface FileTargetsConfig {
+  inputs: string;
+  models: string;
+  outputs: string;
+  drive_folder: string | null;
 }

@@ -3,6 +3,7 @@ import {
   Boxes,
   Code2,
   FileText,
+  FolderOpen,
   HardDrive,
   Image as ImageIcon,
   Info,
@@ -21,7 +22,7 @@ import { isTauriEnv } from '../api/tauri';
 import type { ValueStore } from '../store/valueStore';
 import { McpAttentionBadge } from './LiveFeedViews';
 
-export type ViewId = TourSectionId | 'router' | 'machines' | 'models' | 'driveCache' | 'jobs';
+export type ViewId = TourSectionId | 'router' | 'machines' | 'models' | 'driveCache' | 'jobs' | 'files';
 
 interface SidebarProps {
   view: ViewId;
@@ -159,6 +160,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <Activity size={16} />
         <span>{t.nav.jobs}</span>
+      </button>
+
+      <button
+        type="button"
+        className={`nav-item ${view === 'files' ? 'active' : ''}`}
+        aria-current={view === 'files' ? 'page' : undefined}
+        data-testid="nav-files"
+        onClick={() => onNavigate('files')}
+      >
+        <FolderOpen size={16} />
+        <span>{t.nav.files}</span>
       </button>
 
       <button

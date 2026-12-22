@@ -34,6 +34,7 @@ import { SnippetsDrawer } from './components/SnippetsDrawer';
 import {
   ChatPlayground,
   DriveCachePage,
+  FilesPage,
   FluxPlayground,
   JobsPage,
   MachinesPage,
@@ -814,6 +815,10 @@ export const App: React.FC = () => {
             )}
 
             {view === 'jobs' && <JobsPage t={t} onToast={showToast} />}
+
+            {view === 'files' && (
+              <FilesPage config={state.config} services={state.services} t={t} />
+            )}
 
             {view === 'machines' && (
               <MachinesPage

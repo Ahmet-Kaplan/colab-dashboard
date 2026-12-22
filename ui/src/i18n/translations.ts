@@ -40,8 +40,43 @@ export interface Translations {
     models: string;
     driveCache: string;
     jobs: string;
+    files: string;
     groupStudios: string;
     groupSystem: string;
+  };
+  files: {
+    title: string;
+    hint: string;
+    source: { local: string; drive: string; vm: string };
+    target: { vm: string; local: string; drive: string };
+    localPath: string;
+    drivePath: string;
+    vmPath: string;
+    serviceLabel: string;
+    rootLabel: string;
+    rootWorkspace: string;
+    rootOutputs: string;
+    load: string;
+    refresh: string;
+    empty: string;
+    searchPlaceholder: string;
+    selectedCount: string;
+    transferSelected: string;
+    dropHint: string;
+    transferQueue: string;
+    queueEmpty: string;
+    cancel: string;
+    destination: string;
+    presetInputs: string;
+    presetModels: string;
+    presetOutputs: string;
+    presetCustom: string;
+    driveFolderLabel: string;
+    serviceNotRunning: string;
+    errorSelectTarget: string;
+    localTargetHint: string;
+    driveTargetHint: string;
+    transfer: string;
   };
   driveCache: {
     title: string;
@@ -1198,8 +1233,43 @@ export const translations: Record<Language, Translations> = {
       models: 'Modeller',
       driveCache: 'Drive Önbelleği',
       jobs: 'İşler',
+      files: 'Dosyalar',
       groupStudios: 'Stüdyolar',
       groupSystem: 'Altyapı',
+    },
+    files: {
+      title: 'Dosyalar',
+      hint: 'Yerel, Google Drive ve VM çalışma alanları arasında dosya listeleme ve transfer kuyruğu.',
+      source: { local: 'Yerel', drive: 'Drive', vm: 'VM' },
+      target: { vm: 'VM', local: 'Yerel', drive: 'Drive' },
+      localPath: 'Yerel klasör yolu',
+      drivePath: 'Drive klasör yolu',
+      vmPath: 'VM klasörü (göreli)',
+      serviceLabel: 'Servis',
+      rootLabel: 'Kök',
+      rootWorkspace: 'workspace',
+      rootOutputs: 'outputs',
+      load: 'Listele',
+      refresh: 'Yenile',
+      empty: 'Bu klasörde dosya yok.',
+      searchPlaceholder: 'Dosyada ara…',
+      selectedCount: '{count} seçili',
+      transferSelected: 'Seçilenleri aktar',
+      dropHint: 'Hedef kutusuna bırakarak aktarın',
+      transferQueue: 'Transfer kuyruğu',
+      queueEmpty: 'Henüz transfer yok.',
+      cancel: 'İptal',
+      destination: 'Hedef',
+      presetInputs: 'Girdiler (inputs)',
+      presetModels: 'Modeller (models)',
+      presetOutputs: 'Çıktılar (outputs)',
+      presetCustom: 'Özel klasör',
+      driveFolderLabel: 'Drive hedef klasörü',
+      serviceNotRunning: 'Servis çalışmıyor',
+      errorSelectTarget: 'Önce bir hedef seçin.',
+      localTargetHint: 'İndirilen dosyalar bu yerel klasöre yazılır.',
+      driveTargetHint: 'VM çıktıları bu Drive klasörüne kaydedilir.',
+      transfer: 'Aktar',
     },
     driveCache: {
       title: 'Drive Önbelleği',
@@ -2422,8 +2492,43 @@ export const translations: Record<Language, Translations> = {
       models: 'Models',
       driveCache: 'Drive Cache',
       jobs: 'Jobs',
+      files: 'Files',
       groupStudios: 'Studios',
       groupSystem: 'Infrastructure',
+    },
+    files: {
+      title: 'Files',
+      hint: 'Browse and transfer files between local folders, Google Drive and VM workspaces.',
+      source: { local: 'Local', drive: 'Drive', vm: 'VM' },
+      target: { vm: 'VM', local: 'Local', drive: 'Drive' },
+      localPath: 'Local folder path',
+      drivePath: 'Drive folder path',
+      vmPath: 'VM folder (relative)',
+      serviceLabel: 'Service',
+      rootLabel: 'Root',
+      rootWorkspace: 'workspace',
+      rootOutputs: 'outputs',
+      load: 'List',
+      refresh: 'Refresh',
+      empty: 'No files in this folder.',
+      searchPlaceholder: 'Search files…',
+      selectedCount: '{count} selected',
+      transferSelected: 'Transfer selected',
+      dropHint: 'Drop here to transfer',
+      transferQueue: 'Transfer queue',
+      queueEmpty: 'No transfers yet.',
+      cancel: 'Cancel',
+      destination: 'Destination',
+      presetInputs: 'Inputs (inputs)',
+      presetModels: 'Models (models)',
+      presetOutputs: 'Outputs (outputs)',
+      presetCustom: 'Custom folder',
+      driveFolderLabel: 'Drive destination folder',
+      serviceNotRunning: 'Service is not running',
+      errorSelectTarget: 'Choose a destination first.',
+      localTargetHint: 'Downloaded files are written to this local folder.',
+      driveTargetHint: 'VM outputs are saved into this Drive folder.',
+      transfer: 'Transfer',
     },
     driveCache: {
       title: 'Drive Cache',
