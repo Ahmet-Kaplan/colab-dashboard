@@ -30,6 +30,7 @@ pub mod job_ledger;
 pub mod jobs;
 pub mod updater;
 pub mod usage_history;
+pub mod video;
 pub mod watchdog;
 pub mod webui;
 

@@ -645,6 +645,10 @@ pub struct AppConfig {
     /// File center destination directories (CDX-2).
     #[serde(default)]
     pub file_targets: FileTargetsConfig,
+    /// Base URL of a running video worker (`colab-workers/video_server.py`) for the async
+    /// `/openai/v1/videos` API (CDX-8). `None` disables video generation.
+    #[serde(default)]
+    pub video_worker_url: Option<String>,
     /// Per-service API keys (CDX-3). Values live in the OS keychain (or the 0600 fallback),
     /// never in config.json; only this toggle is persisted.
     #[serde(default)]
@@ -697,6 +701,7 @@ impl Default for AppConfig {
             mcp_require_approval: false,
             external_endpoints: Vec::new(),
             file_targets: FileTargetsConfig::default(),
+            video_worker_url: None,
             service_api_keys: ServiceApiKeysConfig::default(),
             services,
             custom_models: Vec::new(),
@@ -893,6 +898,12 @@ impl AppConfig {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.video_worker_url = self
+            .video_worker_url
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty() && is_valid_http_url(s))
             .map(str::to_string);
         if self.api_port == 0 {
             self.api_port = default_api_port();

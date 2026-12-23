@@ -696,6 +696,12 @@ pub struct AppState {
     pub transfer_cancels: std::sync::Mutex<
         HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
     >,
+    /// Worker base URL per video job id (CDX-8) so content can be fetched after completion.
+    pub video_worker_bases: std::sync::Mutex<HashMap<String, String>>,
+    /// Cancellation flags for active video jobs, keyed by ledger job id.
+    pub video_cancels: std::sync::Mutex<
+        HashMap<String, Arc<std::sync::atomic::AtomicBool>>,
+    >,
     /// Key for the `/blender/v1/*` gateway (`<app_config_dir>/blender_api_key`). Empty means
     /// the Blender gateway refuses every request (fail-closed).
     pub blender_api_key: String,
@@ -903,6 +909,8 @@ impl AppState {
             service_api_keys: RwLock::new(service_api_keys),
             service_api_key_last_used: std::sync::Mutex::new(HashMap::new()),
             transfer_cancels: std::sync::Mutex::new(HashMap::new()),
+            video_worker_bases: std::sync::Mutex::new(HashMap::new()),
+            video_cancels: std::sync::Mutex::new(HashMap::new()),
             config: RwLock::new(config),
             services: RwLock::new(services),
             usage: RwLock::new(initial_usage),

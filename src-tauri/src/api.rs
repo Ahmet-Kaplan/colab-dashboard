@@ -31,6 +31,12 @@ fn openai_v1_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/chat/completions", post(chat_completions))
         .route("/images/generations", post(images_generations))
         .route("/audio/speech", post(audio_speech))
+        .route("/videos", post(crate::video::create))
+        .route(
+            "/videos/:id",
+            get(crate::video::status).delete(crate::video::cancel),
+        )
+        .route("/videos/:id/content", get(crate::video::content))
         .route_layer(middleware::from_fn_with_state(state, openai_auth_middleware))
 }
 
