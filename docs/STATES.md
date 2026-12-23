@@ -106,3 +106,9 @@ Both **Stop all VMs** and **Quit** bring the main window forward for confirmatio
 - Chat: `state.abort` holds the AbortController for the active request; Send disables while streaming and Stop aborts (`(stopped)` message), Clear empties the transcript. SSE `data:` lines append deltas to the current assistant bubble; JSON responses render `choices[0].message.content`.
 - Image and Speech: per-action busy disabled state; errors go to inline `.status.err` nodes; generated image is shown from `b64_json` data URL or `url`, speech blob URL replaces the previous object URL and plays in the audio element.
 - Tab switching toggles `active` on the tab buttons and `hidden` on the three panels; key prompt visibility is controlled by `#keyCard`.
+
+## Video job state (CDX-8)
+
+- Ledger job (`kind = "video"`): created `running` with stage `queued` (API maps this to `status: "queued"`), then `submitting`, then the worker-reported stages (`queued`/`generating`/`saving` with progress 0..1), ending in `succeeded`/`failed`/`cancelled`. A submit failure or five consecutive poll errors fail the job with the error message; 30 minutes without completion fails it with a timeout. `DELETE` marks the ledger cancelled immediately (terminal; the background task stops on its cancel flag and no further stage writes occur).
+- Idempotency: a `POST` with an `Idempotency-Key` matching an existing video job returns that job without a second worker submission.
+- Worker (Python) job states: `queued → running (generating) → succeeded | failed | cancelled`; `DELETE` sets the cancel event and returns the job in `cancelled`; content is only offered when `status == "succeeded"`.

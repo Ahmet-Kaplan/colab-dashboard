@@ -25,3 +25,8 @@
 - **Entity `ExternalEndpoint`** (inside the app configuration aggregate): identity `id` (slug, unique), `name` (unique, case-insensitive at the command boundary), `kind` (`openai` | `comfyui`), `base_url`, optional `model_id`, `api_key_ref` (reference to a secret, never the secret), `enabled`, optional `health_check_path`.
 - **Invariants**: ids and names are unique; only http(s) URLs with a host are valid; an OpenAI endpoint that should appear in `/models` needs `model_id`; routing model ids are derived as `external:<id>/<model_id>` (prefix parsing splits on the first `/`); external endpoints are outside the Colab service/VM lifecycle and never trigger auto-wake.
 - **Secrets**: `external:<id>` entries live in the secrets store and are removed when the endpoint is deleted or its key cleared; key values are never serialized into config, diagnostics, backups or status output.
+
+## Video jobs (CDX-8)
+
+- **Ledger aggregate** extends with `kind = "video"`: request stores the normalized `{model, prompt, duration_seconds, actual_duration_seconds, fps, frames, width, height, steps, seed}`; events carry stages `started → queued → submitting → worker stages → finished`; terminal statuses are `succeeded`, `failed`, `cancelled` (plus `interrupted` on restart recovery). `request_key` is the HTTP `Idempotency-Key`.
+- **Invariants**: duration 1–30 s, fps 1–60, dimensions 64–2048 multiples of 8; `frames = max(1, round(duration_seconds * fps))` and `actual_duration_seconds = frames / fps` are always recorded; content is only served for succeeded jobs; cancellation is terminal and idempotent.

@@ -263,3 +263,7 @@ cleanup (display connection lost, crash, SIGKILL, OOM kill).
 | `drive_folder` | empty | Drive folder path for "save to Drive"; empty = My Drive root, created if missing |
 
 Targets are worker-relative: `workspace/...` and `outputs/...` select the worker's root, anything else is resolved under `workspace`. The desktop never sends absolute VM paths; the worker validates all paths again and keeps writes inside its roots. The remote worker workspace root is `/content/workspace` (override with `BLENDER_CONTENT_ROOT` when needed); Blender keeps its existing `blender_workspace` layout and `/v1/blender/files` routes.
+
+## Video worker (CDX-8)
+
+`config.json` accepts an optional `video_worker_url` (trimmed, trailing slash removed, must be an `http://` or `https://` URL; invalid or empty values normalize to `null`). When set, `/openai/v1/videos` submits jobs to that worker; when absent the API answers `503 video_worker_not_configured`. The URL is typically a loopback port forwarded to a VM running `colab-workers/video_server.py`; see `docs/video.md`.

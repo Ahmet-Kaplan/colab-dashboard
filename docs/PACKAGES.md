@@ -33,3 +33,7 @@ Prevents WebKit2GTK `<audio>` aborts on Linux when GStreamer plugins are absent:
 | `regex` | `src-tauri/src/jobs.rs` | Job log parsing (tqdm/step progress, metric key-values, error/fatal detection) |
 
 | `keyring` (v3, platform features) | `src-tauri/src/secrets.rs` | OS keychain storage for the app's own secrets (macOS Keychain, Windows Credential Manager, Linux Secret Service). When the keychain is unavailable the store falls back to a private 0600 `secrets.json` next to `config.json`. |
+
+## Video worker dependencies (CDX-8)
+
+`colab-workers/video_server.py` needs only FastAPI/uvicorn for the stub/test mode (`COLAB_VIDEO_TEST_MODE=1`). Real generation uses the VM's `diffusers`, `torch` and model weights selected via `model` / `COLAB_VIDEO_MODEL` (no new desktop package or pinned requirement file yet; the real GPU path is unverified, see `docs/video.md`).

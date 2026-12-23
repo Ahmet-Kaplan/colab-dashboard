@@ -331,3 +331,22 @@ Worker file endpoints (over the tunnel):
 - Open as `/ui#key=<router-or-service-key>` (the key stays in the fragment and is never sent to the server in the page request). It does not use query parameters for the key and makes no external requests.
 - Supported flows: `POST /openai/v1/chat/completions` (streaming SSE or JSON), `POST /openai/v1/images/generations`, `POST /openai/v1/audio/speech`, `GET /openai/v1/models`, `GET /openai/v1/voices`.
 - Rotating the router or service key invalidates old `/ui#key=...` links immediately (401 `invalid_api_key`).
+
+## Async video API (CDX-8)
+
+All routes live under `/openai/v1` and `/v1` behind the OpenAI auth middleware (legacy router key; per-service keys do not authorize video routes).
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| `POST` | `/videos` | `VideoJob` JSON (initial status `queued`/`running`). Body: `prompt` (required, non-empty), optional `model`, `duration_seconds` (or `seconds`, default 4, range 1–30), `fps` (default 24, 1–60), `width`/`height` (default 768×512, 64–2048 and multiples of 8), `steps` (1–200, default 20), `seed`. `Idempotency-Key` header: same key returns the existing video job within 24 h and does not submit twice. |
+| `GET` | `/videos/:id` | `VideoJob` JSON. 404 `video_not_found` for unknown/non-video ids. |
+| `GET` | `/videos/:id/content` | MP4 stream (`video/mp4`); 409 `video_not_ready` unless the job succeeded. |
+| `DELETE` | `/videos/:id` | Cancels a queued/running job (ledger `cancelled`, best-effort worker DELETE); terminal jobs are returned unchanged. |
+
+`VideoJob`: `id`, `object: "video"`, `status (queued|running|succeeded|failed|cancelled|interrupted|needs_attention)`, `stage`, `progress` (0..1 or null), `error` (`{message}` or null), `model`, `prompt`, `duration_seconds` (requested), `actual_duration_seconds` (frames/fps), `fps`, `frames`, `width`, `height`, `created_at`, `updated_at`.
+
+Frame alignment: `frames = max(1, round(duration_seconds * fps))`, `actual_duration_seconds = frames / fps`; both values are stored in the ledger request and returned.
+
+Errors: 400 `invalid_request` for invalid JSON/prompt/duration/fps/dimensions; 401 `invalid_api_key`; 404 `video_not_found`; 409 `video_not_ready`; 502 `connection_refused`/`worker_error` when fetching content fails; 503 `video_worker_not_configured` when `config.video_worker_url` is unset. Worker-side failures become job `status: "failed"` with the worker's error message.
+
+Worker HTTP contract: see `docs/video.md` (`POST /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content`, `GET /health`).
