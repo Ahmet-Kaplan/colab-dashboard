@@ -350,3 +350,34 @@ Frame alignment: `frames = max(1, round(duration_seconds * fps))`, `actual_durat
 Errors: 400 `invalid_request` for invalid JSON/prompt/duration/fps/dimensions; 401 `invalid_api_key`; 404 `video_not_found`; 409 `video_not_ready`; 502 `connection_refused`/`worker_error` when fetching content fails; 503 `video_worker_not_configured` when `config.video_worker_url` is unset. Worker-side failures become job `status: "failed"` with the worker's error message.
 
 Worker HTTP contract: see `docs/video.md` (`POST /v1/videos`, `GET/DELETE /v1/videos/{id}`, `GET /v1/videos/{id}/content`, `GET /health`).
+
+## Connector backend (CDX-4)
+
+Tauri commands:
+
+| Command | Arguments | Returns |
+| --- | --- | --- |
+| `get_connector_status` | — | `ConnectorStatus` |
+| `export_connector_notebook` | — | `ConnectorNotebookInfo { path, sha256, connector_sha256 }` (writes `<config>/connector/colab_connector.ipynb`) |
+| `set_connector_id_token` | `token` (empty clears) | `ConnectorStatus` |
+
+`ConnectorStatus`: `backend (cli|connector)`, `runtime_url`, `notebook_url`, `client_id`, `account_sub`, `jwks_url`, `connector_sha256`, `token_configured`.
+
+Config fields: `backend`, `connector_runtime_url`, `connector_notebook_url`, `connector_client_id`, `connector_account_sub`, `connector_jwks_url` (URLs normalized to http/https without trailing slash).
+
+Notebook contract: nbformat 4.5 JSON with deterministic cell ids (`connector-intro`, `connector-install`, `connector-start`), `metadata.colab_dashboard_connector_sha256` equal to the SHA-256 of `connector_server.py`, and a base64-encoded copy of the source inside the install cell plus a runtime `hashlib.sha256` assertion before starting uvicorn on port 8080.
+
+Connector HTTP contract (all except `/health` require `Authorization: Bearer <Google ID token>`; desktop verifies signature/JWKS, `iss`, `exp`, `aud == connector_client_id`, `sub == connector_account_sub` before calling):
+
+| Method | Path | Body / response |
+| --- | --- | --- |
+| `GET` | `/health` | `{status:"ok", service:"colab-connector", version, connector_sha}` — desktop rejects a mismatching `connector_sha` |
+| `GET` | `/sessions` | `{sessions:[{name, endpoint?, hardware?, shape?, variant?}]}` |
+| `POST` | `/services/start` | `{service, session_name?}` → started session record |
+| `POST` | `/services/stop` | `{service}` or `{session_name}` → `{stopped, service, session_name?}` |
+| `GET` | `/files?root=workspace|outputs&prefix=` | `{files:[{path,size,mtime,type}], truncated}` |
+| `GET` | `/files/:path?root=` | `{path, size, sha256, b64}` |
+| `PUT` | `/files/:path?root=` | streamed body with `Content-Length` (≤ 64 MiB) → `{path,size,sha256}` |
+| `GET` | `/logs?service=&lines=` | `{service, lines[]}` |
+
+`/health` returns 200 publicly; unauthenticated protected routes return 401 `invalid_id_token`.

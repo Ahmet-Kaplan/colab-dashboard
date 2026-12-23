@@ -42,3 +42,7 @@ Prevents WebKit2GTK `<audio>` aborts on Linux when GStreamer plugins are absent:
 
 - **`packaging/webview2-runtime.json`**: pinned Microsoft Edge WebView2 Fixed Version Runtime (x64 CAB, version, URL, size, SHA-256). The download is verified before use; bump all fields together.
 - **Windows built-ins only**: `csc.exe` (.NET Framework 4) compiles `packaging/windows/PortableLauncher.cs`; `expand.exe` extracts the CAB at first launch; `Get-FileHash`/`System.Security.Cryptography.SHA256` verify payloads. No 7-Zip, WiX or admin rights required. The build script still calls `cargo build --release --features custom-protocol` so the embedded UI is always used.
+
+## Connector dependencies (CDX-4)
+
+No new desktop crate was added: ID token verification uses `ring` (already present for the updater), plus `base64`, `sha2`, `serde_json` and `reqwest`. The Colab connector agent uses FastAPI/uvicorn (already used by the other workers) and optionally `google-auth` for in-Colab ID token verification; the deterministic notebook generator is pure Rust.

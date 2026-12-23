@@ -311,6 +311,8 @@ file, and optionally starts the app hidden and tears down only that process tree
 > change; `verify-portable.ps1` is the manual check to run on a clean Windows machine without a
 > system WebView2 runtime.
 
+**Optional notebook connector (no WSL/CLI required):** set `backend` to `connector` and follow [docs/connector.md](docs/connector.md). First-version scope is single-account service start/stop, files and logs, with Google ID token verification on the desktop.
+
 **Windows & WSL2 note:** `google-colab-cli` targets Linux and macOS. If no native `colab` binary is on `PATH`, Colab Dashboard automatically falls back to `wsl colab` (converting Windows paths to `/mnt/<drive>/...` and forwarding SSH tunnels through WSL). Install and sign in once inside WSL2:
 
 ```powershell

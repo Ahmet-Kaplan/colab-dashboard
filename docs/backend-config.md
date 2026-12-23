@@ -267,3 +267,18 @@ Targets are worker-relative: `workspace/...` and `outputs/...` select the worker
 ## Video worker (CDX-8)
 
 `config.json` accepts an optional `video_worker_url` (trimmed, trailing slash removed, must be an `http://` or `https://` URL; invalid or empty values normalize to `null`). When set, `/openai/v1/videos` submits jobs to that worker; when absent the API answers `503 video_worker_not_configured`. The URL is typically a loopback port forwarded to a VM running `colab-workers/video_server.py`; see `docs/video.md`.
+
+## Connector backend (CDX-4)
+
+`config.json` accepts:
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `backend` | `cli` | `cli` uses `google-colab-cli`; `connector` uses the notebook connector |
+| `connector_runtime_url` | none | Connector runtime base URL (http/https, trailing slash removed) |
+| `connector_notebook_url` | none | Notebook URL kept separate from the runtime URL |
+| `connector_client_id` | none | Expected Google ID token `aud` |
+| `connector_account_sub` | none | Expected Google ID token `sub` |
+| `connector_jwks_url` | Google certs URL | Optional JWKS override for ID token verification |
+
+The Google ID token itself is never stored in `config.json`; it lives in the secrets store under `connector_id_token` (`set_connector_id_token`, empty token clears it). Invalid URLs normalize to `null`; missing runtime URL/client id/sub/token or a failed token verification fails closed with an explicit error before contacting the connector. In the notebook, `CONNECTOR_CLIENT_ID` optionally enables in-Colab token verification, and `CONNECTOR_WORKER_DIR` enables real worker subprocess launches for `/services/start`.
