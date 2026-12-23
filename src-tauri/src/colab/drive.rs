@@ -1,5 +1,6 @@
+use super::backend::list_sessions_for_state;
 use super::cli::{
-    is_drive_service_cancelled, is_service_cancelled, list_sessions_for_state,
+    is_drive_service_cancelled, is_service_cancelled,
     resolve_colab_invoker, run_colab_capture_inner_with_auth_and_pgids,
     wait_for_optional_drive_service_cancel,
 };

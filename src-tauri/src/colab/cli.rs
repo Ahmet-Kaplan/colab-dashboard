@@ -1247,7 +1247,7 @@ pub struct AccountSessions {
     pub result: Result<Vec<LiveSessionInfo>, String>,
 }
 
-pub async fn list_sessions_for_state(state: &AppState) -> Result<Vec<LiveSessionInfo>, String> {
+pub(crate) async fn list_sessions_for_state_cli(state: &AppState) -> Result<Vec<LiveSessionInfo>, String> {
     let auth = state.active_account_context().await;
     list_sessions_with_auth_and_pgids(auth.as_ref(), Some(Arc::clone(&state.child_pgids))).await
 }
@@ -1357,7 +1357,7 @@ pub(super) async fn list_sessions_with_auth_and_pgids(
 }
 
 /// Stops a named `colab` session that this app does not manage as a service.
-pub async fn stop_named_session(state: &Arc<AppState>, session_name: &str) -> Result<(), String> {
+pub(crate) async fn stop_named_session_cli(state: &Arc<AppState>, session_name: &str) -> Result<(), String> {
     if session_name.is_empty()
         || !session_name
             .chars()

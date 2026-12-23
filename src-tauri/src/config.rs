@@ -442,6 +442,30 @@ impl ModelEntry {
     }
 }
 
+/// Which Colab runtime backend the app uses (CDX-4). `cli` is the existing
+/// `google-colab-cli` flow (default); `connector` uses the notebook connector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColabBackendKind {
+    Cli,
+    Connector,
+}
+
+impl Default for ColabBackendKind {
+    fn default() -> Self {
+        Self::Cli
+    }
+}
+
+impl ColabBackendKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ColabBackendKind::Cli => "cli",
+            ColabBackendKind::Connector => "connector",
+        }
+    }
+}
+
 /// External OpenAI-compatible or ComfyUI endpoint (CDX-5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -649,6 +673,24 @@ pub struct AppConfig {
     /// `/openai/v1/videos` API (CDX-8). `None` disables video generation.
     #[serde(default)]
     pub video_worker_url: Option<String>,
+    /// Colab runtime backend (CDX-4): existing CLI (default) or notebook connector.
+    #[serde(default)]
+    pub backend: ColabBackendKind,
+    /// Connector runtime base URL (HTTPS/HTTP), separate from the notebook URL.
+    #[serde(default)]
+    pub connector_runtime_url: Option<String>,
+    /// Connector notebook URL (where the generated notebook lives).
+    #[serde(default)]
+    pub connector_notebook_url: Option<String>,
+    /// Google OAuth client id that the connector ID token `aud` must equal.
+    #[serde(default)]
+    pub connector_client_id: Option<String>,
+    /// Google account `sub` the connector ID token must belong to.
+    #[serde(default)]
+    pub connector_account_sub: Option<String>,
+    /// JWKS URL for ID token verification (defaults to Google's certs).
+    #[serde(default)]
+    pub connector_jwks_url: Option<String>,
     /// Per-service API keys (CDX-3). Values live in the OS keychain (or the 0600 fallback),
     /// never in config.json; only this toggle is persisted.
     #[serde(default)]
@@ -702,6 +744,12 @@ impl Default for AppConfig {
             external_endpoints: Vec::new(),
             file_targets: FileTargetsConfig::default(),
             video_worker_url: None,
+            backend: ColabBackendKind::default(),
+            connector_runtime_url: None,
+            connector_notebook_url: None,
+            connector_client_id: None,
+            connector_account_sub: None,
+            connector_jwks_url: None,
             service_api_keys: ServiceApiKeysConfig::default(),
             services,
             custom_models: Vec::new(),
@@ -899,12 +947,28 @@ impl AppConfig {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        self.video_worker_url = self
-            .video_worker_url
-            .as_deref()
-            .map(|s| s.trim().trim_end_matches('/'))
-            .filter(|s| !s.is_empty() && is_valid_http_url(s))
-            .map(str::to_string);
+        for field in [
+            &mut self.video_worker_url,
+            &mut self.connector_runtime_url,
+            &mut self.connector_notebook_url,
+            &mut self.connector_jwks_url,
+        ] {
+            *field = field
+                .as_deref()
+                .map(|s| s.trim().trim_end_matches('/'))
+                .filter(|s| !s.is_empty() && is_valid_http_url(s))
+                .map(str::to_string);
+        }
+        for field in [
+            &mut self.connector_client_id,
+            &mut self.connector_account_sub,
+        ] {
+            *field = field
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
         if self.api_port == 0 {
             self.api_port = default_api_port();
         }
@@ -2641,5 +2705,31 @@ mod tests {
         cfg.normalize();
         assert_eq!(cfg.file_targets.outputs, "outputs");
         assert_eq!(cfg.file_targets.drive_folder.as_deref(), Some("colab-dashboard"));
+    }
+
+    #[test]
+    fn backend_setting_defaults_to_cli_and_normalizes_connector_fields() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.backend, super::ColabBackendKind::Cli);
+        cfg.backend = super::ColabBackendKind::Connector;
+        cfg.connector_runtime_url = Some("  https://connector.example/  ".to_string());
+        cfg.connector_notebook_url = Some(" https://colab.research.google.com/drive/x ".to_string());
+        cfg.connector_client_id = Some(" client-123 ".to_string());
+        cfg.connector_account_sub = Some(" sub-1 ".to_string());
+        cfg.connector_jwks_url = Some("https://www.googleapis.com/oauth2/v3/certs".to_string());
+        cfg.normalize();
+        assert_eq!(cfg.backend, super::ColabBackendKind::Connector);
+        assert_eq!(cfg.connector_runtime_url.as_deref(), Some("https://connector.example"));
+        assert_eq!(cfg.connector_notebook_url.as_deref(), Some("https://colab.research.google.com/drive/x"));
+        assert_eq!(cfg.connector_client_id.as_deref(), Some("client-123"));
+        assert_eq!(cfg.connector_account_sub.as_deref(), Some("sub-1"));
+        let mut bad = AppConfig {
+            connector_runtime_url: Some("javascript:alert(1)".to_string()),
+            ..Default::default()
+        };
+        bad.normalize();
+        assert_eq!(bad.connector_runtime_url, None);
+        assert_eq!(super::ColabBackendKind::Cli.as_str(), "cli");
+        assert_eq!(super::ColabBackendKind::Connector.as_str(), "connector");
     }
 }

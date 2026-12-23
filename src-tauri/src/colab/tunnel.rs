@@ -1,5 +1,6 @@
+use super::backend::list_sessions_for_state;
 use super::cli::{
-    list_sessions_for_state, list_sessions_with_auth_and_pgids, refresh_usage_best_effort,
+    list_sessions_with_auth_and_pgids, refresh_usage_best_effort,
     resolve_colab_invoker, run_colab_capture_with_auth_and_pgids,
     run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming_inner, ColabInvoker,
 };

@@ -1,3 +1,4 @@
+pub mod backend;
 pub mod cli;
 pub mod drive;
 pub mod drive_oauth;
@@ -14,11 +15,12 @@ pub mod worker;
 #[cfg(test)]
 mod tests;
 
+pub use backend::{list_sessions_for_state, selected_backend, stop_named_session};
 pub use cli::{
     check_setup, check_setup_for_state, list_sessions, list_sessions_by_account,
-    list_sessions_for_state, parse_sessions_output, parse_usage_output, refresh_usage_best_effort,
+    parse_sessions_output, parse_usage_output, refresh_usage_best_effort,
     refresh_usage_internal, get_usage, resolve_colab_bin, resolve_colab_invoker,
-    resolve_ssh_identity, stop_named_session, AccountSessions, ColabInvoker, ParsedUsage,
+    resolve_ssh_identity, AccountSessions, ColabInvoker, ParsedUsage,
 };
 pub(crate) use cli::is_usage_auth_error;
 pub use drive::{

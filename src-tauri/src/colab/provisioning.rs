@@ -1,5 +1,6 @@
+use super::backend::list_sessions_for_state;
 use super::cli::{
-    is_service_cancelled, list_sessions_for_state, list_sessions_with_auth_and_pgids,
+    is_service_cancelled, list_sessions_with_auth_and_pgids,
     refresh_usage_best_effort, resolve_colab_invoker, run_colab_capture_with_auth_and_pgids,
     run_colab_capture_with_stdin_auth_and_pgids, run_colab_streaming, wait_for_service_cancel,
 };
@@ -1687,7 +1688,7 @@ pub(super) fn vanished_vm_restart_eligible(
 /// True when Colab's session list was read and no longer holds `session_name`. A listing that
 /// failed proves nothing, so it counts as "still there".
 async fn session_vanished(state: &Arc<AppState>, session_name: &str) -> bool {
-    match super::cli::list_sessions_for_state(state).await {
+    match super::backend::list_sessions_for_state(state).await {
         Ok(live) => !live.iter().any(|s| s.name == session_name),
         Err(_) => false,
     }
