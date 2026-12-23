@@ -6,6 +6,7 @@
 //! configured; `list_sessions_for_state` and `stop_named_session` dispatch through this trait.
 
 use crate::config::{ColabBackendKind, ServiceId};
+use crate::colab::connector::ConnectorClient;
 use crate::colab::progress::LiveSessionInfo;
 use crate::state::AppState;
 use std::future::Future;
@@ -66,62 +67,53 @@ impl ColabBackend for CliBackend {
     }
 }
 
-/// Connector backend (CDX-4). The HTTP client and ID-token verification live in
-/// `colab::connector`; the placeholder errors are replaced once the connector is configured.
-pub struct ConnectorBackend {
-    pub runtime_url: Option<String>,
-}
-
-impl ConnectorBackend {
-    pub fn from_config(runtime_url: Option<String>) -> Self {
-        Self { runtime_url }
-    }
-
-    fn unavailable(&self) -> String {
-        match self.runtime_url.as_deref() {
-            Some(url) => format!(
-                "Connector backend at {url} is not ready; verify the connector ID token configuration."
-            ),
-            None => "Connector backend is not configured. Set connector_runtime_url and open the connector notebook first.".to_string(),
-        }
-    }
-}
+/// Connector backend (CDX-4): talks to the FastAPI agent running in the Colab notebook over
+/// HTTPS. Each operation verifies the stored Google ID token against the JWKS first.
+pub struct ConnectorBackend;
 
 impl ColabBackend for ConnectorBackend {
     fn kind(&self) -> ColabBackendKind {
         ColabBackendKind::Connector
     }
 
-    fn list_sessions<'a>(&'a self, _state: &'a AppState) -> BackendFuture<'a, Vec<LiveSessionInfo>> {
-        Box::pin(async move { Err(self.unavailable()) })
+    fn list_sessions<'a>(&'a self, state: &'a AppState) -> BackendFuture<'a, Vec<LiveSessionInfo>> {
+        Box::pin(async move {
+            let client = ConnectorClient::connect(state).await?;
+            client.list_sessions().await
+        })
     }
 
     fn stop_session<'a>(
         &'a self,
-        _state: &'a Arc<AppState>,
-        _session_name: &'a str,
+        state: &'a Arc<AppState>,
+        session_name: &'a str,
     ) -> BackendFuture<'a, ()> {
-        Box::pin(async move { Err(self.unavailable()) })
+        Box::pin(async move {
+            let client = ConnectorClient::connect(state).await?;
+            client.stop_session_name(session_name).await?;
+            Ok(())
+        })
     }
 
     fn start_service<'a>(
         &'a self,
-        _state: &'a Arc<AppState>,
-        _service: ServiceId,
+        state: &'a Arc<AppState>,
+        service: ServiceId,
     ) -> BackendFuture<'a, ()> {
-        Box::pin(async move { Err(self.unavailable()) })
+        Box::pin(async move {
+            let client = ConnectorClient::connect(state).await?;
+            client.start_service(service, None).await?;
+            Ok(())
+        })
     }
 }
 
 /// Returns the backend selected by `config.backend` (CLI remains the default).
 pub async fn selected_backend(state: &AppState) -> Arc<dyn ColabBackend> {
-    let (kind, runtime_url) = {
-        let cfg = state.config.read().await;
-        (cfg.backend, cfg.connector_runtime_url.clone())
-    };
+    let kind = state.config.read().await.backend;
     match kind {
         ColabBackendKind::Cli => Arc::new(CliBackend),
-        ColabBackendKind::Connector => Arc::new(ConnectorBackend::from_config(runtime_url)),
+        ColabBackendKind::Connector => Arc::new(ConnectorBackend),
     }
 }
 

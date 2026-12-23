@@ -714,6 +714,9 @@ pub fn run() {
             commands::list_drive_files,
             commands::start_file_transfer,
             commands::cancel_file_transfer,
+            commands::get_connector_status,
+            commands::export_connector_notebook,
+            commands::set_connector_id_token,
             commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())

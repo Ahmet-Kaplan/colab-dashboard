@@ -1753,6 +1753,98 @@ pub async fn cancel_file_transfer(
     Ok(crate::files::cancel_transfer(state.inner(), &job_id).await)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectorStatus {
+    pub backend: crate::config::ColabBackendKind,
+    pub runtime_url: Option<String>,
+    pub notebook_url: Option<String>,
+    pub client_id: Option<String>,
+    pub account_sub: Option<String>,
+    pub jwks_url: Option<String>,
+    pub connector_sha256: String,
+    pub token_configured: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectorNotebookInfo {
+    pub path: String,
+    pub sha256: String,
+    pub connector_sha256: String,
+}
+
+fn connector_status_now(state: &Arc<AppState>, token_configured: bool) -> ConnectorStatus {
+    let cfg = state
+        .config
+        .try_read()
+        .map(|c| c.clone())
+        .unwrap_or_default();
+    ConnectorStatus {
+        backend: cfg.backend,
+        runtime_url: cfg.connector_runtime_url,
+        notebook_url: cfg.connector_notebook_url,
+        client_id: cfg.connector_client_id,
+        account_sub: cfg.connector_account_sub,
+        jwks_url: cfg
+            .connector_jwks_url
+            .or_else(|| Some(crate::colab::connector::token::DEFAULT_JWKS_URL.to_string())),
+        connector_sha256: crate::colab::connector::notebook::connector_source_sha256(),
+        token_configured,
+    }
+}
+
+#[tauri::command]
+pub async fn get_connector_status(
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectorStatus, CommandError> {
+    let st = state.inner();
+    let token_configured = st
+        .secrets
+        .get(crate::colab::connector::CONNECTOR_TOKEN_SECRET)
+        .ok()
+        .flatten()
+        .is_some_and(|t| !t.trim().is_empty());
+    Ok(connector_status_now(st, token_configured))
+}
+
+#[tauri::command]
+pub async fn export_connector_notebook(
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectorNotebookInfo, CommandError> {
+    let nb = crate::colab::connector::notebook::build_notebook();
+    let path = crate::config::AppConfig::app_config_dir()
+        .join("connector")
+        .join("colab_connector.ipynb");
+    let json = serde_json::to_string_pretty(&nb.notebook)
+        .map_err(|e| CommandError::from(format!("Failed to serialize notebook: {e}")))?;
+    crate::config::write_file_atomic(&path, json.as_bytes())
+        .map_err(CommandError::from)?;
+    let _ = state;
+    Ok(ConnectorNotebookInfo {
+        path: path.to_string_lossy().to_string(),
+        sha256: nb.sha256,
+        connector_sha256: crate::colab::connector::notebook::connector_source_sha256(),
+    })
+}
+
+#[tauri::command]
+pub async fn set_connector_id_token(
+    state: State<'_, Arc<AppState>>,
+    token: String,
+) -> Result<ConnectorStatus, CommandError> {
+    let st = state.inner();
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        st.secrets
+            .remove(crate::colab::connector::CONNECTOR_TOKEN_SECRET)
+            .map_err(CommandError::from)?;
+        return Ok(connector_status_now(st, false));
+    }
+    st.secrets
+        .set(crate::colab::connector::CONNECTOR_TOKEN_SECRET, trimmed)
+        .map_err(CommandError::from)?;
+    Ok(connector_status_now(st, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

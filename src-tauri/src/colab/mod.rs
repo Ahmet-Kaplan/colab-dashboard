@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod cli;
+pub mod connector;
 pub mod drive;
 pub mod drive_oauth;
 mod drive_api;
