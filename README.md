@@ -278,7 +278,38 @@ run.bat
 
 # Optional: build distributable .exe (NSIS) and .msi installers
 powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+
+# Optional: build a single-file portable .exe with the fixed-version WebView2 runtime embedded
+powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1
+
+# Verify first-run extraction, cache reuse and a hidden launch in an isolated data directory
+powershell -ExecutionPolicy Bypass -File scripts\verify-portable.ps1
 ```
+
+#### Portable Windows EXE (embedded WebView2)
+
+`scripts\build-portable.ps1` builds the frontend, compiles the release binary with
+`cargo build --release --features custom-protocol`, downloads the WebView2 Fixed Version Runtime
+pinned in [`packaging/webview2-runtime.json`](packaging/webview2-runtime.json), verifies its
+SHA-256 and assembles a single `.exe` (launcher + embedded app + embedded runtime CAB) under
+`src-tauri\target\portable\`. The build stops immediately if the runtime hash does not match the
+manifest; pass `-RuntimeCab <path>` to use a locally cached CAB (its hash is still verified).
+
+On first launch the launcher verifies the embedded payload hashes, extracts the app and runtime
+into `%LOCALAPPDATA%\colab-dashboard\webview2\<version>-<sha8>` (protected by an exclusive lock
+and a `webview2.lock` marker), sets `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` to the bundled runtime
+and starts the app. Later launches reuse the cache without extracting again, so the portable EXE
+works offline and without administrator rights or a system-wide WebView2 install.
+
+To bump the bundled runtime, update `version`, `url`, `size` and `sha256` in
+`packaging/webview2-runtime.json` together. `scripts\verify-portable.ps1` accepts `-ExePath`,
+`-SkipHiddenLaunch` and `-KeepCache`; it runs the launcher's `--portable-preflight` twice against
+an isolated `LOCALAPPDATA`/`APPDATA`, asserting a miss then a cache hit with an unchanged lock
+file, and optionally starts the app hidden and tears down only that process tree.
+
+> The portable EXE could not be built or run on a non-Windows machine while developing this
+> change; `verify-portable.ps1` is the manual check to run on a clean Windows machine without a
+> system WebView2 runtime.
 
 **Windows & WSL2 note:** `google-colab-cli` targets Linux and macOS. If no native `colab` binary is on `PATH`, Colab Dashboard automatically falls back to `wsl colab` (converting Windows paths to `/mnt/<drive>/...` and forwarding SSH tunnels through WSL). Install and sign in once inside WSL2:
 
