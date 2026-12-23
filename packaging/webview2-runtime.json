@@ -1,0 +1,8 @@
+{
+  "version": "159.0.4402.78",
+  "architecture": "x64",
+  "url": "https://github.com/libnyanpasu/webview2-runtime-archive/releases/download/159.0.4402.78/Microsoft.WebView2.FixedVersionRuntime.x64.cab",
+  "sha256": "d54077f554cd2c9091184320396a4264dc21507c21c5985b487287ab9840682a",
+  "size": 437108272,
+  "notes": "Microsoft Edge WebView2 Fixed Version Runtime (x64 CAB). Update version, url, size and sha256 together when bumping the runtime; build-portable.ps1 refuses to continue when the downloaded/extracted CAB hash does not match."
+}
