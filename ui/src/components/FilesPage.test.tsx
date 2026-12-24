@@ -151,4 +151,39 @@ describe('FilesPage', () => {
       })
     );
   });
-});
+
+  it('navigates into folders and offers a quick save-to-Drive action for VM files', async () => {
+    const user = userEvent.setup();
+    filesApi.listLocalFiles.mockResolvedValue({
+      entries: [{ name: 'sub', path: '/tmp/sub', size: null, mtime: null, kind: 'dir' }],
+      truncated: false,
+    });
+    filesApi.listVmFiles.mockResolvedValue({
+      entries: [{ name: 'out.png', path: 'output.png', size: 10, mtime: null, kind: 'file' }],
+      truncated: false,
+    });
+    render(<FilesPage config={config} services={services} t={translations.en} />);
+
+    await user.type(screen.getByLabelText(translations.en.files.localPath), '/tmp');
+    await user.click(screen.getByTestId('files-load'));
+    await waitFor(() => expect(screen.getByTestId('files-open-sub')).toBeInTheDocument());
+    await user.click(screen.getByTestId('files-open-sub'));
+    await waitFor(() => expect(filesApi.listLocalFiles).toHaveBeenLastCalledWith('/tmp/sub'));
+
+    await user.click(screen.getByTestId('files-source-vm'));
+    await user.click(screen.getByTestId('files-load'));
+    await waitFor(() => expect(screen.getByTestId('files-save-drive-out.png')).toBeInTheDocument());
+    await user.click(screen.getByTestId('files-save-drive-out.png'));
+    await waitFor(() => expect(filesApi.startFileTransfer).toHaveBeenCalledTimes(1));
+    expect(filesApi.startFileTransfer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        direction: 'download',
+        source_kind: 'vm',
+        source_path: 'output.png',
+        target_kind: 'drive',
+        target_path: 'colab-dashboard',
+        service: 'qwen_vl',
+      })
+    );
+  });
+})

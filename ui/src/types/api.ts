@@ -961,3 +961,33 @@ export interface ConnectorVerification {
   connector_sha256: string;
   sessions: { name: string; endpoint?: string | null; hardware?: string | null }[];
 }
+
+export interface VideoJobRequest {
+  model?: string | null;
+  prompt: string;
+  duration_seconds: number;
+  fps: number;
+  width: number;
+  height: number;
+  steps?: number;
+  seed?: number | null;
+}
+
+export interface VideoJob {
+  id: string;
+  object: 'video';
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'needs_attention';
+  stage: string | null;
+  progress: number | null;
+  error: { message?: string } | null;
+  model: string | null;
+  prompt: string | null;
+  duration_seconds: number | null;
+  actual_duration_seconds: number | null;
+  fps: number | null;
+  frames: number | null;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+  updated_at: string;
+}

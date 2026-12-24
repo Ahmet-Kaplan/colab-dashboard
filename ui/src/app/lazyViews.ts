@@ -37,3 +37,6 @@ export const JobsPage = React.lazy(() =>
 export const FilesPage = React.lazy(() =>
   import('../components/FilesPage').then((m) => ({ default: m.FilesPage }))
 );
+export const VideoPage = React.lazy(() =>
+  import('../components/VideoPage').then((m) => ({ default: m.VideoPage }))
+);

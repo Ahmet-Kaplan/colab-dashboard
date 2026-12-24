@@ -41,6 +41,7 @@ import {
   ModelsPage,
   RouterPage,
   TtsPlayground,
+  VideoPage,
 } from './app/lazyViews';
 import { AttentionPanel } from './components/AttentionPanel';
 import { CommandPalette } from './components/CommandPalette';
@@ -815,6 +816,14 @@ export const App: React.FC = () => {
             )}
 
             {view === 'jobs' && <JobsPage t={t} onToast={showToast} />}
+
+            {view === 'video' && (
+              <VideoPage
+                apiBaseUrl={state.openai_base_url ?? state.api_base_url}
+                apiKey={state.config.api_key}
+                t={t}
+              />
+            )}
 
             {view === 'files' && (
               <FilesPage config={state.config} services={state.services} t={t} />

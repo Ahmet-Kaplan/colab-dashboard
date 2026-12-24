@@ -6789,3 +6789,9 @@ select:focus-visible,
   height: 100%;
   background: #38bdf8;
 }
+
+.video-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

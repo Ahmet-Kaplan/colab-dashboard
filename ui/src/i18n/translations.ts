@@ -41,6 +41,7 @@ export interface Translations {
     driveCache: string;
     jobs: string;
     files: string;
+    video: string;
     groupStudios: string;
     groupSystem: string;
   };
@@ -77,6 +78,9 @@ export interface Translations {
     localTargetHint: string;
     driveTargetHint: string;
     transfer: string;
+    up: string;
+    openFolder: string;
+    saveToDrive: string;
     };
   connector: {
     title: string;
@@ -103,6 +107,26 @@ export interface Translations {
     verified: string;
     sessions: string;
     loading: string;
+  };
+  video: {
+    title: string;
+    hint: string;
+    prompt: string;
+    model: string;
+    duration: string;
+    fps: string;
+    width: string;
+    height: string;
+    steps: string;
+    seed: string;
+    generate: string;
+    generating: string;
+    cancel: string;
+    result: string;
+    frames: string;
+    actualDuration: string;
+    download: string;
+    empty: string;
   };
   driveCache: {
     title: string;
@@ -1260,6 +1284,7 @@ export const translations: Record<Language, Translations> = {
       driveCache: 'Drive Önbelleği',
       jobs: 'İşler',
       files: 'Dosyalar',
+      video: 'Video',
       groupStudios: 'Stüdyolar',
       groupSystem: 'Altyapı',
     },
@@ -1296,6 +1321,9 @@ export const translations: Record<Language, Translations> = {
       localTargetHint: 'İndirilen dosyalar bu yerel klasöre yazılır.',
       driveTargetHint: 'VM çıktıları bu Drive klasörüne kaydedilir.',
       transfer: 'Aktar',
+      up: 'Üst klasör',
+      openFolder: 'Klasörü aç',
+      saveToDrive: "Drive'a kaydet",
       },
     connector: {
       title: 'Notebook bağlayıcısı',
@@ -1322,6 +1350,26 @@ export const translations: Record<Language, Translations> = {
       verified: 'Bağlantı doğrulandı',
       sessions: '{count} oturum',
       loading: 'Bağlayıcı durumu yükleniyor…',
+    },
+    video: {
+      title: 'Video Stüdyosu',
+      hint: 'Video worker üzerinden eşzamansız video üretimi.',
+      prompt: 'İstem',
+      model: 'Model',
+      duration: 'Süre (sn)',
+      fps: 'FPS',
+      width: 'Genişlik',
+      height: 'Yükseklik',
+      steps: 'Adım',
+      seed: 'Tohum',
+      generate: 'Video üret',
+      generating: 'Üretiliyor…',
+      cancel: 'İptal',
+      result: 'Sonuç',
+      frames: 'Kare',
+      actualDuration: 'Gerçek süre',
+      download: 'İndir',
+      empty: 'Henüz video işi yok.',
     },
     driveCache: {
       title: 'Drive Önbelleği',
@@ -2545,6 +2593,7 @@ export const translations: Record<Language, Translations> = {
       driveCache: 'Drive Cache',
       jobs: 'Jobs',
       files: 'Files',
+      video: 'Video',
       groupStudios: 'Studios',
       groupSystem: 'Infrastructure',
     },
@@ -2581,6 +2630,9 @@ export const translations: Record<Language, Translations> = {
       localTargetHint: 'Downloaded files are written to this local folder.',
       driveTargetHint: 'VM outputs are saved into this Drive folder.',
       transfer: 'Transfer',
+      up: 'Up one folder',
+      openFolder: 'Open folder',
+      saveToDrive: 'Save to Drive',
       },
     connector: {
       title: 'Notebook connector',
@@ -2607,6 +2659,26 @@ export const translations: Record<Language, Translations> = {
       verified: 'Connection verified',
       sessions: '{count} sessions',
       loading: 'Loading connector status…',
+    },
+    video: {
+      title: 'Video Studio',
+      hint: 'Asynchronous video generation through the video worker.',
+      prompt: 'Prompt',
+      model: 'Model',
+      duration: 'Duration (s)',
+      fps: 'FPS',
+      width: 'Width',
+      height: 'Height',
+      steps: 'Steps',
+      seed: 'Seed',
+      generate: 'Generate video',
+      generating: 'Generating…',
+      cancel: 'Cancel',
+      result: 'Result',
+      frames: 'Frames',
+      actualDuration: 'Actual duration',
+      download: 'Download',
+      empty: 'No video jobs yet.',
     },
     driveCache: {
       title: 'Drive Cache',

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUp,
   CheckSquare,
   Cloud,
   File as FileIcon,
@@ -95,18 +96,18 @@ export const FilesPage: React.FC<FilesPageProps> = ({ config, services, t }) => 
     return () => clearInterval(timer);
   }, [refreshTransfers]);
 
-  const loadEntries = async () => {
+  const fetchEntries = async (override?: { local?: string; drive?: string; vm?: string }) => {
     setLoading(true);
     setError(null);
     setSelected(new Set());
     try {
       let listed;
       if (sourceKind === 'local') {
-        listed = await listLocalFiles(localPath);
+        listed = await listLocalFiles(override?.local ?? localPath);
       } else if (sourceKind === 'drive') {
-        listed = await listDriveFiles(drivePath);
+        listed = await listDriveFiles(override?.drive ?? drivePath);
       } else {
-        listed = await listVmFiles(sourceService, sourceRoot, vmPrefix);
+        listed = await listVmFiles(sourceService, sourceRoot, override?.vm ?? vmPrefix);
       }
       setEntries(listed?.entries ?? []);
     } catch (err) {
@@ -114,6 +115,73 @@ export const FilesPage: React.FC<FilesPageProps> = ({ config, services, t }) => 
       setError(formatUserError(err, t));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadEntries = () => fetchEntries();
+
+  const currentPath =
+    sourceKind === 'local' ? localPath : sourceKind === 'drive' ? drivePath : vmPrefix;
+
+  const parentPath = (value: string): string => {
+    const trimmed = value.trim().replace(/\/+$/, '');
+    if (!trimmed) return '';
+    const idx = trimmed.lastIndexOf('/');
+    if (idx < 0) return '';
+    if (idx === 0) return '/';
+    return trimmed.slice(0, idx);
+  };
+
+  const openFolder = (entry: FileEntryDto) => {
+    if (entry.kind !== 'dir') return;
+    if (sourceKind === 'local') {
+      setLocalPath(entry.path);
+      void fetchEntries({ local: entry.path });
+    } else if (sourceKind === 'drive') {
+      setDrivePath(entry.path);
+      void fetchEntries({ drive: entry.path });
+    } else {
+      setVmPrefix(entry.path);
+      void fetchEntries({ vm: entry.path });
+    }
+  };
+
+  const goUp = () => {
+    const parent = parentPath(currentPath);
+    if (sourceKind === 'local') {
+      setLocalPath(parent);
+      void fetchEntries({ local: parent });
+    } else if (sourceKind === 'drive') {
+      setDrivePath(parent);
+      void fetchEntries({ drive: parent });
+    } else {
+      setVmPrefix(parent);
+      void fetchEntries({ vm: parent });
+    }
+  };
+
+  const saveToDrive = async (entry: FileEntryDto) => {
+    if (sourceKind !== 'vm' || entry.kind !== 'file') return;
+    const request = buildTransferRequest(entry, 'vm', sourceService, sourceRoot, {
+      targetKind: 'drive',
+      targetService,
+      targetDir,
+      localDir,
+      driveFolder,
+    });
+    if (typeof request === 'string') {
+      setError(request);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await startFileTransfer(request);
+      await refreshTransfers();
+    } catch (err) {
+      setError(formatUserError(err, t));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -312,6 +380,17 @@ export const FilesPage: React.FC<FilesPageProps> = ({ config, services, t }) => 
               <button
                 type="button"
                 className="btn btn-sm"
+                data-testid="files-up"
+                aria-label={copy.up}
+                title={copy.up}
+                disabled={loading || !currentPath.trim()}
+                onClick={goUp}
+              >
+                <ArrowUp size={13} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
                 data-testid="files-load"
                 disabled={loading}
                 onClick={() => void loadEntries()}
@@ -362,6 +441,31 @@ export const FilesPage: React.FC<FilesPageProps> = ({ config, services, t }) => 
                     </button>
                     {entry.kind === 'dir' ? <Folder size={14} /> : <FileIcon size={14} />}
                     <span className="files-entry-name">{entry.name}</span>
+                    {entry.kind === 'dir' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid={`files-open-${entry.name}`}
+                        aria-label={`${copy.openFolder}: ${entry.name}`}
+                        title={copy.openFolder}
+                        onClick={() => openFolder(entry)}
+                      >
+                        <ArrowRight size={12} />
+                      </button>
+                    )}
+                    {sourceKind === 'vm' && isFile && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid={`files-save-drive-${entry.name}`}
+                        aria-label={`${copy.saveToDrive}: ${entry.name}`}
+                        title={copy.saveToDrive}
+                        disabled={busy}
+                        onClick={() => void saveToDrive(entry)}
+                      >
+                        <Cloud size={13} />
+                      </button>
+                    )}
                     <span className="files-entry-meta">{formatFileSize(entry.size)}</span>
                   </div>
                 );
@@ -498,7 +602,7 @@ export const FilesPage: React.FC<FilesPageProps> = ({ config, services, t }) => 
         </div>
       </div>
 
-      <div className="card files-queue" data-testid="files-queue">
+      <div className="card files-queue" data-testid="files-queue" aria-live="polite">
         <div className="files-queue-header">
           <h3 style={{ fontSize: 15 }}>{copy.transferQueue}</h3>
           <button
