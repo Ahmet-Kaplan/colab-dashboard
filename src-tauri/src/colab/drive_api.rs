@@ -305,11 +305,7 @@ fn valid_drive_name(name: &str) -> bool {
         && !name.chars().any(|c| (c as u32) < 0x20 || c == '\x7f')
 }
 
-pub async fn list_file_entries(
-    state: &Arc<AppState>,
-    path: &str,
-) -> Result<Vec<DriveFileEntry>, String> {
-    let drive = connected_drive(state).await?;
+async fn file_entries_with(drive: &Drive, path: &str) -> Result<Vec<DriveFileEntry>, String> {
     let clean = path.trim_matches('/');
     let folder = if clean.is_empty() {
         Item {
@@ -355,9 +351,7 @@ pub async fn list_file_entries(
     Ok(out)
 }
 
-/// Resolves a Drive folder path, creating missing folders under the user's My Drive.
-pub async fn ensure_folder(state: &Arc<AppState>, path: Option<&str>) -> Result<String, String> {
-    let drive = connected_drive(state).await?;
+async fn ensure_folder_with(drive: &Drive, path: Option<&str>) -> Result<String, String> {
     let mut parent_id = "root".to_string();
     for segment in path.unwrap_or("").split('/').filter(|s| !s.trim().is_empty()) {
         let segment = segment.trim();
@@ -387,23 +381,27 @@ pub async fn ensure_folder(state: &Arc<AppState>, path: Option<&str>) -> Result<
                 .post(format!("{}/files", drive.base))
                 .query(&[("fields", "id,mimeType")])
                 .json(&body);
-            let created: Item = drive.send(req).await?.json().await.map_err(|_| INVALID)?;
-            if !created.folder() {
+            let created: serde_json::Value =
+                drive.send(req).await?.json().await.map_err(|_| INVALID)?;
+            if created.get("mimeType").and_then(|v| v.as_str()) != Some(FOLDER) {
                 return Err(INVALID.into());
             }
-            created.id
+            created
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| INVALID.to_string())?
+                .to_string()
         };
         parent_id = id;
     }
     Ok(parent_id)
 }
 
-/// Opens a streaming download for a Drive file. Returns the file name and the response.
-pub async fn open_download(
-    state: &Arc<AppState>,
+async fn open_download_with(
+    drive: &Drive,
     path: &str,
 ) -> Result<(String, Option<u64>, Response), String> {
-    let drive = connected_drive(state).await?;
     let clean = path.trim_matches('/');
     if clean.is_empty() {
         return Err("A Drive file path is required.".to_string());
@@ -415,25 +413,23 @@ pub async fn open_download(
     if item.folder() {
         return Err("Drive path is a folder.".to_string());
     }
+    let size = item.bytes();
     let req = drive
         .client
         .get(format!("{}/files/{}", drive.base, item.id))
         .query(&[("alt", "media")]);
-    let size = item.bytes();
     let response = drive.send(req).await?;
     Ok((item.name, size, response))
 }
 
-/// Streams a local file to Drive as a multipart upload into `folder_path` (created if needed).
-pub async fn upload_local_file(
-    state: &Arc<AppState>,
+async fn upload_local_with(
+    drive: &Drive,
     folder_path: Option<&str>,
     name: &str,
     local_path: &std::path::Path,
 ) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
 
-    let drive = connected_drive(state).await?;
     let name = name.trim();
     if !valid_drive_name(name) {
         return Err("Invalid Drive file name.".to_string());
@@ -445,7 +441,7 @@ pub async fn upload_local_file(
         return Err("Only regular files can be uploaded.".to_string());
     }
     let total_size = metadata.len();
-    let folder_id = ensure_folder(state, folder_path).await?;
+    let folder_id = ensure_folder_with(drive, folder_path).await?;
     let boundary = format!("colab-dashboard-{}", uuid::Uuid::new_v4().simple());
     let meta = serde_json::json!({"name": name, "parents": [folder_id]}).to_string();
     let prefix = bytes::Bytes::from(format!(
@@ -473,10 +469,7 @@ pub async fn upload_local_file(
             return Some((Ok::<bytes::Bytes, std::io::Error>(p), st));
         }
         match st.file.read(&mut st.buf).await {
-            Ok(0) => st
-                .suffix
-                .take()
-                .map(|s| (Ok(s), st)),
+            Ok(0) => st.suffix.take().map(|s| (Ok(s), st)),
             Ok(n) => Some((Ok(bytes::Bytes::copy_from_slice(&st.buf[..n])), st)),
             Err(e) => Some((Err(e), st)),
         }
@@ -500,6 +493,40 @@ pub async fn upload_local_file(
         return Err(format!("Google Drive upload failed (HTTP {code})."));
     }
     Ok(())
+}
+
+pub async fn list_file_entries(
+    state: &Arc<AppState>,
+    path: &str,
+) -> Result<Vec<DriveFileEntry>, String> {
+    let drive = connected_drive(state).await?;
+    file_entries_with(&drive, path).await
+}
+
+/// Resolves a Drive folder path, creating missing folders under the user's My Drive.
+pub async fn ensure_folder(state: &Arc<AppState>, path: Option<&str>) -> Result<String, String> {
+    let drive = connected_drive(state).await?;
+    ensure_folder_with(&drive, path).await
+}
+
+/// Opens a streaming download for a Drive file. Returns the file name and the response.
+pub async fn open_download(
+    state: &Arc<AppState>,
+    path: &str,
+) -> Result<(String, Option<u64>, Response), String> {
+    let drive = connected_drive(state).await?;
+    open_download_with(&drive, path).await
+}
+
+/// Streams a local file to Drive as a multipart upload into `folder_path` (created if needed).
+pub async fn upload_local_file(
+    state: &Arc<AppState>,
+    folder_path: Option<&str>,
+    name: &str,
+    local_path: &std::path::Path,
+) -> Result<(), String> {
+    let drive = connected_drive(state).await?;
+    upload_local_with(&drive, folder_path, name, local_path).await
 }
 
 fn entries(items: &BTreeMap<String, Item>) -> Vec<DriveCacheEntry> {
@@ -838,5 +865,119 @@ mod tests {
             .unwrap();
         assert_eq!(*log.lock().unwrap(), ["weight", "manifest"]);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn file_center_drive_helpers_list_download_folder_and_upload() {
+        use axum::extract::{Path as AxPath, Query, State};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::{IntoResponse, Response};
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use std::sync::{Arc, Mutex};
+
+        type UploadLog = Vec<(String, Vec<u8>)>;
+
+        #[derive(Clone, Default)]
+        struct FakeDrive {
+            uploads: Arc<Mutex<UploadLog>>,
+            created: Arc<Mutex<Vec<String>>>,
+        }
+
+        async fn list(
+            State(_fake): State<FakeDrive>,
+            Query(params): Query<BTreeMap<String, String>>,
+        ) -> Json<serde_json::Value> {
+            let q = params.get("q").cloned().unwrap_or_default();
+            if q.contains("in parents") && (q.contains("folder-create") || q.contains("name = 'sub'")) {
+                return Json(json!({"files": []}));
+            }
+            if q.contains("name = 'weights.bin'") {
+                return Json(json!({"files": [{
+                    "id": "file1", "name": "weights.bin", "mimeType": "application/octet-stream",
+                    "size": "5", "parents": ["root"]
+                }]}));
+            }
+            if q.contains("name = 'models'") {
+                return Json(json!({"files": [{
+                    "id": "fold1", "name": "models", "mimeType": "application/vnd.google-apps.folder",
+                    "parents": ["root"]
+                }]}));
+            }
+            Json(json!({"files": [
+                {"id": "file1", "name": "weights.bin", "mimeType": "application/octet-stream",
+                 "size": "5", "modifiedTime": "2026-01-01T00:00:00Z", "parents": ["root"]},
+                {"id": "fold1", "name": "models", "mimeType": "application/vnd.google-apps.folder",
+                 "parents": ["root"]}
+            ]}))
+        }
+
+        async fn create_folder(
+            State(fake): State<FakeDrive>,
+            Json(body): Json<serde_json::Value>,
+        ) -> Json<serde_json::Value> {
+            let name = body["name"].as_str().unwrap_or("").to_string();
+            fake.created.lock().unwrap().push(name);
+            Json(json!({"id": "new-folder-id", "mimeType": "application/vnd.google-apps.folder"}))
+        }
+
+        async fn media(State(_fake): State<FakeDrive>, AxPath(_id): AxPath<String>, Query(_q): Query<BTreeMap<String, String>>) -> Response {
+            (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "application/octet-stream")], b"hello".to_vec()).into_response()
+        }
+
+        async fn upload(
+            State(fake): State<FakeDrive>,
+            headers: HeaderMap,
+            body: axum::body::Bytes,
+        ) -> Json<serde_json::Value> {
+            assert_eq!(headers.get("authorization").and_then(|v| v.to_str().ok()), Some("Bearer test-token"));
+            assert!(headers.get("content-length").is_some());
+            fake.uploads.lock().unwrap().push(("upload".to_string(), body.to_vec()));
+            Json(json!({"id": "uploaded-id"}))
+        }
+
+        let fake = FakeDrive::default();
+        let app = Router::new()
+            .route("/drive/v3/files", get(list).post(create_folder))
+            .route("/drive/v3/files/:id", get(media))
+            .route("/upload/drive/v3/files", post(upload))
+            .with_state(fake.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let drive = Drive {
+            base: format!("http://127.0.0.1:{port}/drive/v3"),
+            client: Client::builder().no_proxy().build().unwrap(),
+            token: "test-token".into(),
+            login: "user@example.com".into(),
+        };
+
+        let entries = file_entries_with(&drive, "").await.unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().any(|e| e.name == "weights.bin" && e.size == Some(5)));
+        assert!(entries.iter().any(|e| e.name == "models" && e.is_dir));
+
+        let (name, size, resp) = open_download_with(&drive, "weights.bin").await.unwrap();
+        assert_eq!(name, "weights.bin");
+        assert_eq!(size, Some(5));
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), b"hello");
+
+        let folder_id = ensure_folder_with(&drive, Some("folder-create/sub")).await.unwrap();
+        assert_eq!(folder_id, "new-folder-id");
+        assert_eq!(fake.created.lock().unwrap().as_slice(), ["folder-create", "sub"]);
+
+        let tmp = std::env::temp_dir().join(format!("cd-drive-upload-{}.bin", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, b"upload-body").unwrap();
+        upload_local_with(&drive, Some("folder-create"), "out.bin", &tmp).await.unwrap();
+        let uploads = fake.uploads.lock().unwrap();
+        assert_eq!(uploads.len(), 1);
+        let body = String::from_utf8_lossy(&uploads[0].1);
+        assert!(body.contains("out.bin"));
+        assert!(body.contains("upload-body"));
+        drop(uploads);
+        let _ = std::fs::remove_file(&tmp);
+        handle.abort();
     }
 }
