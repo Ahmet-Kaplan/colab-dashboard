@@ -44,6 +44,7 @@ import { UpdatesSection } from './settings/UpdatesSection';
 import { AlertsSection } from './settings/AlertsSection';
 import { ApiKeysSection } from './settings/ApiKeysSection';
 import { ExternalEndpointsSection } from './settings/ExternalEndpointsSection';
+import { ConnectorSection } from './settings/ConnectorSection';
 import { NumberField } from './settings/NumberField';
 
 const sections = ['general', 'access', 'accounts', 'models', 'api', 'alerts', 'updates'] as const;
@@ -830,6 +831,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             t={t}
             onRouterKeyRotated={handleRouterKeyRotated}
           />
+          <div className="settings-grid-item">
+            <ConnectorSection draft={draft} setDraft={setDraft} t={t} />
+          </div>
         </div>
       </div>
 

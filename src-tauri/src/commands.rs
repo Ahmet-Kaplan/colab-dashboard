@@ -1826,6 +1826,39 @@ pub async fn export_connector_notebook(
     })
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConnectorVerification {
+    pub ok: bool,
+    pub connector_sha256: String,
+    pub sessions: Vec<crate::colab::progress::LiveSessionInfo>,
+}
+
+pub(crate) async fn verify_connector_connection_inner(
+    state: &Arc<AppState>,
+) -> Result<ConnectorVerification, String> {
+    let client = crate::colab::connector::ConnectorClient::connect(state).await?;
+    let health = client.health().await?;
+    let sessions = client.list_sessions().await?;
+    Ok(ConnectorVerification {
+        ok: true,
+        connector_sha256: health
+            .get("connector_sha")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        sessions,
+    })
+}
+
+#[tauri::command]
+pub async fn verify_connector_connection(
+    state: State<'_, Arc<AppState>>,
+) -> Result<ConnectorVerification, CommandError> {
+    verify_connector_connection_inner(state.inner())
+        .await
+        .map_err(CommandError::from)
+}
+
 #[tauri::command]
 pub async fn set_connector_id_token(
     state: State<'_, Arc<AppState>>,

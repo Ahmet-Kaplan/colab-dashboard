@@ -1057,6 +1057,31 @@ async fn start_service_impl_inner(
         .cloned()
         .ok_or_else(|| format!("Missing service configuration for {service}"))?;
 
+    if cfg.backend == crate::config::ColabBackendKind::Connector {
+        let client = crate::colab::connector::ConnectorClient::connect(state).await?;
+        client.start_service(service, None).await?;
+        {
+            let mut services = state.services.write().await;
+            if let Some(rt) = services.get_mut(&service) {
+                rt.status = crate::state::ServiceStatus::Running;
+                rt.session_name = service.session_name();
+                rt.active_model_id = Some(svc_cfg.selected_model_id.clone());
+                rt.error_message = None;
+                rt.progress = crate::state::ServiceBootProgress::default();
+            }
+        }
+        state
+            .push_log(
+                Some(service),
+                LogLevel::Info,
+                format!("Started {service} through the notebook connector."),
+            )
+            .await;
+        state.emit_service_state(service).await;
+        state.notify_service_status_changed(service);
+        return Ok(());
+    }
+
     let desired_model_id = model_id_override
         .as_deref()
         .map(str::trim)

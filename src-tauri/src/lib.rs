@@ -717,6 +717,7 @@ pub fn run() {
             commands::get_connector_status,
             commands::export_connector_notebook,
             commands::set_connector_id_token,
+            commands::verify_connector_connection,
             commands::confirm_tray_quit,
         ])
         .build(tauri::generate_context!())

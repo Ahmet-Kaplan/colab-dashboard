@@ -77,6 +77,32 @@ export interface Translations {
     localTargetHint: string;
     driveTargetHint: string;
     transfer: string;
+    };
+  connector: {
+    title: string;
+    hint: string;
+    backend: string;
+    backendCli: string;
+    backendConnector: string;
+    runtimeUrl: string;
+    notebookUrl: string;
+    clientId: string;
+    accountSub: string;
+    jwksUrl: string;
+    saveHint: string;
+    tokenLabel: string;
+    tokenPlaceholder: string;
+    tokenSave: string;
+    tokenClear: string;
+    tokenSet: string;
+    tokenMissing: string;
+    exportNotebook: string;
+    exported: string;
+    verify: string;
+    verifying: string;
+    verified: string;
+    sessions: string;
+    loading: string;
   };
   driveCache: {
     title: string;
@@ -1270,6 +1296,32 @@ export const translations: Record<Language, Translations> = {
       localTargetHint: 'İndirilen dosyalar bu yerel klasöre yazılır.',
       driveTargetHint: 'VM çıktıları bu Drive klasörüne kaydedilir.',
       transfer: 'Aktar',
+      },
+    connector: {
+      title: 'Notebook bağlayıcısı',
+      hint: 'CLI yerine Colab not defteri içinde çalışan bağlayıcı ajanını kullanın (tek hesap, beta).',
+      backend: 'Colab arka ucu',
+      backendCli: 'google-colab-cli (varsayılan)',
+      backendConnector: 'Notebook bağlayıcısı',
+      runtimeUrl: 'Çalışma zamanı URL’si',
+      notebookUrl: 'Not defteri URL’si',
+      clientId: 'OAuth istemci kimliği',
+      accountSub: 'Bağlı hesap (sub)',
+      jwksUrl: 'JWKS URL’si (isteğe bağlı)',
+      saveHint: 'Bağlayıcı ayarlarını doğrulamadan önce Kaydet ile uygulayın.',
+      tokenLabel: 'Google ID token',
+      tokenPlaceholder: 'ID token yapıştırın (gizli kasada saklanır)',
+      tokenSave: 'Token kaydet',
+      tokenClear: 'Token temizle',
+      tokenSet: 'Token kayıtlı',
+      tokenMissing: 'Token yok',
+      exportNotebook: 'Not defterini dışa aktar',
+      exported: 'Not defteri kaydedildi: {path}',
+      verify: 'Bağlantıyı doğrula',
+      verifying: 'Doğrulanıyor…',
+      verified: 'Bağlantı doğrulandı',
+      sessions: '{count} oturum',
+      loading: 'Bağlayıcı durumu yükleniyor…',
     },
     driveCache: {
       title: 'Drive Önbelleği',
@@ -2529,6 +2581,32 @@ export const translations: Record<Language, Translations> = {
       localTargetHint: 'Downloaded files are written to this local folder.',
       driveTargetHint: 'VM outputs are saved into this Drive folder.',
       transfer: 'Transfer',
+      },
+    connector: {
+      title: 'Notebook connector',
+      hint: 'Use the connector agent running inside a Colab notebook instead of the CLI (single account, beta).',
+      backend: 'Colab backend',
+      backendCli: 'google-colab-cli (default)',
+      backendConnector: 'Notebook connector',
+      runtimeUrl: 'Runtime URL',
+      notebookUrl: 'Notebook URL',
+      clientId: 'OAuth client id',
+      accountSub: 'Linked account (sub)',
+      jwksUrl: 'JWKS URL (optional)',
+      saveHint: 'Save your settings before verifying the connector.',
+      tokenLabel: 'Google ID token',
+      tokenPlaceholder: 'Paste an ID token (stored in the secrets vault)',
+      tokenSave: 'Save token',
+      tokenClear: 'Clear token',
+      tokenSet: 'Token stored',
+      tokenMissing: 'No token',
+      exportNotebook: 'Export notebook',
+      exported: 'Notebook saved: {path}',
+      verify: 'Verify connection',
+      verifying: 'Verifying…',
+      verified: 'Connection verified',
+      sessions: '{count} sessions',
+      loading: 'Loading connector status…',
     },
     driveCache: {
       title: 'Drive Cache',

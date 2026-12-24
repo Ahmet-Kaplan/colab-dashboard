@@ -240,6 +240,12 @@ export interface AppConfig {
   mcp_require_approval?: boolean;
   service_api_keys?: ServiceApiKeysConfig;
   file_targets?: FileTargetsConfig;
+  backend?: 'cli' | 'connector';
+  connector_runtime_url?: string | null;
+  connector_notebook_url?: string | null;
+  connector_client_id?: string | null;
+  connector_account_sub?: string | null;
+  connector_jwks_url?: string | null;
   services: Record<ServiceId, ServiceConfig>;
   custom_models: ModelEntry[];
 }
@@ -931,4 +937,27 @@ export interface FileTargetsConfig {
   models: string;
   outputs: string;
   drive_folder: string | null;
+}
+
+export interface ConnectorStatus {
+  backend: 'cli' | 'connector';
+  runtime_url: string | null;
+  notebook_url: string | null;
+  client_id: string | null;
+  account_sub: string | null;
+  jwks_url: string | null;
+  connector_sha256: string;
+  token_configured: boolean;
+}
+
+export interface ConnectorNotebookInfo {
+  path: string;
+  sha256: string;
+  connector_sha256: string;
+}
+
+export interface ConnectorVerification {
+  ok: boolean;
+  connector_sha256: string;
+  sessions: { name: string; endpoint?: string | null; hardware?: string | null }[];
 }

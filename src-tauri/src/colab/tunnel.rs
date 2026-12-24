@@ -1039,6 +1039,25 @@ async fn stop_service_inner_with_reason_unlogged(
     refresh_usage: bool,
     reason: PreStopReason,
 ) -> Result<(), String> {
+    if state.config.read().await.backend == crate::config::ColabBackendKind::Connector {
+        let client = crate::colab::connector::ConnectorClient::connect(state).await?;
+        client.stop_service(service).await?;
+        {
+            let mut services = state.services.write().await;
+            if let Some(rt) = services.get_mut(&service) {
+                rt.status = ServiceStatus::Sleeping;
+                rt.error_message = None;
+                rt.tunnel_connected = false;
+                rt.active_model_id = None;
+            }
+        }
+        if refresh_usage {
+            refresh_usage_best_effort(state, "stop_service").await;
+        }
+        state.emit_service_state(service).await;
+        state.notify_service_status_changed(service);
+        return Ok(());
+    }
     let (prev, prev_stage) = {
         let mut services = state.services.write().await;
         if let Some(rt) = services.get_mut(&service) {
