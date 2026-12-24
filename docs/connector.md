@@ -41,3 +41,9 @@ The connector flow is the path for a Windows machine without WSL, but it was onl
 local fake connector tests in this repository. On a clean Windows machine: install the app
 without WSL, generate the notebook, run it in Colab, store a fresh ID token, set the config URLs
 and confirm sessions/files/logs load. This manual smoke test is still required.
+
+## Settings wizard and verification
+
+- Settings → API now hosts the connector card: backend switch (`cli` / `connector`), runtime URL, separate notebook URL, OAuth client id, linked account `sub`, optional JWKS URL, write-only ID token save/clear, **Export notebook** and **Verify connection** actions.
+- `verify_connector_connection` runs token/JWKS verification, `/health` fingerprint comparison and `/sessions` listing, returning `{ ok, connector_sha256, sessions }`. Save settings before verifying.
+- Service start/stop dispatch through the connector backend: `start_service` calls `/services/start` and marks the runtime running with the selected model; `stop_service` calls `/services/stop` and resets the runtime to sleeping. Existing inference proxying/watchdog flows remain on the CLI path in this first version.

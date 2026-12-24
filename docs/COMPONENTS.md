@@ -49,3 +49,5 @@ The hierarchy below describes the existing React components and the controls the
 | --- | --- | --- |
 | Page | [ui/webui/index.html](../ui/webui/index.html) | Dependency-free embedded HTML/CSS/JS page served at `/ui`; fragment-key auth, Chat/Image/Speech tabs, model/voice selectors, streaming transcript, image/audio results. |
 | Atom | [webui.rs](../src-tauri/src/webui.rs) | Embeds the page (`include_str!`) and attaches CSP, no-referrer, no-store, nosniff and frame-deny headers. |
+- **`VideoPage`** (`ui/src/components/VideoPage.tsx`, lazy view): Video Studio form (model, prompt, duration, fps, size, steps, seed), Generate/Cancel actions, job status/progress card with frame alignment, video player and download link; API client in `ui/src/api/video.ts`.
+- **`ConnectorSection`** (`ui/src/components/settings/ConnectorSection.tsx`): Settings card for backend selection, connector URL/client/sub/JWKS fields, write-only ID token actions, notebook export and connection verification.

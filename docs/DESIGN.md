@@ -78,3 +78,13 @@ Name the repository in the trash confirmation and warn that the next start may d
 
 - Present the connector as an optional backend choice in Settings, defaulting to the existing CLI backend. A wizard should follow three short steps: (1) generate/download the notebook (`export_connector_notebook`, show the SHA and a copy/open action), (2) run it in Colab and paste the printed runtime URL next to the separate notebook URL, (3) paste the Google ID token (stored in the secrets store, never shown again) and client id/sub, with a Verify action that checks the JWKS token, `/health` connector fingerprint and `/sessions`.
 - Keep failure feedback specific: missing configuration, missing token, invalid signature, expired token, wrong audience, wrong subject, version mismatch (re-run notebook) and unreachable connector are distinct inline messages. Do not show raw tokens or JWKS internals.
+
+## Video Studio
+
+- The Video Studio sidebar entry sits under the studio group. Keep the form in one card with model/prompt first, then two-column rows for duration/fps, width/height and steps/seed; Generate is primary, Cancel appears only while a job is queued/running.
+- The result card shows job id, status pill, frame count, actual duration (`frames/fps`), FPS, dimensions, stage and a thin progress bar; a successful job renders an inline video player plus a Download link. Errors stay inline above the form.
+
+## Files navigation and connector card
+
+- Files entries for directories expose an open action that navigates into the folder and updates the path input; an Up button moves to the parent. VM files add a compact Save to Drive action next to the selection checkbox.
+- The connector card in Settings → API keeps the backend select first, then the ID token row with Save/Clear and configured state, then connector fields only when `connector` is selected; Export notebook and Verify sit together with inline success lines.

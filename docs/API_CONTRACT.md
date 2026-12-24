@@ -381,3 +381,11 @@ Connector HTTP contract (all except `/health` require `Authorization: Bearer <Go
 | `GET` | `/logs?service=&lines=` | `{service, lines[]}` |
 
 `/health` returns 200 publicly; unauthenticated protected routes return 401 `invalid_id_token`.
+
+### Connector verification (CDX-4 follow-up)
+
+`verify_connector_connection` takes no arguments and returns `ConnectorVerification { ok, connector_sha256, sessions[] }` after verifying the stored ID token, fetching `/health` (fingerprint must match) and `/sessions`. Errors surface before any connector request when configuration/token/claims are invalid.
+
+### Video Studio (CDX-8 UI)
+
+The lazy `VideoPage` sidebar view uses the existing `/openai/v1/videos` endpoints with the router API key: `POST /videos` with model/prompt/duration/fps/dimensions/steps/seed, polls `GET /videos/:id`, cancels via `DELETE /videos/:id`, and fetches `/videos/:id/content` as a blob for playback/download.
